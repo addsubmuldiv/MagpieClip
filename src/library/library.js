@@ -151,8 +151,18 @@ function highlight(root){
     if(parts.length)node.replaceWith(...parts,node.data.slice(at));
   }
 }
+const multiTags=$("multiTags");
+multiTags.onchange=()=>{
+  if(multiTags.checked||filters.size<2)return;
+  const last=[...filters].pop();
+  filters.clear();
+  filters.add(last);
+  refresh();
+};
 function choose(tag){
   untagged=false;
+  if(scope==="none")scope="all";
+  if(!multiTags.checked)filters.clear();
   if(filters.has(tag))filters.delete(tag);else filters.add(tag);
   refresh();
 }
@@ -192,6 +202,7 @@ function sidebar(){
   for(const [id,t] of counts){
     const row=el("div");
     const pick=button("",()=>manage&&!sync.readOnly?edit(null,t):choose(id),filters.has(id)?"active":"");
+    if(!manage||sync.readOnly)pick.setAttribute("aria-pressed",String(filters.has(id)));
     pick.title=t.label;pick.append(el("span","# "+t.label),el("small",t.total));
     if(!sync.readOnly)row.oncontextmenu=e=>popup(e,[["重命名或合并",()=>edit(null,t)],["移除标签…",()=>{edit(null,t);$("remove").click();},"danger"]]);
     row.append(pick);

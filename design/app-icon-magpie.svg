@@ -1,39 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- 拾趣 Magpie · 应用图标草图 v2：墨鹊栖枝，弧线长尾为主角，蓝眼点睛 -->
-  <rect x="32" y="32" width="448" height="448" rx="102" fill="#f5f5f7"/>
-
-  <g transform="translate(-10,16)">
-    <!-- 枝与一片叶 -->
-    <path d="M146 374 C 224 362, 336 358, 400 366" stroke="#b6b6bc" stroke-width="11" stroke-linecap="round" fill="none"/>
-    <ellipse cx="158" cy="366" rx="17" ry="7" fill="#b6b6bc" transform="rotate(-28 158 366)"/>
-
-    <!-- 腿 -->
-    <path d="M266 316 L 262 366" stroke="#1d1d1f" stroke-width="7" stroke-linecap="round"/>
-    <path d="M294 312 L 298 362" stroke="#1d1d1f" stroke-width="7" stroke-linecap="round"/>
-
-    <!-- 长尾（弧线扫尾：鹊形的身份所在） -->
-    <path d="M252 254
-             C 212 212, 172 152, 132 92
-             L 170 82
-             C 198 142, 234 202, 272 238
-             Z" fill="#1d1d1f"/>
-
-    <!-- 身（右高左低的椭圆）+ 翼上白斑（鹊的黑白特征） -->
-    <g transform="rotate(-16 278 262)">
-      <ellipse cx="278" cy="262" rx="90" ry="62" fill="#1d1d1f"/>
-      <ellipse cx="270" cy="252" rx="42" ry="22" fill="#f5f5f7"/>
-    </g>
-
-    <!-- 颈部融合 -->
-    <circle cx="312" cy="208" r="38" fill="#1d1d1f"/>
-
-    <!-- 头 -->
-    <circle cx="338" cy="170" r="45" fill="#1d1d1f"/>
-
-    <!-- 喙 -->
-    <path d="M376 156 L 424 172 L 376 188 Z" fill="#1d1d1f"/>
-
-    <!-- 眼（全图唯一彩点 = 品牌蓝） -->
-    <circle cx="352" cy="160" r="8" fill="#0a7aff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1280 1280">
+  <title>MagpieClip · 衔签喜鹊</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".86" y2="1">
+      <stop stop-color="#519bff"/><stop offset=".38" stop-color="#343afa"/>
+      <stop offset=".72" stop-color="#2817d8"/><stop offset="1" stop-color="#1c079e"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".7" y1="0" x2=".35" y2="1">
+      <stop stop-color="#071135"/><stop offset="1" stop-color="#091c51"/>
+    </linearGradient>
+    <linearGradient id="snow" x1=".75" y1=".15" x2=".2" y2="1">
+      <stop stop-color="#fff"/><stop offset=".62" stop-color="#fafbff"/><stop offset="1" stop-color="#e2ecff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".3" y1="0" x2=".5" y2="1">
+      <stop stop-color="#4399ed"/><stop offset=".55" stop-color="#81ceff"/><stop offset="1" stop-color="#b0eaff"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="1" y1="0" x2="0" y2="1">
+      <stop stop-color="#479dfa"/><stop offset="1" stop-color="#7deaff"/>
+    </linearGradient>
+    <linearGradient id="gold" x1=".2" y1="0" x2=".9" y2="1">
+      <stop stop-color="#ffae00"/><stop offset=".36" stop-color="#ffcf17"/><stop offset="1" stop-color="#ffe25c"/>
+    </linearGradient>
+    <linearGradient id="bill" x1=".28" y1=".95" x2=".53" y2="0">
+      <stop stop-color="#172453"/><stop offset="1" stop-color="#5279d5"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="1200" height="1200" rx="277" fill="url(#sky)"/>
+  <g transform="translate(18 19)">
+    <path fill="url(#tail)" d="M564 747C447 778 196 983 146 1135C234 1013 379 967 500 846L597 800Z"/>
+    <path fill="url(#gold)" d="M1032 402L1115 393V551L1073 516L1032 551Z"/>
+    <path fill="url(#ink)" d="M109 1043C184 904 369 846 510 714L455 560L672 477C728 493 775 479 802 434C850 364 923 336 993 380Q1005 386 1017 389Q1080 391 1123 409C1004 433 951 464 930 562C904 697 801 785 627 801C359 825 316 967 109 1043Z"/>
+    <path fill="url(#tail)" d="M146 1135C181 1039 283 956 315 927Q416 843 533 814L480 861C380 957 230 1022 146 1135Z"/>
+    <path fill="url(#bill)" d="M1009 388Q1084 391 1123 409Q1051 405 994 422Q1029 393 1009 388"/>
+    <circle cx="951" cy="404" r="17.5" fill="#fff"/>
+    <path fill="url(#snow)" d="M477 861C550 736 645 687 740 639C830 591 865 525 913 505C878 559 923 608 877 684C851 727 784 781 683 799C601 812 547 808 477 861Z"/>
+    <path fill="url(#fold)" d="M309 523C329 611 401 687 486 718C513 728 525 723 548 707C632 648 705 601 762 584Q615 455 309 523Z"/>
+    <path fill="url(#snow)" d="M762 584C611 511 509 567 394 573C294 580 245 490 237 415Q282 431 335 441C265 402 227 338 230 271Q290 310 345 331Q266 255 279 144C348 219 434 272 521 321C596 361 627 421 762 584Z"/>
   </g>
 </svg>

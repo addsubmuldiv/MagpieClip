@@ -705,14 +705,14 @@ fn main() {
 
             // 状态栏常驻图标：左键进主页面；右键菜单含「识图取字」当前快捷键提示
             let menu = build_tray_menu(&handle)?;
+            // macOS 菜单栏使用透明模板，Windows 托盘保留彩色底以适应深浅任务栏。
+            #[cfg(target_os = "macos")]
+            let tray_png = include_bytes!("../icons/tray-icon.png");
+            #[cfg(not(target_os = "macos"))]
+            let tray_png = include_bytes!("../icons/32x32.png");
             TrayIconBuilder::with_id("main")
-                // 状态栏专用模板图（单色鹊形 + alpha，白斑/眼为镂空）：
-                // icon_as_template 让系统按菜单栏明暗自动反色，浅色渲染黑、深色渲染白
-                .icon(
-                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))
-                        .expect("加载托盘图标失败"),
-                )
-                .icon_as_template(true)
+                .icon(tauri::image::Image::from_bytes(tray_png).expect("加载托盘图标失败"))
+                .icon_as_template(cfg!(target_os = "macos"))
                 .tooltip(i18n::t("tray.tooltip"))
                 .menu(&menu)
                 .show_menu_on_left_click(false)

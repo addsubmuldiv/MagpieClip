@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import markIcon from "./assets/mark.svg";
+import markIcon from "../../design/app-icon-magpie.svg";
 import { toast } from "../shared/toast";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";

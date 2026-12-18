@@ -124,6 +124,11 @@ nav .logo{width:26px;height:26px}
 nav button small{margin-left:auto}
 nav section{margin:9px 0 3px;padding:7px 0 0}
 nav section [aria-controls],#smart section [aria-controls]{flex:1;color:var(--sec);font-weight:600;padding:5px 8px;justify-content:flex-start;gap:8px}
+nav .tag-heading{gap:3px}
+nav .tag-heading [aria-controls]{padding:5px 4px;gap:5px}
+.tag-heading #manage{padding:5px 3px;font-size:12px}
+.tag-mode{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;color:var(--sec);min-height:26px;font-size:12px}
+.tag-mode input{width:13px;height:13px;flex:none;margin:0;padding:0;accent-color:var(--accent);cursor:pointer}
 nav section [aria-controls]::before{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg)}
 nav section [aria-expanded=true]::before{transform:rotate(45deg) translateY(-1px)}
 #filters,#folders,#smart .collections{max-height:none;min-height:0;overflow:visible}

@@ -1,6 +1,6 @@
 // 关于页：版本信息、更新检测（检测在 Rust 侧：24h 节流；发现新版走应用内更新）。
 import { invoke } from "@tauri-apps/api/core";
-import markIcon from "../assets/mark.svg";
+import markIcon from "../../../design/app-icon-magpie.svg";
 import { toast } from "../../shared/toast";
 import { t, useLocale, getLocale } from "../../shared/i18n";
 

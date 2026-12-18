@@ -15,7 +15,11 @@
     <div id="smart"></div>
     <section><button type="button" aria-controls="folders" aria-expanded="true">文件夹</button><button id="addFolder" title="新建文件夹">＋ 新建</button></section>
     <div id="folders"></div>
-    <section><button type="button" aria-controls="labelGroup" aria-expanded="true">标签</button><button id="manage">管理</button></section>
+    <section class="tag-heading">
+      <button type="button" aria-controls="labelGroup" aria-expanded="true">标签</button>
+      <label class="tag-mode" title="只显示同时包含所选标签的摘录"><input type="checkbox" id="multiTags" autocomplete="off">多选</label>
+      <button id="manage">管理</button>
+    </section>
     <div id="labelGroup"><button id="none">未分类 <small></small></button><div id="filters"></div></div>
   </div>
   <div id="navBottom">
