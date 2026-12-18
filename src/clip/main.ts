@@ -94,7 +94,9 @@ function fill(text: string, html: string) {
   };
 }
 
-let image = "";
+const images: string[] = [];
+let activeImage = 0;
+const recognized = new Set<string>();
 let related: DocumentLink | undefined;
 function setDocument(doc?: DocumentLink) {
   related = doc;
@@ -105,7 +107,7 @@ function setDocument(doc?: DocumentLink) {
 field("associate").onclick = () => {
   const current = sequence;
   chooseDocument(() => invoke("clip_documents"), doc => {
-    if (!image || current !== sequence || busy || saved) return;
+    if (!images.length || current !== sequence || busy || saved) return;
     setDocument(doc);
     writer?.changed();
   });
@@ -119,7 +121,8 @@ let timer = 0;
 function draftFields() {
   return {
     title: title.value, source: field("source").value, tags: tags.value,
-    body: body.value, note: field("note").value, app: draft.app, image,
+    body: body.value, note: field("note").value, app: draft.app,
+    image: images.length === 1 ? images[0] : "", images: images.length > 1 ? images : undefined,
   };
 }
 
@@ -128,7 +131,8 @@ function draftContent() {
 }
 
 function autosaveFields() {
-  return {...draftFields(),magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
+  const fields=draftFields();
+  return {...fields,images:fields.images ? JSON.stringify(fields.images) : "",magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
 }
 
 function compare() {
@@ -136,7 +140,7 @@ function compare() {
   field("duplicate").textContent = "";
   window.clearTimeout(timer);
   timer = window.setTimeout(async () => {
-    if (!draft || (!body.value.trim() && !image)) return;
+    if (!draft || (!body.value.trim() && !images.length)) return;
     const match = await checkIdentity(draftContent());
     if (comparison === request && match) field("duplicate").textContent = match + "，保存会新增一条。";
   }, 300);
@@ -153,79 +157,100 @@ body.oninput = () => { toggle.hidden = true; };
 
 const preview = document.querySelector<HTMLImageElement>("#preview")!;
 const status = field("recognition");
-function clearImage() {
+function showImage(message = "") {
+  const image = images[activeImage];
+  field("attachment").hidden = !image;
+  field("choose").disabled = loading || recognizing || images.length >= 8;
+  field("prevImage").hidden = field("nextImage").hidden = images.length < 2;
+  field("prevImage").disabled = field("nextImage").disabled = recognizing || loading;
+  field("removeImage").disabled = loading;
+  field("recognize").disabled = recognizing || loading || recognized.has(image);
+  if (!image) { preview.removeAttribute("src"); return; }
+  preview.src = image;
+  const prefix = images.length > 1 ? (activeImage+1)+" / "+images.length+" · " : "";
+  status.textContent = prefix + (message || (recognized.has(image) ? "已添加识别文字" : "可直接保存原图"));
+}
+field("prevImage").onclick = () => {
+  activeImage = (activeImage+images.length-1)%images.length;
+  showImage();
+};
+field("nextImage").onclick = () => {
+  activeImage = (activeImage+1)%images.length;
+  showImage();
+};
+field("removeImage").onclick = () => {
   sequence++;
-  image = "";
-  setDocument();
+  recognized.delete(images[activeImage]);
+  images.splice(activeImage,1);
+  activeImage = Math.max(0,Math.min(activeImage,images.length-1));
+  if (!images.length) setDocument();
   recognizing = false;
-  field("recognize").disabled = false;
-  loading = false;
-  field("attachment").hidden = true;
-  preview.removeAttribute("src");
-  field("choose").hidden = false;
+  showImage();
   writer?.changed();
   compare();
-}
-field("removeImage").onclick = clearImage;
+};
 field("choose").onclick = () => field("image").click();
 field("image").onchange = () => {
-  const file = field("image").files?.[0];
-  if (file) attach(file);
+  void attach(Array.from(field("image").files || []));
   field("image").value = "";
 };
 
-function attach(file: File) {
-  if (busy || saved || closing) return;
-  if (image || loading) { error.textContent = "请先移除已有图片。"; return; }
-  if (!/^image\/(jpeg|png)$/.test(file.type) || file.size > 2_940_000) {
-    error.textContent = "请选择不超过 2.8 MiB 的 PNG 或 JPEG 图片。";
+async function attach(files: File[]) {
+  if (!files.length || busy || saved || closing) return;
+  if (loading || recognizing) { error.textContent = "图片处理中，请稍后添加。"; return; }
+  if (images.length + files.length > 8) { error.textContent = "每条摘录最多添加 8 张图片。"; return; }
+  if (files.some(file => !/^image\/(jpeg|png)$/.test(file.type) || !file.size || file.size > 2_940_000)) {
+    error.textContent = "请选择每张不超过 2.8 MiB 的 PNG 或 JPEG 图片。";
     return;
   }
-  const request = ++sequence;
+  sequence++;
   error.textContent = "";
   loading = true;
-  const reader = new FileReader();
-  reader.onerror = () => {
-    if (request !== sequence) return;
-    loading = false;
-    error.textContent = "图片读取失败。";
-  };
-  reader.onload = () => {
-    if (request !== sequence) return;
-    image = String(reader.result);
-    preview.src = image;
-    loading = false;
-    field("attachment").hidden = false;
-    field("choose").hidden = true;
-    status.textContent = "可直接保存原图";
+  showImage();
+  try {
+    const batch = await Promise.all(files.map(file => new Promise<string>((resolve,reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsDataURL(file);
+    })));
+    const fresh = [...new Set(batch)].filter(image => !images.includes(image));
+    if (fresh.length < batch.length) error.textContent = "已跳过重复图片。";
+    if (!fresh.length) return;
+    activeImage = images.length;
+    images.push(...fresh);
     writer?.changed();
     compare();
-  };
-  reader.readAsDataURL(file);
+  } catch {
+    error.textContent = "图片读取失败。";
+  } finally {
+    loading = false;
+    showImage();
+  }
 }
 
 field("recognize").onclick = async () => {
+  const image = images[activeImage];
   if (!image || loading || busy || saved) return;
   const request = sequence;
-  recognizing = field("recognize").disabled = true;
-  status.textContent = "本机识别中…";
-  let added = false;
+  recognizing = true;
+  showImage("本机识别中…");
+  let message = "";
   try {
     const text = await invoke<string>("clip_image_ocr", {image});
     if (request !== sequence || closing || busy || saved) return;
     if (!text.trim()) throw Error();
     body.value += (body.value ? "\n\n" : "") + text;
-    added = true;
+    recognized.add(image);
     writer?.changed();
     toggle.hidden = true;
-    status.textContent = "已添加识别文字";
     compare();
   } catch {
-    if (request === sequence) status.textContent = "识别失败，可保存原图";
+    message = "识别失败，可保存原图";
   } finally {
     if (request === sequence) {
       recognizing = false;
-      field("recognize").disabled = added;
+      showImage(message);
       if (error.textContent === "正在识别文字，请稍后保存。") error.textContent = "";
     }
   }
@@ -235,10 +260,10 @@ field("recognize").onclick = async () => {
 form.addEventListener("paste", event => {
   if (event.defaultPrevented || !draft || busy || saved) return;
   const data = event.clipboardData;
-  const picture = Array.from(data?.files || []).find(file => file.type.startsWith("image/"));
-  if (picture && !data?.getData("text/plain")) {
+  const pictures = Array.from(data?.files || []).filter(file => file.type.startsWith("image/"));
+  if (pictures.length && !data?.getData("text/plain")) {
     event.preventDefault();
-    attach(picture);
+    void attach(pictures);
     return;
   }
   if (event.target !== body || !data || body.selectionEnd - body.selectionStart !== body.value.length) return;
@@ -260,7 +285,7 @@ async function close() {
     await closeWindow(true);
     return;
   }
-  if(loading && !image){
+  if(loading){
     error.textContent="正在读取图片，请稍后再关。";
     await closeWindow(true);
     return;
@@ -286,9 +311,9 @@ document.onkeydown = event => {
 
 form.onsubmit = async event => {
   event.preventDefault();
-  if (busy || saved || !draft) return;
+  if (busy || saved || !draft || !writer) return;
   if (loading) { error.textContent = "图片处理中，请稍后保存。"; return; }
-  if (image && recognizing) { error.textContent = "正在识别文字，请稍后保存。"; return; }
+  if (recognizing) { error.textContent = "正在识别文字，请稍后保存。"; return; }
   busy = submit.disabled = cancel.disabled = true;
   error.textContent = "";
   form.inert = true;
@@ -314,7 +339,6 @@ form.inert = true;
 invoke<Draft>("clip_draft").then(value => {
   draft = value;
   const recovered=value.recovery;
-  writer=autoDraft(field("draftState"),autosaveFields,()=>options,"","",recovered?.id);
   field("folder").textContent = field("folder").title = value.folder;
   field("origin").textContent = value.app;
   field("source").value = inferredSource = webSource(value.source);
@@ -328,11 +352,14 @@ invoke<Draft>("clip_draft").then(value => {
     const entry=recovered.values;
     for(const key of ["title","body","tags","source","note"])field(key).value=entry[key]||"";
     draft.app=field("origin").textContent=entry.app||"";
-    if(entry.image && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(entry.image)){
-      image=preview.src=entry.image;
-      field("attachment").hidden=false;
-      field("choose").hidden=true;
-      status.textContent="已恢复原图";
+    const restored = entry.images ? JSON.parse(entry.images) : entry.image ? [entry.image] : [];
+    if (!Array.isArray(restored) || restored.length > 8 ||
+      !restored.every(v => typeof v === "string" && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(v))) {
+      throw Error("草稿图片损坏，请保留原草稿。");
+    }
+    if (restored.length) {
+      images.push(...restored);
+      showImage("已恢复原图");
       try {
         const link = JSON.parse(entry.magpieDocument || "null");
         if (validLink(link)) setDocument(link);
@@ -340,6 +367,7 @@ invoke<Draft>("clip_draft").then(value => {
     }
     restoreTemplate(entry.template);
   } else inferTemplate();
+  writer=autoDraft(field("draftState"),autosaveFields,()=>options,"","",recovered?.id);
   compare();
   form.inert = submit.disabled = false;
   (body.value ? field("title") : body).focus();

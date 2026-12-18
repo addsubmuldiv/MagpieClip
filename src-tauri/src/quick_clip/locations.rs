@@ -89,18 +89,22 @@ impl Locations {
     }
     pub(super) fn remote(&self)->Result<&Dav,String>{self.nas.as_ref().ok_or_else(||"请在存储设置中连接 NAS".into())}
     pub async fn save(&self,content:&str)->Result<String,String>{
-        if content.len()>4194304 {return Err("单条摘录不能超过 4 MB，请分段保存".into())}
         let id=format!("{}-{}",chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"),uuid::Uuid::new_v4().simple());
         let mut failures=vec![];
         for &nas in self.order(){
-            let (place,result)=if nas {
-                ("NAS",match self.remote(){
-                    Ok(dav)=>dav.put(&format!("{id}-00.md"),content,None).await,
-                    Err(e)=>Err(e)
-                })
-            }else{
-                ("本地",if !self.local.is_absolute() || (self.prefs.local.is_some() && !self.local.is_dir()){Err("所选目录不可用".into())}else{super::storage::write_note(&self.local,&id,content).map_err(|e|e.to_string())})
-            };
+            let place=if nas {"NAS"} else {"本地"};
+            let result=async {
+                let content=super::library::attachments::externalize(self,nas,"clip.md",content).await?;
+                if content.len()>4194304 {return Err("单条摘录不能超过 4 MB，请分段保存".into())}
+                if nas {
+                    self.remote()?.put(&format!("{id}-00.md"),&content,None).await
+                }else{
+                    if !self.local.is_absolute() || (self.prefs.local.is_some() && !self.local.is_dir()){
+                        return Err("所选目录不可用".into())
+                    }
+                    super::storage::write_note(&self.local,&id,&content).map_err(|e|e.to_string())
+                }
+            }.await;
             match result{
                 Ok(())=>return Ok(if failures.is_empty(){format!("已保存到{place}")}else{format!("{}，已改存到{place}",failures.join("；"))}),
                 Err(e)=>failures.push(format!("{place}未确认写入（{e}）"))

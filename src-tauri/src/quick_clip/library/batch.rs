@@ -35,7 +35,7 @@ async fn one(
         if !exported.insert(file.to_lowercase()) {
             file = format!("{}-{file}", uuid::Uuid::new_v4());
         }
-        local::put(export.ok_or("请先选择导出位置")?, &file, &note.raw, None)?;
+        attachments::export(loc, &note, export.ok_or("请先选择导出位置")?, &file).await?;
         return Ok(file);
     }
     if action == "tags" {

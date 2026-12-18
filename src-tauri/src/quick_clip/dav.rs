@@ -1,4 +1,5 @@
 use super::library::{valid_name, valid_path};
+use super::local::{valid_attachment, MAX_ATTACHMENT};
 use percent_encoding::percent_decode_str;
 use quick_xml::{events::Event, Reader};
 use reqwest::{Client, Method, RequestBuilder, Response, Url};
@@ -56,15 +57,20 @@ async fn checked(r: RequestBuilder) -> Result<Response, String> {
     }
 }
 
-async fn text(mut res: Response) -> Result<String, String> {
+async fn response_bytes(mut res: Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| "NAS 读取中断")? {
-        if data.len() + chunk.len() > 4 * 1024 * 1024 {
-            return Err("NAS 响应超过 4 MB".into());
+        if data.len() + chunk.len() > limit {
+            return Err("NAS 响应超过大小限制".into());
         }
         data.extend_from_slice(&chunk);
     }
-    String::from_utf8(data).map_err(|_| "无法读取 UTF-8 内容".into())
+    Ok(data)
+}
+
+async fn text(res: Response) -> Result<String, String> {
+    String::from_utf8(response_bytes(res, 4 * 1024 * 1024).await?)
+        .map_err(|_| "无法读取 UTF-8 内容".into())
 }
 
 pub(super) fn strong_etag(value: &str) -> Result<&str, String> {
@@ -117,6 +123,66 @@ impl Dav {
         }
         Ok(url)
     }
+    fn attachment_url(&self, path: &str) -> Result<Url, String> {
+        if !valid_attachment(path) {
+            return Err("附件路径无效".into());
+        }
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .unwrap()
+            .pop_if_empty()
+            .extend(path.split('/'));
+        Ok(url)
+    }
+
+    pub async fn attachment_exists(&self, path: &str) -> Result<bool, String> {
+        let url = self.attachment_url(path)?;
+        for method in [Method::HEAD, Method::GET] {
+            let is_head = method == Method::HEAD;
+            let res = self
+                .request(method, url.clone())
+                .send()
+                .await
+                .map_err(|_| "无法确认 NAS 上的附件状态")?;
+            match res.status().as_u16() {
+                200 => return Ok(true),
+                404 => return Ok(false),
+                405 | 501 if is_head => continue,
+                401 | 403 => return Err(ACCESS_DENIED.into()),
+                _ => return Err("无法确认 NAS 上的附件状态".into()),
+            }
+        }
+        Err("无法确认 NAS 上的附件状态".into())
+    }
+
+    pub async fn read_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let res = checked(self.request(Method::GET, self.attachment_url(path)?)).await?;
+        if res.status().as_u16() != 200 {
+            return Err("NAS 附件读取失败".into());
+        }
+        response_bytes(res, MAX_ATTACHMENT).await
+    }
+
+    pub async fn create_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > MAX_ATTACHMENT {
+            return Err("附件超过 3 MiB".into());
+        }
+        let mime = if path.ends_with(".png") {
+            "image/png"
+        } else {
+            "image/jpeg"
+        };
+        let req = self
+            .request(Method::PUT, self.attachment_url(path)?)
+            .header("If-None-Match", "*")
+            .header("Content-Type", mime)
+            .body(bytes.to_vec());
+        if checked(req).await?.status().as_u16() == 207 {
+            return Err("NAS 未确认附件写入".into());
+        }
+        Ok(())
+    }
+
     fn request(&self, method: Method, url: Url) -> RequestBuilder {
         self.client
             .request(method, url)
@@ -411,6 +477,61 @@ mod tests {
 mod folder_tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
+
+    #[test]
+    fn binary_attachment_requests_are_scoped_and_conditional() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/notes/", server.local_addr().unwrap())).unwrap();
+        let dav = Dav::mock(base);
+        let path = format!("attachments/{}.jpg", "a".repeat(64));
+        assert!(dav.attachment_url("attachments/../secret.jpg").is_err());
+        assert!(dav.url(&path, false).is_err());
+        let image = b"\xff\xd8\xff\x00";
+        let expected = path.clone();
+        let peer = std::thread::spawn(move || {
+            for (method, code) in [
+                ("HEAD", 404),
+                ("PUT", 201),
+                ("HEAD", 405),
+                ("GET", 200),
+                ("GET", 200),
+                ("PUT", 412),
+            ] {
+                let (mut conn, _) = server.accept().unwrap();
+                conn.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+                let mut reader = BufReader::new(&conn);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut headers).unwrap() > 0);
+                }
+                assert!(headers.starts_with(&format!("{method} /notes/{expected} HTTP/")));
+                if method == "PUT" {
+                    let headers = headers.to_lowercase();
+                    assert!(headers.contains("if-none-match: *"));
+                    assert!(headers.contains("content-type: image/jpeg"));
+                    let mut data = [0; 4];
+                    reader.read_exact(&mut data).unwrap();
+                    assert_eq!(&data, image);
+                }
+                let body: &[u8] = if method == "GET" { image } else { &[] };
+                write!(
+                    conn,
+                    "HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                conn.write_all(body).unwrap();
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            assert!(!dav.attachment_exists(&path).await.unwrap());
+            dav.create_bytes(&path, image).await.unwrap();
+            assert!(dav.attachment_exists(&path).await.unwrap());
+            assert_eq!(dav.read_bytes(&path).await.unwrap(), image);
+            assert!(dav.create_bytes(&path, image).await.is_err());
+        });
+        peer.join().unwrap();
+    }
 
     #[test]
     fn nested_listing_and_conditional_changes() {

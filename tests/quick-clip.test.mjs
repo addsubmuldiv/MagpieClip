@@ -47,6 +47,16 @@ test("image-only note includes the original and remains editable without OCR", (
   assert.ok(md.includes('title: "图片摘录"'));
   assert.ok(!formatNote(base).includes("image:"));
 });
+test("multiple pictures preserve order and share a document link without a duplicate image field", () => {
+  const images = ["data:image/png;base64,AA==", "data:image/jpeg;base64,AQ=="];
+  const magpieDocument = {name:"local:a.md", title:"A", created:""};
+  const note = formatNote({...base, body:"", images, magpieDocument});
+  assert.ok(note.includes("images: "+JSON.stringify(images)));
+  assert.ok(note.includes("magpieDocument: "+JSON.stringify(magpieDocument)));
+  assert.doesNotMatch(note, /^image: /m);
+  assert.throws(() => formatNote({...base, body:"", images:[]}));
+});
+
 test("specific host templates keep body and manual tags without expanding nested tokens", () => {
   const template = {domain:"docs.example.org", pattern:"{{标题}}\n{{正文}}\n{{来源}}", tags:"文档"};
   const entries = [{...template,domain:"example.org"}, template];
@@ -71,6 +81,8 @@ test("capture compares digests only, with URL tracking and newline normalization
     assert.match(await checkIdentity({...base, body:"secret\ntext"}), /相同正文/);
     assert.match(await checkIdentity({...base, image:"pic"}), /相同图片/);
     assert.equal(await checkIdentity(base), "");
+    await cacheIdentities([{source:"",body:"",images:["6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d.png"]}]);
+    assert.match(await checkIdentity({...base,images:["data:image/jpeg;base64,AQ==","data:image/png;base64,AA=="]}), /相同图片/);
     assert.doesNotMatch([...cache.values()].join(""), /example\.com|secret/);
   } finally {
     if (original) Object.defineProperty(globalThis, "localStorage", original);

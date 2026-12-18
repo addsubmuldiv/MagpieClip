@@ -28,7 +28,7 @@ export function buildIndex(notes){
     if(!n.trash){
       addGroup(sites,site,n);
       addGroup(sources,source,n);
-      if(n.image)addGroup(images,n.image,n);
+      if(n.image)for(const file of new Set(n.images))addGroup(images,file,n);
       else addGroup(duplicates,bodyKey(n.body),n);
     }
     return {n,text,title:key(n.title),tags:n.tags.map(key),site:key(site),source:key(source)};
@@ -139,6 +139,7 @@ export function savedQuery(query,{scope,folder,tags=[],untagged}={}){
   const parts=[query.trim()];
   if(folder)parts.push("folder:"+JSON.stringify(folder));
   if(untagged)parts.push("is:untagged");
+  if(scope==="pictures")parts.push("type:image");
   if(scope==="favorites")parts.push("is:favorite");
   if(["later","unread","read"].includes(scope))parts.push("is:"+scope);
   for(const t of tags)parts.push("tag:"+JSON.stringify(t));

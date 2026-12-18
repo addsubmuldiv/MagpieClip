@@ -1,3 +1,4 @@
+import {attachmentImage} from "./attachments.js";
 import {parse} from "./notes.js";
 import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
@@ -172,8 +173,9 @@ export function mountSync({$,directory,command,notify,el,load,notes}){
   });
 
   function picture(n){
-    const img=el("img",null,"original");img.src=n.image;img.alt="摘录原图";
-    return img;
+    const pictures=document.createDocumentFragment();
+    for(const file of n.images)pictures.append(attachmentImage(n,file));
+    return pictures;
   }
   function snapshot(n){
     const raw=el("details",null,"syncRaw");
@@ -203,7 +205,7 @@ export function mountSync({$,directory,command,notify,el,load,notes}){
     if(other){
       for(const [name,value] of fields)pair(name,value(n),value(other));
     }else pair("正文",n.body);
-    if(n.image!==(other?.image||""))box.append(n.image?picture(n):el("p","没有附图"));
+    if(n.images.join(",")!==(other?.images.join(",")||""))box.append(n.image?picture(n):el("p","没有附图"));
     if(box.childElementCount===1)pair("文件属性与格式",rawText(n),rawText(other));
     box.append(snapshot(n));
     return box;

@@ -19,12 +19,15 @@
     </div>
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
     <section>
-      <div><label for="body">摘录内容</label><input hidden type="file" id="image" accept="image/png,image/jpeg">
+      <div><label for="body">摘录内容</label><input hidden type="file" multiple id="image" accept="image/png,image/jpeg">
         <button type="button" id="choose">添加图片</button><button type="button" id="toggle" hidden>使用原文</button></div>
       <div id="attachment" hidden>
-        <img id="preview" alt="摘录原图"><small id="recognition" role="status"></small>
+        <button type="button" id="prevImage" aria-label="上一张">‹</button>
+        <img id="preview" alt="摘录原图">
+        <button type="button" id="nextImage" aria-label="下一张">›</button>
+        <small id="recognition" role="status"></small>
         <button type="button" id="recognize">识别文字</button>
-        <button type="button" id="associate">关联文档</button>
+        <button type="button" id="associate" title="将本条摘录的全部图片关联到同一文档">关联文档</button>
         <button type="button" id="removeImage">移除</button>
       </div>
       <div id="linked" hidden>

@@ -132,15 +132,8 @@ async fn restore(loc: &Locations, item: &Item, id: &str) -> Result<(), String> {
     let _guard = WRITES.lock().await;
     let note = checked(loc, item, "edit").await?;
     let previous = revision(loc, note.nas, &note.path, id).await?;
-    replace(
-        loc,
-        note.nas,
-        &note.path,
-        &note.raw,
-        &note.etag,
-        &previous.raw,
-    )
-    .await
+    let body = attachments::externalize(loc, note.nas, &note.path, &previous.raw).await?;
+    replace(loc, note.nas, &note.path, &note.raw, &note.etag, &body).await
 }
 #[tauri::command]
 pub async fn restore_version(
@@ -264,6 +257,11 @@ async fn fetch(
 async fn copy(loc: &Locations, source: &Note, dest: Option<&Note>) -> Result<(), String> {
     let path = &source.path;
     let nas = !source.nas;
+    if dest.is_some_and(|n| attachments::links(&n.raw) == attachments::links(&source.raw)) {
+        attachments::reconcile(loc, &source.raw).await?;
+    } else {
+        attachments::copy(loc, source.nas, &source.raw).await?;
+    }
     if let Some(prev) = dest {
         replace(loc, nas, path, &prev.raw, &prev.etag, &source.raw).await?;
     } else {
@@ -294,7 +292,12 @@ async fn reconcile(
         b.as_deref(),
     );
     let hash = match action {
-        Plan::Equal => a,
+        Plan::Equal => {
+            if let Some(note) = &local {
+                attachments::reconcile(loc, &note.raw).await?;
+            }
+            a
+        }
         Plan::Conflict => {
             report.conflicts.push(path.into());
             return Ok(());
@@ -326,7 +329,10 @@ async fn reconcile(
     Ok(())
 }
 
-async fn synchronize(loc: &Locations, progress: impl Fn(usize, usize)) -> Result<Report, String> {
+pub(super) async fn synchronize(
+    loc: &Locations,
+    progress: impl Fn(usize, usize),
+) -> Result<Report, String> {
     let mut base = Baseline::load(loc).await?;
     let local = files(loc, false).await?;
     let nas = files(loc, true).await?;
@@ -469,6 +475,7 @@ async fn save_both(loc: &Locations, note: &Note) -> Result<String, String> {
     if read(loc, false, &note.path).await?.0 != note.raw {
         return Err("本地文件已变化，请刷新后比较".into());
     }
+    attachments::copy(loc, false, &note.raw).await?;
     for nas in [false, true] {
         create(loc, nas, &target, &note.raw)
             .await

@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod batch;
 pub(super) mod status;
 pub mod sync;
@@ -155,7 +156,10 @@ fn trash_path(path: &str, raw: &str, now: i64) -> String {
     let id = uuid::Uuid::new_v4().simple();
     join(
         &join(TRASH, parent),
-        &format!("{now}-{id}-{}-{file}", &version(raw)[..16]),
+        &format!(
+            "{now}-{id}-{}-{file}",
+            &version(&attachments::rebase(raw, &join(TRASH, path)))[..16]
+        ),
     )
 }
 fn trash_info(nas: bool, path: &str) -> Option<(TrashInfo, &str)> {
@@ -426,6 +430,19 @@ async fn scan_entries(
                 list.push(document(key(nas, &path), &raw));
                 continue;
             }
+            let raw = if trash {
+                raw
+            } else {
+                match attachments::migrate(loc, nas, &path, &raw, &etag).await {
+                    Ok(Some(next)) => next,
+                    Ok(None) => raw,
+                    Err(e) => {
+                        out.errors
+                            .push(format!("{} 图片迁移失败：{e}", key(nas, &path)));
+                        raw
+                    }
+                }
+            };
             let hash = version(&raw);
             let info = trash_info(nas, &path);
             if let Some((ref meta, proof)) = info {
@@ -481,6 +498,20 @@ pub async fn load_library(app: AppHandle, window: WebviewWindow) -> Result<Listi
             } else {
                 "online"
             };
+        }
+    }
+    if nas_state == "online" && loc.order() == [true] && loc.prefs.offline_cache {
+        if let Err(e) = attachments::cache(&app, &loc, &store, &out).await {
+            out.errors.push(format!("未更新离线图片：{e}"));
+        }
+    }
+    for &nas in loc.order() {
+        let dir = key(nas, "attachments");
+        let prefix = format!("{dir}/");
+        if !out.rows.iter().any(|r| r.name.starts_with(&prefix))
+            && !out.folders.iter().any(|p| p.starts_with(&prefix))
+        {
+            out.folders.retain(|p| p != &dir);
         }
     }
     out.folders.sort();
@@ -581,6 +612,9 @@ async fn change_folder(
 ) -> Result<(), String> {
     let (nas, path) = folder(loc, target)?;
     let (parent, name) = split(path);
+    if path.eq_ignore_ascii_case("attachments") {
+        return Err("attachments 是图片附件目录".into());
+    }
     if name.is_empty() {
         return Err("请输入文件夹名".into());
     }
@@ -603,6 +637,9 @@ async fn change_folder(
     }
     if action == "renameFolder" && items.len() == 1 {
         let (src, old) = folder(loc, &items[0].name)?;
+        if old.eq_ignore_ascii_case("attachments") {
+            return Err("不能重命名图片附件目录".into());
+        }
         if nas == src && !old.is_empty() && split(old).0 == parent {
             return if nas {
                 loc.remote()?.rename_dir(old, path).await
@@ -653,9 +690,13 @@ async fn transfer(loc: &Locations, n: &Note, to: &str) -> Result<(), String> {
         return Ok(());
     }
     ensure(loc, nas, split(path).0).await?;
-    create(loc, nas, path, &n.raw).await?;
+    if nas != n.nas {
+        attachments::copy(loc, n.nas, &n.raw).await?;
+    }
+    let body = attachments::rebase(&n.raw, path);
+    create(loc, nas, path, &body).await?;
     match read(loc, nas, path).await {
-        Ok((copy, _, _)) if copy == n.raw => (),
+        Ok((copy, _, _)) if copy == body => (),
         _ => return Err(format!("目标 {to} 校验失败，已保留原件")),
     }
     remove(loc, n.nas, &n.path, &n.raw, &n.etag)
@@ -743,7 +784,7 @@ async fn apply(
                 .await
             }
             "purge" => remove(loc, n.nas, &n.path, &n.raw, &n.etag).await,
-            "export" => local::put(export.ok_or("请选择导出位置")?, to, &n.raw, None),
+            "export" => attachments::export(loc, n, export.ok_or("请选择导出位置")?, to).await,
             _ => transfer(loc, n, to).await,
         };
         if let Err(e) = result {
@@ -838,14 +879,142 @@ pub(super) async fn save_in(loc: &Locations, target: &str, body: &str) -> Result
         chrono::Local::now().format("%Y%m%d-%H%M%S"),
         uuid::Uuid::new_v4()
     );
-    create(loc, nas, &join(path, &name), body).await?;
+    let file = join(path, &name);
+    let content = attachments::externalize(loc, nas, &file, body).await?;
+    create(loc, nas, &file, &content).await?;
     Ok(format!("已保存到 {target}"))
 }
+#[cfg(test)]
+mod attachment_dav_tests;
 #[cfg(test)]
 mod dav_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_images_preserve_history_rebase_and_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: tmp.path().into(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        let old="\u{feff}---\r\ntitle: \"test\"\r\nimage: \"data:image/png;base64,iVBORw0KGgo=\"\r\nmagpieDocument: {\"name\":\"local:b.md\"}\r\n---\r\n## 摘录\r\n\r\n保持  空格\r\n";
+        let file = "研究/note.md";
+        local::mkdir(&loc.local, "研究").unwrap();
+        local::put(&loc.local, file, old, None).unwrap();
+        tauri::async_runtime::block_on(async {
+            let mut out = listing();
+            assert!(scan(&loc, false, &mut out).await);
+            assert!(out.errors.is_empty(), "{:?}", out.errors);
+            let row = &out.rows[0];
+            let path = *attachments::links(&row.raw).first().unwrap();
+            let bytes = b"\x89PNG\r\n\x1a\n";
+            assert_eq!(local::read_bytes(&loc.local, path).unwrap(), bytes);
+            let expected = old.replace("image: \"data:image/png;base64,iVBORw0KGgo=\"\r\n", "");
+            assert_eq!(
+                row.raw,
+                format!("{expected}\r\n![MagpieClip](../{path})\r\n")
+            );
+            assert_eq!(row.version, version(&row.raw));
+            let mut again = listing();
+            scan(&loc, false, &mut again).await;
+            assert_eq!(again.rows[0].raw, row.raw);
+            let history = loc.local.join(".magpieclip-history").join(version(file));
+            let snapshots = fs::read_dir(history).unwrap().collect::<Vec<_>>();
+            assert_eq!(snapshots.len(), 1);
+            assert_eq!(
+                fs::read_to_string(snapshots[0].as_ref().unwrap().path()).unwrap(),
+                old
+            );
+
+            let moved = apply(
+                &loc,
+                "move",
+                vec![item(&row.name, &row.raw)],
+                "local:",
+                None,
+            )
+            .await
+            .unwrap()
+            .remove(0);
+            let root = local::read(&loc.local, "note.md").unwrap().0;
+            assert_eq!(root, row.raw.replace("../attachments/", "attachments/"));
+            let trash = apply(&loc, "trash", vec![item(&moved, &root)], "", None)
+                .await
+                .unwrap()
+                .remove(0);
+            let trashed = local::read(&loc.local, &trash[6..]).unwrap().0;
+            assert_eq!(trashed, row.raw);
+            assert!(version(&trashed).starts_with(trash_info(false, &trash[6..]).unwrap().1));
+            let dest = tempfile::tempdir().unwrap();
+            apply(
+                &loc,
+                "export",
+                vec![item(&trash, &trashed)],
+                "",
+                Some(dest.path()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(local::read_bytes(dest.path(), path).unwrap(), bytes);
+            assert_eq!(local::read(dest.path(), "note.md").unwrap().0, root);
+            apply(&loc, "restore", vec![item(&trash, &trashed)], "", None)
+                .await
+                .unwrap();
+            assert_eq!(local::read(&loc.local, "note.md").unwrap().0, root);
+
+            let multi = old.replace(
+                "image: \"data:image/png;base64,iVBORw0KGgo=\"",
+                "images: [\"data:image/png;base64,iVBORw0KGgo=\",\"data:image/jpeg;base64,/9j/\"]",
+            );
+            loc.save(&multi).await.unwrap();
+            save_in(&loc, "local:研究", &multi).await.unwrap();
+            let mut out = listing();
+            scan(&loc, false, &mut out).await;
+            assert_eq!(
+                out.rows
+                    .iter()
+                    .filter(|r| attachments::links(&r.raw).len() == 2)
+                    .count(),
+                2
+            );
+            assert_eq!(
+                fs::read_dir(loc.local.join("attachments")).unwrap().count(),
+                2
+            );
+        });
+    }
+
+    #[test]
+    fn migration_never_replaces_bad_attachment_or_concurrent_edit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: tmp.path().into(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        let raw = "---\nimage: \"data:image/jpeg;base64,/9j/\"\n---\n## 摘录\n";
+        let file = "note.md";
+        let path = format!("attachments/{:x}.jpg", Sha256::digest(b"\xff\xd8\xff"));
+        local::put(&loc.local, file, raw, None).unwrap();
+        local::mkdir(&loc.local, "attachments").unwrap();
+        local::create_bytes(&loc.local, &path, b"collision").unwrap();
+        tauri::async_runtime::block_on(async {
+            let mut out = listing();
+            scan(&loc, false, &mut out).await;
+            assert_eq!(out.errors.len(), 1);
+            assert_eq!(out.rows[0].raw, raw);
+            assert_eq!(local::read(&loc.local, file).unwrap().0, raw);
+            assert_eq!(local::read_bytes(&loc.local, &path).unwrap(), b"collision");
+            fs::remove_file(loc.local.join(path)).unwrap();
+            local::put(&loc.local, file, "new", Some(raw)).unwrap();
+            assert!(attachments::migrate(&loc, false, file, raw, "")
+                .await
+                .is_err());
+            assert_eq!(local::read(&loc.local, file).unwrap().0, "new");
+        });
+    }
     #[test]
     fn keep_markdown() {
         let raw = "\u{feff}---\r\ntags: []\r\n---\r\n正文\r\ntags: unchanged";

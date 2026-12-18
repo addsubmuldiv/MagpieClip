@@ -10,12 +10,25 @@ function parts(raw) {
   const header = head?.index === 0 ? head[0] : "";
   const rest = text.slice(header.length);
   const sections = /^((?:\r?\n)*)(?:## 我的想法\r?\n(?:\r?\n)?([\s\S]*?)\r?\n(?:\r?\n)?)?## 摘录(?:\r?\n(?:\r?\n)?|$)/.exec(rest);
-  const body = rest.slice(sections?.[0].length || 0);
-  return {bom, nl, header, rest, sections, body};
+  const textBody = rest.slice(sections?.[0].length || 0);
+  // 只识别末尾连续的托管附件。路径永远不传给后端，编辑时逐字保留整个后缀。
+  const lines = textBody.split("\n");
+  let end = lines.length;
+  while (end && !lines[end-1].trim()) end--;
+  const files = [];
+  while (end) {
+    const match = /^!\[MagpieClip\]\((?:\.\.\/)*attachments\/([0-9a-f]{64}\.(?:png|jpg))\)\r?$/.exec(lines[end-1]);
+    if (!match) break;
+    files.push(match[1]);
+    end--;
+  }
+  let body = textBody;
+  if (files.length) body = lines.slice(0,end).join("\n").replace(/\r$/, "");
+  return {bom, nl, header, rest, sections, body, files:files.reverse(), suffix:textBody.slice(body.length)};
 }
 const normalize = text => text.replace(/\r\n/g, "\n");
 export function parse(row) {
-  const {header, body, sections} = parts(row.raw);
+  const {header, body, sections, files} = parts(row.raw);
   const meta = {};
   for (const line of header.split(/\r?\n/)) {
     const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieDocument):\s*(.*)$/.exec(line);
@@ -29,14 +42,16 @@ export function parse(row) {
   const path = row.trash?.original || row.name;
   const folder = path.slice(0, Math.max(path.indexOf(":") + 1, path.lastIndexOf("/")));
   const search = key([title, body, thought, source, app, summary, folder, ...tags].join("\n"));
+  const images = files;
+  if(typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)) images.unshift(meta.image);
   return {...row, created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
-    image:typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)?meta.image:"",
+    images, image:images[0] || "",
     later:meta.later === true, read:meta.read === true,
     favorite:meta.favorite === true, pinned:meta.pinned === true};
 }
 
 export function patchNote(note, changes) {
-  const {bom, nl, header, rest, sections, body} = parts(note.raw);
+  const {bom, nl, header, rest, sections, body, suffix} = parts(note.raw);
   let head = header;
   for (const field of ["title", "source", "summary", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument"]) {
     if (!(field in changes) || JSON.stringify(changes[field]) === JSON.stringify(note[field])) continue;
@@ -61,7 +76,7 @@ export function patchNote(note, changes) {
     if (/^## 摘录\s*$/m.test(changes.thought)) throw Error("想法中不能单独使用“## 摘录”作为标题。");
     prefix = (sections?.[1] || "") + (changes.thought ? "## 我的想法" + nl + nl + format(changes.thought) + nl + nl : "") + "## 摘录" + nl + nl;
   }
-  return bom + head + prefix + next;
+  return bom + head + prefix + next + (next && suffix.startsWith("!") ? nl + nl : "") + suffix;
 }
 
 // 仅折叠两个位置中路径和版本均一致的副本。文件夹视图仍可访问每一份文件。

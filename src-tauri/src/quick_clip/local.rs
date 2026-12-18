@@ -8,6 +8,22 @@ use std::{
 };
 
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_ATTACHMENT: usize = 3 * 1024 * 1024;
+
+pub(super) fn valid_attachment(path: &str) -> bool {
+    let Some((digest, ext)) = path
+        .strip_prefix("attachments/")
+        .and_then(|name| name.split_once('.'))
+    else {
+        return false;
+    };
+    matches!(ext, "png" | "jpg")
+        && digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 const CONFLICT: &str = "摘录已变化，请刷新后重试";
 // 同一应用内不同窗口的校验和提交串行执行，外部修改在提交前再次检查。
 static MUTATION: Mutex<()> = Mutex::new(());
@@ -96,7 +112,21 @@ fn regular(path: &Path) -> Result<Metadata, String> {
 }
 
 pub(super) fn read(root: &Path, path: &str) -> Result<(String, String), String> {
-    let p = target(root, path, true)?;
+    let (bytes, m) = read_file(target(root, path, true)?, MAX_SIZE as usize)?;
+    let raw = String::from_utf8(bytes).map_err(err)?;
+    let date: chrono::DateTime<chrono::Utc> =
+        m.created().or_else(|_| m.modified()).map_err(err)?.into();
+    Ok((raw, date.to_rfc3339()))
+}
+
+pub(super) fn read_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    if !valid_attachment(path) {
+        return Err("附件路径无效".into());
+    }
+    Ok(read_file(target(root, path, false)?, MAX_ATTACHMENT)?.0)
+}
+
+fn read_file(p: PathBuf, limit: usize) -> Result<(Vec<u8>, Metadata), String> {
     regular(&p)?;
     let mut options = OpenOptions::new();
     options.read(true);
@@ -115,16 +145,21 @@ pub(super) fn read(root: &Path, path: &str) -> Result<(String, String), String> 
     if !m.is_file() || linked(&m) {
         return Err("不能读取链接".into());
     }
-    let mut raw = String::new();
-    file.take(MAX_SIZE + 1)
-        .read_to_string(&mut raw)
+    let mut data = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut data)
         .map_err(err)?;
-    if raw.len() as u64 > MAX_SIZE {
-        return Err("摘录超过 4 MB".into());
+    if data.len() > limit {
+        return Err("文件超过大小限制".into());
     }
-    let date: chrono::DateTime<chrono::Utc> =
-        m.created().or_else(|_| m.modified()).map_err(err)?.into();
-    Ok((raw, date.to_rfc3339()))
+    Ok((data, m))
+}
+
+pub(super) fn create_bytes(root: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
+    if !valid_attachment(path) || bytes.len() > MAX_ATTACHMENT {
+        return Err("附件路径无效或超过 3 MiB".into());
+    }
+    write_file(root, path, bytes, None, false)
 }
 
 pub(super) fn put(
@@ -136,8 +171,18 @@ pub(super) fn put(
     if body.len() as u64 > MAX_SIZE {
         return Err("摘录超过 4 MB".into());
     }
+    write_file(root, path, body.as_bytes(), expected, true)
+}
+
+fn write_file(
+    root: &Path,
+    path: &str,
+    body: &[u8],
+    expected: Option<&str>,
+    markdown: bool,
+) -> Result<(), String> {
     let _guard = MUTATION.lock().map_err(err)?;
-    let dest = target(root, path, true)?;
+    let dest = target(root, path, markdown)?;
     // tempfile 在 Windows 通过 MoveFileExW 提交。历史版本路径容易超过 260 个字符，
     // 使用已校验父目录的扩展长度路径，文件名自身仍由 target 检查。
     #[cfg(windows)]
@@ -145,7 +190,7 @@ pub(super) fn put(
         .map_err(err)?
         .join(dest.file_name().unwrap());
     let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(err)?;
-    tmp.write_all(body.as_bytes()).map_err(err)?;
+    tmp.write_all(body).map_err(err)?;
     if expected.is_some() {
         let perms = regular(&dest)?.permissions();
         if perms.readonly() {
@@ -240,6 +285,28 @@ fn move_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_attachments_are_bounded_and_immutable() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        mkdir(root, "attachments").unwrap();
+        let path = format!("attachments/{}.png", "a".repeat(64));
+        let png = b"\x89PNG\r\n\x1a\n\x00";
+        create_bytes(root, &path, png).unwrap();
+        assert!(create_bytes(root, &path, b"edit").is_err());
+        assert_eq!(read_bytes(root, &path).unwrap(), png);
+        assert!(entries(root, "attachments").unwrap().is_empty());
+        for bad in ["attachments/../x.jpg", "attachments/a.png", "a.md"] {
+            assert!(create_bytes(root, bad, png).is_err());
+            assert!(read_bytes(root, bad).is_err());
+        }
+        let jpg = path.replace(".png", ".jpg");
+        let big = vec![0; MAX_ATTACHMENT + 1];
+        assert!(create_bytes(root, &jpg, &big).is_err());
+        fs::write(root.join(&jpg), big).unwrap();
+        assert!(read_bytes(root, &jpg).is_err());
+    }
 
     #[test]
     fn nested_notes_keep_bytes_and_reject_stale_changes() {

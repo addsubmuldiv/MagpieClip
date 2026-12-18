@@ -107,7 +107,15 @@ impl Store {
         })?;
         Ok(())
     }
+    pub(super) fn media(&self) -> PathBuf {
+        self.file("media")
+    }
     pub(in crate::quick_clip) fn clear(&self) -> Result<(), String> {
+        match fs::remove_dir_all(self.media()) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err("无法清理离线附件".into()),
+        }
         match fs::remove_file(self.file("snapshot")) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -123,7 +131,13 @@ impl Store {
             .and_then(|m| m.modified().ok())
             .map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis());
         (
-            meta.map_or(0, |m| m.len()),
+            meta.map_or(0, |m| m.len())
+                + fs::read_dir(self.media().join("attachments"))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok()?.metadata().ok())
+                    .map(|m| m.len())
+                    .sum::<u64>(),
             time,
             self.read_metrics().estimated,
         )

@@ -1,5 +1,6 @@
 import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
 import "../shared/documentLinks.css";
+import {attachmentImage,clearAttachments} from "./attachments.js";
 import {mountSync} from "./sync.js";
 import {mountSearch} from "./search.js";
 import "./search.css";
@@ -32,6 +33,7 @@ async function post(cmd,data={}){
     loading=false;
     const next=result.status.identity;
     if(identity!==next){
+      clearAttachments();
       identity=next;
       sync.reset(result.dir.includes(" → "));
       folder="";scope="all";selected=anchor="";checked.clear();filters.clear();untagged=false;
@@ -175,11 +177,12 @@ function sidebar(){
   $("none").classList.toggle("active",untagged);
   const live=grouped.filter(n=>!n.trash);
   $("all").querySelector("small").textContent=live.length;
+  $("pictures").querySelector("small").textContent=live.filter(n=>n.image).length;
   $("favorites").querySelector("small").textContent=live.filter(n=>n.favorite).length;
   $("trash").querySelector("small").textContent=grouped.length-live.length;
   $("later").querySelector("small").textContent=live.filter(n=>n.later).length;
   $("unread").querySelector("small").textContent=live.filter(n=>!n.read).length;
-  for(const id of ["favorites","trash","later","unread"])$(id).classList.toggle("active",scope===id);
+  for(const id of ["favorites","pictures","trash","later","unread"])$(id).classList.toggle("active",scope===id);
   $("addFolder").hidden=$("manage").hidden=sync.readOnly;
 
   const tree=$("folders");tree.replaceChildren();
@@ -196,7 +199,7 @@ function sidebar(){
   }
   $("none").querySelector("small").textContent=live.filter(n=>!n.tags.length).length;
   if(loading||(!notes.length&&sync.unavailable)){
-    for(const id of ["all","none","favorites","trash","later","unread"])$(id).querySelector("small").textContent="";
+    for(const id of ["all","none","favorites","pictures","trash","later","unread"])$(id).querySelector("small").textContent="";
   }
   const box=$("filters");box.replaceChildren();
   for(const [id,t] of counts){
@@ -215,7 +218,7 @@ function refresh(preserve=false){
   const query=$("query").value;
   const rows=folder||/(?:^|\s)-?folder:/i.test(query)?notes:grouped;
   const result=search.run(rows,query);words=result.words;
-  visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&(scope!=="unread"||!n.read)&&result.matches(n));
+  visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(scope!=="pictures"||n.image)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&(scope!=="unread"||!n.read)&&result.matches(n));
   visible.sort((a,b)=>result.compare(a,b)||(isTrash()?0:Number(b.pinned)-Number(a.pinned))||(titleSort&&titleSort*a.title.localeCompare(b.title,"zh-CN"))||(desc?1:-1)*((b.trash?.deletedAt||b.date)-(a.trash?.deletedAt||a.date)));
   menu.hidden=true;
   const shown=new Set(visible.map(n=>n.name));
@@ -249,7 +252,7 @@ function list(){
     const index=words.length?key(summary).indexOf(words[0]):-1;
     const start=Math.max(0,index-25);
     if(n.image&&$("layout").value==="cards"){
-      const thumb=el("img");thumb.loading="lazy";thumb.src=n.image;thumb.alt="";card.append(thumb);
+      card.append(attachmentImage(n,n.image,true));
     }
     card.append(el("b",(n.later?"◷ ":"")+(n.read?"✓ ":"")+(n.pinned?"↑ ":"")+(n.favorite?"★ ":"")+n.title),el("p",(start?"…":"")+summary.slice(start,start+155)),
       el("small",(n.replica?"本地 + NAS · ":n.name.startsWith("nas:")?"NAS · ":"本地 · ")+(isNaN(n.date)?"日期未知":n.date.toLocaleDateString("zh-CN"))+"  ·  "+(n.tags.map(t=>"#"+t).join(" ")||"未分类"),"ellipsis"));
@@ -305,7 +308,7 @@ function showRelated(root,n){
     const target=resolveDocument(picture.magpieDocument,grouped);
     if(!target||(target.name!==n.name&&target.replica!==n.name))continue;
     const jump=button("关联图片 · "+picture.title,()=>open(picture),"link");
-    const thumb=el("img");thumb.src=picture.image;thumb.alt="";jump.prepend(thumb);
+    jump.prepend(attachmentImage(picture,picture.image,true));
     area.append(jump);
   }
   if(area.childElementCount)root.append(area);
@@ -362,9 +365,10 @@ function read(){
   if(!n.trash&&!sync.readOnly)controls.append(button(n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")),button(n.read?"标为未读":"标为已读",()=>toggle(n,"read")));
   root.append(controls);
   if(!n.trash)showRelated(root,n);
-  if(n.image){
-    const img=el("img");img.src=n.image;img.alt="摘录原图";img.className="original";
-    const zoom=button("",()=>showImage(n),"zoom");zoom.append(img);root.append(zoom);
+  for(const file of n.images){
+    const img=attachmentImage(n,file);
+    const zoom=button("",()=>{if(img.naturalWidth)showImage(n,img.src);},"zoom");
+    zoom.append(img);root.append(zoom);
   }
   root.append(content);view.append(root);
   function render(){
@@ -517,6 +521,7 @@ function selectCard(n,e,checkbox=false){
 function selectedNotes(){return visible.filter(n=>checked.has(n.name));}
 $("later").onclick=()=>reset("later");
 $("unread").onclick=()=>reset("unread");
+$("pictures").onclick=()=>reset("pictures");
 $("favorites").onclick=()=>reset("favorites");
 $("trash").onclick=()=>reset("trash");
 $("selectAll").onclick=()=>{if(sync.readOnly)return;checked=new Set(visible.map(n=>n.name));list();};
@@ -827,10 +832,10 @@ $("stats").textContent="读取中…";
 listen("clips-changed",()=>post("load"));
 post("load");
 
-function showImage(n){
+function showImage(n,url){
   const d=el("dialog",null,"lightbox"),img=el("img");
-  img.src=n.image;img.alt=n.title;
-  const save=el("a","保存图片");save.href=n.image;save.download=n.image.startsWith("data:image/png")?"clip.png":"clip.jpg";
+  img.src=url;img.alt=n.title;
+  const save=el("a","保存图片");save.href=url;save.download=url.startsWith("data:image/png")?"clip.png":"clip.jpg";
   const bar=el("header");
   bar.append(save,button("关闭",()=>d.close()));
   d.append(bar,img);d.onclose=()=>d.remove();

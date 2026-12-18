@@ -55,7 +55,7 @@ pub fn begin_install(app: &AppHandle) -> Result<std::sync::RwLockWriteGuard<'sta
     }
     Ok(guard)
 }
-const LIMIT: u64 = 16 * 1024 * 1024;
+const LIMIT: u64 = 40 * 1024 * 1024;
 
 pub(super) fn forget(label: &str) {
     let mut windows = WINDOWS.lock().unwrap();
@@ -409,6 +409,17 @@ pub async fn draft_export(window: WebviewWindow, content: String) -> Result<bool
     else {
         return Ok(false);
     };
+    let root = file.path().parent().ok_or("导出目录无效")?;
+    let dest = locations::Locations {
+        local: root.to_owned(),
+        prefs: locations::Preferences {
+            local: Some(root.to_owned()),
+            ..Default::default()
+        },
+        nas: None,
+    };
+    let content =
+        super::library::attachments::externalize(&dest, false, "draft.md", &content).await?;
     let mut out = fs::OpenOptions::new()
         .write(true)
         .create_new(true)

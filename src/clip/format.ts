@@ -57,13 +57,14 @@ export function convert(raw: string) {
 }
 
 export function formatNote(data: {
-  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string; magpieDocument?: {name:string;title:string;created:string};
+  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string; images?: string[]; magpieDocument?: {name:string;title:string;created:string};
 }) {
-  if (!data.body.trim() && !data.image) throw new Error("请填写摘录内容");
+  if (!data.body.trim() && !data.image && !data.images?.length) throw new Error("请填写摘录内容");
   const meta = {
     title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80) || "图片摘录",
-    image: data.image || undefined,
-    magpieDocument: data.image ? data.magpieDocument : undefined,
+    image: data.images?.length ? undefined : data.image || undefined,
+    images: data.images?.length ? data.images : undefined,
+    magpieDocument: data.image || data.images?.length ? data.magpieDocument : undefined,
     source: data.source.trim(),
     app: data.app,
     created: new Date().toISOString(),
@@ -89,7 +90,7 @@ export function selectTemplate(templates: ClipTemplate[], source: string) {
 export function applyTemplate(t: ClipTemplate | undefined, data: Parameters<typeof formatNote>[0]) {
   if (!t) return data;
   if (!t.pattern.includes("{{正文}}")) throw Error("模板中需要保留 {{正文}}");
-  if (!data.body.trim() && !data.image) throw Error("请填写摘录内容");
+  if (!data.body.trim() && !data.image && !data.images?.length) throw Error("请填写摘录内容");
   const title = data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0,80) || "图片摘录";
   const fields: Record<string, string> = {
     正文: data.body, 标题: title, 来源: data.source.trim(), 日期: new Date().toLocaleDateString("zh-CN"),

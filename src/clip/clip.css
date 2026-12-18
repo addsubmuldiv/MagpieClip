@@ -43,6 +43,8 @@ select { color:inherit; background:light-dark(#f5f5f7,#282828); font:inherit; pa
 #duplicate { color:var(--strong); }
 #attachment { padding:5px; background:var(--soft); border-radius:8px; }
 #attachment { flex-wrap:wrap; }
+#attachment :is(#prevImage,#nextImage) { font-size:20px; padding:4px; }
+#recognition { min-width:60px; }
 #attachment button, #linked button { padding:5px 7px; flex-shrink:0; }
 #linkedTitle { flex:1; min-width:0; }
 #preview { width:60px; height:48px; object-fit:contain; }
