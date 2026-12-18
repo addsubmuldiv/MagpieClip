@@ -1,0 +1,15 @@
+node_modules/
+dist/
+web/upload.sh
+src-tauri/target/
+src-tauri/gen/
+*.log
+.DS_Store
+.zcode/*
+todo.md
+macos-selection-tools-research.html
+.zcode/
+note/
+juejin.md
+.trae-html-share-packages/
+.trae/

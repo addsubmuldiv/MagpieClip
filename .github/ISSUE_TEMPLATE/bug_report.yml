@@ -1,0 +1,61 @@
+name: Bug 报告 / Bug Report
+description: 功能异常、崩溃、界面错误 / Crashes, broken features, UI errors
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索现有 issue，避免重复。
+        English is fine — feel free to write in English or Chinese.
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本 / App version
+      description: 「设置 › 关于」页可见，如 0.2.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台 / Platform
+      options:
+        - macOS
+        - Windows
+        - 两个平台都遇到
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述 / What happened
+      description: 实际发生了什么？期望的行为是什么？
+      placeholder: |
+        实际行为 / Actual:
+        期望行为 / Expected:
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 从头到尾怎么触发？偶发问题也请写下当时场景
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 运行日志 / Logs
+      description: 「设置 › 关于 › 复制日志」取全文粘贴到此处；含个人内容的行请自行剔除
+    validations:
+      required: false

@@ -1,0 +1,1873 @@
+/* 浮动条/结果面板：「鹊羽」主题——拾趣的品牌色系。
+   喜鹊羽毛的靛青→孔雀蓝虹彩渐变做品牌色，AI 阅读工具的气质：
+   表面冷净，强调色饱满，选中/进行中用渐变点亮。原生窗口阴影 + 自主配色。 */
+:root {
+  --surf: #ffffff;
+  --menu-bg: #ffffff; /* 二级菜单底：与胶囊同色（2026-10-09 用户反馈不一致；层级感改由竖排行结构表达） */
+  /* 边缘定义：原生阴影已关（黑边晕），实色卡靠这圈内描边在同类色背景上立起轮廓。
+     必须用 inset box-shadow 而非 border——border 会挤占内容盒，破坏
+     「测量内容尺寸 → 窗口尺寸」的恒等关系（bar 折行、高度跳变） */
+  --edge: rgba(0, 0, 0, 0.10);
+  /* 卡片表面 = 背景 + 边缘信号，一条结构规则、主题只换值（2026-10-25 定稿）：
+     暗色曾另起一套结构规则（渐变/高光/暗边/发丝/颗粒），历次「只坏在暗色」
+     的问题（残影/双线/黑中灰）全部出自这条独立分支——收敛为 token 后暗色
+     与亮色共用同一结构，此类漂移在结构上不可能再发生。
+     边缘信号 = none（2026-10-25 用户定稿：不通过边线体现高级感——发丝线在
+     对比壁纸上读作「描边圈」，两个主题一律零线条）；轮廓感由面板与背景的
+     亮度对比 + 原生 NSWindow shadow 表达 */
+  --surface: #ffffff;
+  --surface-edge: none;
+  --sep: rgba(0, 0, 0, 0.12);
+  --text: #1c1c24;
+  --sec: #85858f;
+  --line: rgba(28, 28, 46, 0.08);
+  --hov: rgba(94, 92, 230, 0.07);
+  --press: rgba(94, 92, 230, 0.13);
+  /* 品牌色：靛蓝紫 → 孔雀蓝（鹊羽渐变的两端） */
+  --accent: #5e5ce6;
+  --accent-strong: #5e5ce6;
+  --accent-soft: rgba(94, 92, 230, 0.1);
+  --accent-active: rgba(94, 92, 230, 0.16);
+  /* 正文选中高亮（::selection）：中性墨色低透明 tint——选中是操作反馈，
+     不给内容染色（品牌紫 tint 在暗底上浑浊发紫，2026-11-05 用户否掉） */
+  --selection: rgba(28, 28, 46, 0.12);
+  /* 原文 hover 可编辑暗示：中性、比选中更淡（品牌紫整片罩在暗底上发紫，
+     2026-11-05 用户否掉） */
+  --edit-hint: rgba(28, 28, 46, 0.04);
+  --on-accent: #ffffff;
+  --err: #e5484d;
+  --pulse: #ee8c2a; /* 呼吸/进行中指示：暖橙（区别品牌靛紫与错误红） */
+  --source: #4d5a75; /* 原文引用文字：中性灰蓝（大面积长文阅读舒适度优先） */
+  --source-line: rgba(74, 99, 176, 0.32); /* 原文区左侧引用竖线 */
+  --ok: #2fa14c;
+  --radius: 12px;
+  /* 子菜单动效 token（2026-10-20 定稿）：三类二级表面（槽位 chips/胶囊堆/
+     行侧 chips）共用同一时长与曲线，菜单作为一个物体整体浮现/收拢；
+     App.tsx 的 MENU_FADE_MS 必须与 --menu-out-ms 同步 */
+  --menu-in-ms: 150ms;
+  --menu-out-ms: 110ms;
+  --menu-in-curve: cubic-bezier(0.16, 1, 0.3, 1);
+  --menu-out-curve: cubic-bezier(0.55, 0, 1, 0.45);
+  /* 悬浮操作层「反色面」（用户定稿 2026-10-20）：浮层永远取主题的反极性，
+     双主题都是最大对比——亮色主题墨底白字（Dynamic Island / Linear 徽章
+     语言），暗色主题近白底墨字；hover = 实心品牌色 + 白字，默认服务标记 =
+     品牌色文字。半透明与投影都不可用：叠正文会透字/糊成灰斑 */
+  --ink-bg: #1c1c24;
+  --ink-border: transparent;
+  --ink-text: rgba(255, 255, 255, 0.82);
+  --ink-accent: #a6a4ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surf: #282828; /* macOS 深色浮层标准灰阶 */
+    --menu-bg: #282828;
+    --edge: rgba(255, 255, 255, 0.10);
+    --sep: rgba(255, 255, 255, 0.16);
+    --text: #ededf4;
+    --sec: #9a9aa8;
+    --line: rgba(237, 237, 244, 0.1);
+    --hov: rgba(125, 122, 255, 0.1);
+    --press: rgba(125, 122, 255, 0.16);
+    --accent: #8684ff;
+    --accent-strong: #a6a4ff; /* 深底上的选中文字/图标色（对比度 > 7:1） */
+    --accent-soft: rgba(134, 132, 255, 0.14);
+    --accent-active: rgba(134, 132, 255, 0.22); /* 选中态背景 tint */
+    --selection: rgba(255, 255, 255, 0.16);
+    --edit-hint: rgba(255, 255, 255, 0.05);
+    --on-accent: #ffffff;
+    --err: #ff6b61;
+    --pulse: #ff9f0a;
+    --source: #94a0bd;
+    --source-line: rgba(147, 167, 232, 0.3);
+    --ok: #32d158;
+    --ink-bg: #f4f4f6;
+    --ink-border: transparent;
+    --ink-text: #1c1c24;
+    --ink-accent: #5e5ce6;
+    }
+
+  /* 表面 token：not(.theme-light) 特异度 (0,2,0)——须压过 html.win 的
+     物理像素发丝 token（0,1,0），否则 Windows 暗色会重新长出边线 */
+  :root:not(.theme-light) {
+    --surface: linear-gradient(180deg, #34343c 0%, #2b2b31 100%);
+    --surface-edge: none;
+  }
+}
+
+/* ---- 用户强制外观（设置页：亮色/暗色/跟随系统）----
+   「跟随系统」不挂 class，纯走上面的媒体查询；「亮色/暗色」由前端在 html
+   挂 theme-light/theme-dark。类选择器特异性（0,2,0）高于媒体查询里的 :root
+   （0,1,0），可覆盖系统偏好 */
+:root.theme-light {
+  --surf: #ffffff;
+  --menu-bg: #ffffff;
+  --edge: rgba(0, 0, 0, 0.10);
+  --surface: #ffffff;
+  --surface-edge: none;
+  --sep: rgba(0, 0, 0, 0.12);
+  --text: #1c1c24;
+  --sec: #85858f;
+  --line: rgba(28, 28, 46, 0.08);
+  --hov: rgba(94, 92, 230, 0.07);
+  --press: rgba(94, 92, 230, 0.13);
+  --accent: #5e5ce6;
+  --accent-strong: #5e5ce6;
+  --accent-soft: rgba(94, 92, 230, 0.1);
+  --accent-active: rgba(94, 92, 230, 0.16);
+  --selection: rgba(28, 28, 46, 0.12);
+  /* 原文 hover 可编辑暗示：中性、比选中更淡（品牌紫整片罩在暗底上发紫，
+     2026-11-05 用户否掉） */
+  --edit-hint: rgba(28, 28, 46, 0.04);
+  --on-accent: #ffffff;
+  --err: #e5484d;
+  --pulse: #ee8c2a;
+  --source: #4d5a75;
+  --source-line: rgba(74, 99, 176, 0.32);
+  --ok: #2fa14c;
+  --ink-bg: #1c1c24;
+  --ink-border: transparent;
+  --ink-text: rgba(255, 255, 255, 0.82);
+  --ink-accent: #a6a4ff;
+}
+
+:root.theme-dark {
+  --surf: #282828;
+  --menu-bg: #282828;
+  --edge: rgba(255, 255, 255, 0.10);
+  --surface: linear-gradient(180deg, #34343c 0%, #2b2b31 100%);
+  --surface-edge: none;
+    --sep: rgba(255, 255, 255, 0.16);
+  --text: #ededf4;
+  --sec: #9a9aa8;
+  --line: rgba(237, 237, 244, 0.1);
+  --hov: rgba(125, 122, 255, 0.1);
+  --press: rgba(125, 122, 255, 0.16);
+  --accent: #8684ff;
+  --accent-strong: #a6a4ff;
+  --accent-soft: rgba(134, 132, 255, 0.14);
+  --accent-active: rgba(134, 132, 255, 0.22);
+  --selection: rgba(255, 255, 255, 0.16);
+  --edit-hint: rgba(255, 255, 255, 0.05);
+  --on-accent: #ffffff;
+  --err: #ff6b61;
+  --pulse: #ff9f0a;
+  --source: #94a0bd;
+  --source-line: rgba(147, 167, 232, 0.3);
+  --ok: #32d158;
+  --ink-bg: #f4f4f6;
+  --ink-border: transparent;
+  --ink-text: #1c1c24;
+  --ink-accent: #5e5ce6;
+}
+
+/* 正文可选中区域（原文 contentEditable / 结果 / 提取列表 / 面板体）的选中
+   高亮：中性墨色低透明 tint 替代浏览器默认蓝紫——不带色相，亮色压墨、
+   暗色提亮，两个主题下都只表达「选中了」而不改变内容的色彩印象
+   （品牌紫方案在暗底上浑浊发紫，2026-11-05 用户否掉） */
+::selection {
+  background: var(--selection);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* 滚动条完全隐藏（结果面板流式内容靠滚轮/触控板滚动） */
+::-webkit-scrollbar {
+  display: none;
+}
+
+html,
+body,
+#root {
+  background: transparent;
+  overflow: hidden;
+}
+
+.stage {
+  /* 表面永远等于窗口（CSS 锁定，与 JS 窗口尺寸不可能失步）：
+     动作行贴底、工具栏贴顶、圆角贴边都是结构性保证 */
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  /* 分离卡构造：stage 自身透明，不画表面——胶囊与二级浮层各自成卡
+     （圆角 + inset 描边画在卡上），卡片间缝隙与四周 PAD 留白透出桌面。
+     卡片边缘必须落在窗口内部（四周留白），CSS 圆角压窗口边界会出毛刺 */
+  user-select: none;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 13px;
+  /* 不要在此层加 transform/opacity 动画——WebKit 透明窗口下会合成出黑色浮层。
+     窗口尺寸 = 内容卡片并集 + 四周留白（测量后传给 Rust，见 App.tsx 的 FLOAT_PAD） */
+}
+
+/* ---- 动作条（胶囊卡片）----
+   margin = FLOAT_PAD（与 App.tsx 常量一致）：卡片四周的透明留白，
+   卡片圆角/描边全部收在窗口内部，避开 CSS 圆角压窗口边界的毛刺。
+   margin-left 由布局 effect 动态改写（二级贴右缘翻转时胶囊右移保持像素不动） */
+.bar {
+  align-self: flex-start;
+  margin: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  background: var(--surface);
+  /* 圆角 8px 沿用 demo B+；内边距从 demo 参数（5px 6px，条高 36px）收紧为
+     3px 4px（条高 32px）——2026-10-25 用户反馈：悬浮胶囊不应占据过多空间、
+     遮挡正文阅读，压尺寸只压空气不压字号（13px 保持） */
+  border-radius: 8px;
+  /* macOS 沿用零阴影定稿（2026-10-25：条窗原生 shadow 关，白胶囊贴深色
+     壁纸时阴影读作黑环；边缘信号 = --surface-edge 主题 token，见文件头）。
+     Windows 的悬浮感由 html.win 块承担（出血 + 双层轻投影），覆盖本值 */
+  box-shadow: var(--surface-edge);
+  user-select: none; /* 胶囊条是纯操作面：禁止选中文本（防点击/拖拽时出现选中高亮） */
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.action-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: none; /* 溢出收纳：按钮不收缩，超宽部分交给「更多」收纳而非压扁 */
+}
+
+/* 动作分组分隔线：短发丝线画在 gap 里，区分主按钮组与扩展动作组 */
+.action-slot + .action-slot {
+  position: relative;
+}
+
+.action-slot + .action-slot::before {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 14px;
+  background: var(--sep);
+}
+
+.chev {
+  width: 16px;
+  height: 26px;
+  margin-left: -4px; /* 贴近动作文字（吃掉按钮右 padding 6px 的大半），保留命中区 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.chev:hover {
+  /* ⌄ 是动作项的二级入口（展开服务菜单），不与主按钮的实底 hover 同级：
+     浅灰 tint + 箭头转正文色（2026-10-25 用户定稿「执行的入口实底，展开的
+     入口浅灰」；曾随 hover 统一改实底，层级乱） */
+  background: var(--hov);
+  color: var(--text);
+}
+
+.chev-svg {
+  transition: transform var(--menu-in-ms) var(--menu-in-curve);
+}
+
+.chev-svg.open {
+  transform: rotate(180deg);
+}
+
+/* ---- 二级浮层（分离卡）----
+   收纳面板（.pop.overflow，竖排锚定菜单）与窄单列浮出菜单（.pop.menu）
+   共用同一卡片语言：绝对定位盖在正文上，胶囊纹丝不动；
+   位置与窗口并集由布局 effect 计算（锚触发点左下、贴右缘翻转） */
+.pop {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  background: var(--surface);
+  border-radius: 8px; /* 与胶囊同档（同心圆角，见 .bar）；二者视觉相连，圆角必须同步 */
+  box-shadow: var(--surface-edge);
+  padding: 2px;
+  white-space: nowrap;
+  /* 只做淡入不做位移：入场动画期间的 transform 会污染
+     getBoundingClientRect 测量（布局 effect 依赖它算锚点） */
+  animation: pop-in 140ms ease;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop {
+    animation: none;
+  }
+}
+
+.pop.overflow {
+  /* 竖排菜单形态：与胶囊的"工具条"语言刻意拉开——更暗的底色、更大的内边距，
+     避免被误读为第二颗胶囊（层级：它是 ⌃N 展开的内容，不是另一个主体）。
+     宽度 = 最长行自然宽度（与 .pop.menu 同哲学，不设 min-width——短项菜单
+     不该被撑宽）；max-width 兜底超长自定义动作名，限高内滚：动作再多也只是
+     往下长。行内二级菜单因 overflow 裁切不能作为行的子元素渲染，
+     由布局 effect 提升到窗口层级定位 */
+  flex-direction: column;
+  gap: 1px;
+  width: max-content;
+  max-width: 220px;
+  max-height: 264px;
+  overflow-y: auto;
+  /* 底色继承 .pop 的 --surface（与胶囊同色，用户反馈一致优先）；
+     与胶囊的区隔靠竖排行结构 + 更大内边距 */
+  padding: 3px;
+}
+
+/* 收纳面板项：主体点击 = 默认服务执行，⌄ 才弹换渠道/引擎菜单。
+   竖排菜单行：整行可点（action 撑满），⌄ 恒在行尾 */
+.pitem {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  position: relative; /* 项内二级菜单的定位基准 */
+}
+
+.pop.overflow .action {
+  flex: 1 1 auto;
+  border-radius: 7px;
+  min-width: 0; /* 允许收缩，配合 max-width 的省略号兜底 */
+}
+
+.pop.overflow .action > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pchev {
+  width: 18px;
+  height: 26px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.pchev:hover {
+  /* 与 .chev:hover 同语言（展开入口浅灰 tint） */
+  background: var(--hov);
+  color: var(--text);
+}
+
+.pchev.open {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 行侧子菜单方向示能（§B.2.4）：触发符 ›/‹ 跟随实际弹出方向——布局 effect
+   按镜像翻转结果置 data-flip，右弹 ›、翻左弹 ‹；不做 ⌄/⌃ 开合旋转 */
+.pchev svg {
+  transition: transform 0.15s ease;
+}
+
+.pchev[data-flip="1"] svg {
+  transform: rotate(180deg);
+}
+
+/* ⌃N 展开中：触发钮整体点亮，明示面板从属（箭头旋转由 chev-svg.open 负责）。
+   悬停仍走统一实底 hover（下方 :is 规则），不与展开态叠加 */
+.action.more.open {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.action.more.open b {
+  color: var(--accent);
+}
+
+/* ⌄N 收纳徽标 */
+.action.more b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sec);
+  margin-left: 1px;
+}
+
+/* 徽标不再单独配 hover 色：随整钮统一实底 hover 转白（与其他动作一致，
+   2026-10-25 用户反馈不一致）；置于 .open 规则之后，展开中被悬停时也归一 */
+.action.more.syn-hover {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.action.more.syn-hover b {
+  color: var(--on-accent);
+}
+
+/* 窄单列浮出菜单：胶囊动作 ⌄ 与面板项 ⌄ 共用（二级形式全局统一）。
+   宽度 = 最长项自然宽度（max-content），不设 min-width——短项菜单不该被撑宽
+   （2026-10-25 用户重申；曾照搬 demo 的 min-width: 128px，已回收） */
+.pop.menu {
+  flex-direction: column;
+  gap: 1px;
+  width: max-content;
+  /* 最小宽度（2026-11-18 用户定稿）：两字短项菜单（如 Obsidian 的笔记/任务/卡片）
+     不再贴文字宽——托到 64px 给条目留呼吸感；四字菜单自然宽度已在此之上，
+     基本不受影响。旧原则「短项菜单不撑宽」就此只对 .pop.overflow 保留 */
+  min-width: 56px;
+  padding: 3px; /* 底色继承 .pop 的 --surface（与收纳面板同一菜单语言、同底色） */
+}
+
+.mitem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  /* 左 2px：菜单项无图标，文字贴近卡缘（原生菜单同款紧凑左距，
+   总 inset = 卡 3px + 项 2px = 5px；2026-10-25 用户两轮反馈收紧） */
+  padding: 4px 8px 4px 2px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+
+/* hover = 品牌色实底 + 白字（2026-10-25 定稿，与结果窗 chips/胶囊堆的浮层
+   hover 语言一致、原生 macOS 菜单行同形态）：蓝字在深底上对比 ~4:1 发闷，
+   实底白字 7:1+，「亮」由填充给。着色只有 .syn-hover 一条通道（原生 :hover
+   已摘除，理由见 .action 规则注释） */
+.mitem.syn-hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 480;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.action .ic {
+  display: inline-flex;
+  /* 图标跟文字同色（demo B+：图标不是次要信息，灰一档会读作「灰」），
+     hover/选中的变色由 .action 的 color 经 inherit 传导 */
+  color: inherit;
+  transition: color 120ms;
+}
+
+.action.syn-hover {
+  /* hover = 品牌色实底 + 白字（2026-10-25 定稿）：与二级菜单/结果窗 chips/
+     胶囊堆的浮层 hover 语言统一（原生控制中心按钮同形态）——蓝字在深底上
+     对比 ~4:1 发闷，实底白字 7:1+，「亮」由填充给（旧定稿「只变色不铺底」
+     翻案）。着色只有 .syn-hover 一条通道（2026-11-22 摘除原生 :hover）：
+     非 key 窗口被点击激活后 WebKit 会渲染原生 :hover 但样式重算不保证，
+     残留挂在非光标元素上（双亮实测：光标在总结、二维码仍亮）；窗口激活后
+     原生通道与合成通道各说各话，摘掉原生后残留从根上不存在 */
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.action:active {
+  /* 按下 = hover 实底压暗（压回灰色会闪） */
+  filter: brightness(0.88);
+}
+
+/* 暗色主题胶囊文字提亮（用户反馈 2026-10-25）：--text #ededf4 在墨面上
+   偏灰，纯白更脆；图标经 .ic inherit 一并提亮。hover 仍走上面的实心
+   品牌色（白字不变，只有底色在变） */
+:root.theme-dark .bar .action {
+  color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.theme-light) .bar .action {
+    color: #ffffff;
+  }
+}
+
+/* 尺寸手柄：右下角斜向（nwse）、底边纵向（ns） */
+.resize-handle {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 20;
+}
+
+.resize-handle-v {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 7px;
+  cursor: ns-resize;
+  z-index: 19;
+}
+
+/* hover 挂起：胶囊/结果窗口弹出瞬间压在光标下，压制 hover/焦点残留样式，
+   首次移动鼠标后恢复（.suppress-hover 由 JS 在弹出时挂上、mousemove 摘除）。
+   合成 hover（.syn-hover）与原生 :hover 同受压制 */
+.stage.suppress-hover
+  :is(.action, .action:hover, .action:active, .chip, .chip:hover, .chip.syn-hover, .tool.syn-hover) {
+  color: var(--text);
+  background: transparent;
+}
+
+/* 胶囊堆行侧项与行侧 chips 的挂起：静息态本就是墨底（非透明），压制时回落到
+   墨面配色而非透明——否则弹出瞬间 pill 会闪成无底文字 */
+.stage.suppress-hover .rail .pitem.syn-hover,
+.stage.suppress-hover .hchips .chip.syn-hover {
+  background: var(--ink-bg);
+  border-color: var(--ink-border);
+  color: var(--ink-text);
+}
+
+.stage.suppress-hover .rail .pitem.syn-hover .action,
+.stage.suppress-hover .rail .pitem.syn-hover .ic,
+.stage.suppress-hover .rail .pitem.syn-hover .pchev {
+  color: inherit;
+}
+
+/* .action .ic 已 inherit 文字色：suppress-hover 压住 .action 的 color 即可，
+   图标随之回落 --text，无需单独覆盖 */
+
+.stage.suppress-hover .chip.primary {
+  color: var(--accent-strong);
+}
+
+/* ---- 引擎/翻译服务选择行 ---- */
+.chips {
+  /* 方案：允许二级比一级宽——单行按自然宽度完整展开（窗口随之临时加宽，关闭即缩回）；
+     窄于主条时贴内容；超过窗口上限（.stage max-width）才折行兜底 */
+  align-self: flex-start;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+}
+
+.chip {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* 二级菜单动效（2026-10-20 定稿，替换旧的逐颗 26ms 级联）：菜单作为一个
+   物体整体浮现——入场一次运动（朝锚点方向 3px 位移 + 轻缩放，expo-out），
+   纯收起/切换走 110ms 退场（.m-out，App.tsx 的 switchMenu 以 fading 快照
+   续挂旧内容；执行动作的收起仍瞬时，结果区立即接管，退场反而抢戏）。
+   逐颗级联读作「排队蹦出」且总时长拖到 300ms+，是旧版生硬感的来源；
+   且单颗 chip 的 transform 会污染摆位 effect 对触发胶囊 getBoundingClientRect
+   的锚点测量（旧版 .hchips 被迫只淡入的根因）——整体化之后入场位移只挂在
+   容器或 keyed 内层上，被测元素（触发胶囊/槽位、容器自身的 offsetWidth/
+   Height 布局尺寸）都不经过动画，三类表面得以共用同一套位移语言 */
+@keyframes menu-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.985);
+  }
+}
+
+@keyframes menu-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(4px) scale(0.985);
+  }
+}
+
+/* 退场朝锚点收拢：位移比入场更小更快——消失不该比出现更抢戏 */
+@keyframes menu-out-up {
+  to {
+    opacity: 0;
+    transform: translateY(2px) scale(0.99);
+  }
+}
+
+@keyframes menu-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(3px) scale(0.99);
+  }
+}
+
+/* 槽位子菜单的入场内层：key=菜单值（App.tsx），兄弟切换（翻译⌄→搜索⌄）
+   重放入场即切换过渡；退场由容器承担（.m-out），内外分工互不叠加。
+   still = fading 快照续挂的旧内容：只淡出不入场 */
+.ocr-menu-slot .mflow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  transform-origin: 50% 100%;
+  animation: menu-in-up var(--menu-in-ms) var(--menu-in-curve);
+}
+
+/* 行侧 chips 同构：从触发胶囊方向（右缘）长出；行右对齐换行在内层完成 */
+.hchips .mflow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  transform-origin: 100% 50%;
+  animation: menu-in-left var(--menu-in-ms) var(--menu-in-curve);
+}
+
+.mflow.still {
+  animation: none;
+}
+
+/* 退场：容器整体淡出收拢，内容定格不可点（110ms 后 TS 卸载） */
+.ocr-menu-slot.m-out,
+.pop.overflow.rail.m-out {
+  animation: menu-out-up var(--menu-out-ms) var(--menu-out-curve) forwards;
+  pointer-events: none;
+}
+
+.hchips.m-out {
+  animation: menu-out-left var(--menu-out-ms) var(--menu-out-curve) forwards;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ocr-menu-slot .mflow,
+  .ocr-menu-slot.m-out,
+  .hchips,
+  .hchips .mflow,
+  .hchips.m-out {
+    animation: none;
+  }
+}
+
+.chip.syn-hover {
+  /* 与主胶囊一致：hover 只变色不铺底。syn-hover = 非 key 窗口合成 hover
+     （唯一着色通道，原生 :hover 已摘除，同 .action 注释） */
+  background: transparent;
+  color: var(--accent);
+}
+
+.chip.primary {
+  color: var(--accent-strong);
+  font-weight: 590;
+}
+
+/* 相邻项之间的小分隔线：短、居中，画在 gap 里不占布局 */
+.chip + .chip {
+  position: relative;
+}
+
+.chip + .chip::before {
+  content: "";
+  position: absolute;
+  left: -1.5px; /* gap 2px 的中点 */
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px; /* 1px 而非 0.5px：半像素线在分数坐标下会被抗锯齿稀释到不可见 */
+  height: 11px;
+  background: var(--line);
+}
+
+/* ---- 结果面板 ---- */
+.panel {
+  position: relative; /* 跟随指示（回到底部按钮）的定位基准 */
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  /* 结果窗口单卡：四周 8px 透明出血给外投影留渲染空间（窗口不再被卡片铺满），
+     卡片与胶囊同语言：--surf 表面 + inset 描边；外投影为 NSWindow 原生 shadow */
+  margin: 8px;
+  background: var(--surf);
+  border-radius: 12px;
+  /* 边缘信号 = --surface-edge（2026-10-25 两主题均 none，用户定稿零边线） */
+  box-shadow: var(--surface-edge);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 13px;
+  border-bottom: 0.5px solid var(--line);
+}
+
+/* OCR 面板标题栏可拖动 */
+.panel-head.grab {
+  cursor: grab;
+}
+
+.panel-head.grab:active {
+  cursor: grabbing;
+}
+
+.panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 590;
+}
+
+.panel-title .ic {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--pulse);
+  animation: blink 0.9s ease-in-out infinite;
+}
+
+/* 完成态：橙点变绿停 2s 再消失——给结果一个明确的「完成时刻」 */
+.dot.done {
+  background: var(--ok);
+  animation: none;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+.tool.syn-hover {
+  /* 与全局一致：hover 只变色不铺底；syn-hover = 非 key 窗口合成 hover
+     （唯一着色通道）。钉图窗（pin-*）没有合成事件流，工具钮不再有悬停
+     变色——可见性由 .pin:hover .pin-tools 承担，属可接受代价 */
+  background: transparent;
+  color: var(--accent);
+}
+
+/* 复制成功反馈：图标短暂变对勾（强调色） */
+.tool .ok {
+  color: var(--accent);
+}
+
+/* 钉住激活态 / 禁用态 */
+.tool.active {
+  color: var(--accent);
+  background: var(--hov);
+}
+
+/* 朗读中：常亮强调色 + 声波轻微呼吸，表示「正在出声」（再点即停） */
+.tool.speaking {
+  color: var(--accent);
+}
+
+.tool.speaking svg {
+  animation: tool-speaking 1s ease-in-out infinite;
+}
+
+/* 胶囊「朗读」动作进行中：同结果窗朗读钮的呼吸态（键动画共用 tool-speaking） */
+.action.speaking {
+  color: var(--accent);
+}
+
+.action.speaking svg {
+  animation: tool-speaking 1s ease-in-out infinite;
+}
+
+@keyframes tool-speaking {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 禁用（如无文本可复制）：压暗并去掉交互反馈 */
+.tool:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* 钉图失败反馈 */
+.tool.err {
+  color: var(--err);
+}
+
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.panel-body {
+  padding: 11px 13px 12px;
+  overflow-y: auto;
+  max-height: 268px;
+  overscroll-behavior: contain; /* 滚到边界不外溢，避免带动窗口抖动 */
+  will-change: scroll-position; /* 提升为合成层滚动，跟手丝滑 */
+  user-select: text;
+  cursor: auto;
+}
+
+/* 多值提取列表（链接/邮箱/验证码/号码） */
+.extract-group {
+  margin: 2px 0 4px;
+  /* 11px 中文在 1x 低分屏上发虚：统一 12px，层级靠 --sec 颜色+字重表达 */
+  font-size: 12px;
+  font-weight: 590;
+  color: var(--sec);
+}
+
+.extract-group:not(:first-child) {
+  margin-top: 10px;
+}
+
+/* AI 语义提取进行中的占位提示（确定性组已先渲染，语义组随后补齐） */
+.extract-loading {
+  padding: 8px 2px 4px;
+  font-size: 12px;
+  color: var(--sec);
+}
+
+/* 组计数徽标：随分组标签同行，弱化样式（灰底灰字）只作辅助信息 */
+.extract-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hov);
+  color: var(--sec);
+  font-size: 11px; /* 纯数字无低分屏发虚问题 */
+  line-height: 16px;
+  vertical-align: 1px;
+}
+
+.extract-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 0.5px solid var(--line);
+}
+
+.extract-item:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.extract-text {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
+  color: var(--text);
+}
+
+/* URL 路径弱化：域名保持正文字色，路径/查询灰——并列多条链接时快速分辨站点 */
+.url-path {
+  color: var(--sec);
+}
+
+/* 行操作默认隐藏（悬停浮现）：多行列表里常驻按钮成列重复、喧宾夺主。
+   按钮悬浮覆盖在行右端（absolute，脱离文档流）——值文本用满整行，
+   不为按钮预留空列。不做底板：按钮是裸文字（与 .action/.chip 同语言），
+   落在行右端文本通常已结束的位置 */
+.extract-acts {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.extract-item:hover .extract-acts,
+.extract-item:focus-within .extract-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 裸文字按钮无底板：长值（URL 等）折行会穿过按钮正下方。
+   悬停时用 mask 让文字右端渐隐给按钮让位——左侧正文仍可读，
+   按钮底下无文字残留；不用半透明底板遮盖（用户要求按钮下无背景） */
+.extract-item:hover .extract-text,
+.extract-item:focus-within .extract-text {
+  -webkit-mask-image: linear-gradient(to right, #000 60%, transparent 90%);
+  mask-image: linear-gradient(to right, #000 60%, transparent 90%);
+}
+
+.extract-acts button {
+  font-size: 12px; /* 与分组标签一致，避免 11px 中文低分屏发虚 */
+  font-weight: 510;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 0.5px solid var(--line);
+  background: var(--hov);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.extract-acts button:hover {
+  /* 与面板 hover 语言一致（.action/.chip）：只变色不铺黑 */
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-strong);
+}
+
+/* 二维码区（识图来源）：行结构复用 .extract-*。按钮常显不靠悬停——码常常
+   是面板唯一内容，悬停才浮现的按钮发现性太差（用户不知道能打开/复制）；
+   行数少（一帧几个码），常显不喧宾夺主 */
+.qr-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.qr-list .extract-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 按钮常显后正文常驻渐隐让位：长 URL 不从按钮底下穿过（短文本右侧是
+   空白，渐隐无视觉影响） */
+.qr-list .extract-item .extract-text {
+  -webkit-mask-image: linear-gradient(to right, #000 60%, transparent 90%);
+  mask-image: linear-gradient(to right, #000 60%, transparent 90%);
+}
+
+/* OCR 文本识别：识别原文区（两种模式随动作状态切换）：
+   原文模式（未执行动作）= 撑满面板全量展示；结果模式（已执行动作）= 折叠 3 行让位。
+   高度约束用 max-height 表达（可平滑过渡，实际高度 = min(内容, 上限)）：
+   展开态跟随内容自适应、上限 220px，而非固定高度 */
+.ocr-source-wrap {
+  position: relative;
+  /* flex 列内的子项：min-height:0 解除 min-content 卡死，
+     小窗口下允许被压缩，保证 footer 动作行不被裁出窗口 */
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition:
+    flex-grow 240ms ease,
+    max-height 240ms ease;
+}
+
+/* 原文模式：grow 撑满剩余空间；max-height 100% 只是给模式切换
+   一个可插值的起点（结果模式折叠高度从它过渡下来），本身不约束 */
+.ocr-source-wrap.full {
+  flex: 1 1 0px;
+  max-height: 100%;
+}
+
+/* 结果模式折叠：3 行（75px 内容 + 7px 下缝 + 0.5px 边线）。
+   basis 用 auto——高度完全由 max-height 钳制，内容不足时区域随之收窄 */
+.ocr-source-wrap.has-result {
+  border-bottom: 0.5px solid var(--line);
+  padding-bottom: 7px;
+  flex: 0 1 auto;
+  max-height: calc(75px + 7px + 0.5px);
+}
+
+/* 结果模式展开：上限抬到 220px（+7px 下缝 + 0.5px 边线），
+   高度跟随内容（不足 220px 时收缩到内容高度），超出部分自身滚动 */
+.ocr-source-wrap.has-result.expanded {
+  max-height: calc(220px + 7px + 0.5px);
+}
+
+/* 分割条：覆在原文区下边线上（border-bottom 处）的透明拖动命中区，
+   跨线两侧各 5px 好按。不新增任何可见线条——可拖提示 = 悬停时把已有的
+   border-bottom 染成品牌色（:has() 让父级响应子命中区的 hover，同一根线
+   只换色不加粗）。z-index 需压过 .ocr-source（内容滚动层）防文本区吃掉命中。
+   右端预留 44px 不作拖动命中：chevron 折叠钮（right:10px，骑在线上）就在
+   那里，命中区让位给它，两种手势互不干扰 */
+.ocr-split {
+  position: absolute;
+  left: 0;
+  right: 44px;
+  bottom: -5px;
+  height: 10px;
+  cursor: row-resize;
+  z-index: 2;
+  touch-action: none;
+}
+
+.ocr-source-wrap.has-result:has(> .ocr-split:hover),
+.ocr-source-wrap.has-result:has(> .ocr-split:active) {
+  border-bottom-color: var(--accent-strong, var(--accent));
+}
+
+/* 系统减弱动态效果时跳过模式切换过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .ocr-source-wrap {
+    transition: none;
+  }
+}
+
+/* 识别原文：排版与结果区同规格（13px/1.8/0.02em），颜色降为中性灰蓝——
+   大面积原文的阅读舒适度优先；「引用来源」语义改由左侧半透明竖线表达。
+   高度完全由 wrap 的 flex 基数钳制，内部只负责溢出滚动 */
+.ocr-source {
+  padding: 2px 12px 2px 10px;
+  border-left: 2px solid var(--source-line);
+  font-size: 13px;
+  line-height: 1.8;
+  letter-spacing: 0.02em;
+  color: var(--source);
+  border-radius: 0 4px 4px 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: text;
+  cursor: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 表格预览态：观感对齐原文框（左边线 + 同字号），可滚动；.md 提供表格排版 */
+.ocr-source-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 12px 2px 10px;
+  border-left: 2px solid var(--source-line);
+  border-radius: 0 4px 4px 0;
+  user-select: text;
+}
+
+/* 预览/编辑切换钮：右下角小字弱化，不与动作行抢注意力 */
+.ocr-source-toggle {
+  align-self: flex-end;
+  margin: 4px 10px 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--sec);
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.ocr-source-toggle:hover {
+  color: var(--text);
+  background: var(--hov);
+}
+
+/* 可编辑暗示：hover 时极淡的中性底色（原文是 contentEditable，
+   可就地改字后再执行动作——此前没有任何视觉暗示）。原为品牌紫 tint
+  （--hov），整片罩在原文区上带色相、暗底发紫（2026-11-05 用户否掉）——
+   改中性墨/白且比原 tint 更淡，只是「有反馈」而非「变色」 */
+.ocr-source:hover {
+  background: var(--edit-hint);
+}
+
+/* 视觉提取占位：模型看图识别中，原文区尚无文本时的提示行。
+   absolute 定位盖在原文区上，流式文本一到即被原文遮住 */
+.ocr-vision-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 6px 12px 2px 12px;
+  font-size: 12px;
+  color: var(--source);
+  opacity: 0.6;
+  pointer-events: none;
+  animation: vision-hint-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes vision-hint-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* 可编辑原文（contentEditable）：去掉默认聚焦描边，保持与面板无缝 */
+.ocr-source:focus {
+  outline: none;
+}
+
+/* 折叠切换骑在原文区底部分隔线上（右端）：不占文字排版空间，
+   自带表面色遮住身下的分隔线；下探的半截覆盖在结果区首行右端，
+   面积仅一个 13px 图标，不影响结果阅读 */
+.ocr-toggle {
+  position: absolute;
+  bottom: 0;
+  right: 10px;
+  transform: translateY(50%);
+  z-index: 2;
+  border: none;
+  background: var(--surf);
+  color: var(--sec);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 5px;
+}
+
+.ocr-toggle:hover {
+  background: var(--hov);
+}
+
+.ocr-toggle .chev-svg {
+  transition: transform 0.15s ease;
+}
+
+.ocr-toggle .chev-svg.open {
+  transform: rotate(180deg);
+}
+
+/* OCR 结果区（原文下方）：上边界由 .ocr-source-wrap 的固定线承担，
+   此处不再画线（画在滚动区内会随内容滚动） */
+.ocr-result {
+  font-size: 13px;
+  line-height: 1.85;
+  letter-spacing: 0.02em;
+  user-select: text;
+}
+
+/* 机器翻译纯文本通道：API 返回即纯文本，按原样展示（保留换行、不做 markdown 解释），
+   版式基线（字号/行高/字距）随 .ocr-result */
+.ocr-result .plain-text {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+/* OCR 面板动作行：对识别文本执行的 AI 动作（紧凑版胶囊按钮） */
+/* OCR 面板主体：原文区固定，结果区独立滚动（动作行按常规流排在面板底部） */
+.ocr-main {
+  flex: 1;
+  min-height: 0;
+  /* 动作行在流内占位，底部只留呼吸缝；二级菜单展开时排在动作行下方 */
+  padding: 8px 13px 3px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 底部动作行 = 窗口 footer：恒贴窗口底边。
+   有结果区时由其 flex:1 撑满（margin-top:auto 恒为 0）；
+   无结果区（文本识别未执行动作）时由 margin-top:auto 吸收剩余空间，
+   动作行同样贴底——不会悬在内容下方。position:relative 兼作
+   「回到底部」/二级菜单槽位的定位锚点 */
+.ocr-actions {
+  position: relative;
+  margin-top: auto;
+  flex: none;
+  display: flex;
+  /* 单行不折行：放不下的尾部动作收进行尾「更多 ⌃」（App.tsx 溢出收纳），
+     窄窗不再挤成多行 */
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+  justify-content: flex-start; /* 动作按钮靠左（与正文同缘），不居中 */
+  gap: 1px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--line);
+}
+
+/* 「更多」钮 hover 命中区外扩（§B.5.1）：伪元素随槽位外扩命中范围，
+   视觉零变化——合成 hover 的 elementFromPoint 与点击都落回本槽位，
+   驻留展开更容易触发；外扩量避开左右邻位（行 gap 仅 1px） */
+.more-slot {
+  position: relative;
+}
+
+.more-slot::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px -2px;
+}
+
+/* 溢出测算行：绝对定位覆在动作行内容盒上、visibility 隐藏不接事件——
+   与真实行动作同构同宽（同字体同内边距同 gap），供收纳计算逐项量宽 */
+.ocr-measure {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ⌄ 槽位子菜单（§B.5.3 行 ⌄ 同规则）：绝对定位浮层——锚在动作行上方，
+   左缘对齐触发槽位、底边距行上缘 8px（定位 effect 摆位，越界钳制）；
+   限宽换行向上生长、限高内滚；临时遮盖正文属浮层语义。窗口生长机制
+   （RESULT_MENU_GROW + 冻结/解冻）随之退役——尺寸模型回到「只由拖动/
+   预设改变」。chips 跟面板配色（§B.5 同规则：悬停/选中只变文字色），
+   8px 方圆角与动作行按钮同档（用户定稿 2026-10-20，胶囊堆行侧子菜单
+   仍是胶囊形）；相邻分隔线不适用于浮层 chips */
+.ocr-menu-slot {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 5px;
+  width: max-content;
+  overflow-y: auto;
+  /* 入场在内层 .mflow（keyed）、退场由 .m-out 承担：容器自身保持无动画，
+   定位 effect 的 left/top 与 offsetWidth/Height 测量不经过任何 transform */
+}
+
+.ocr-menu-slot .chip {
+  height: 24px;
+  padding: 0 11px;
+  /* 8px 方圆角（用户定稿 2026-10-20）：与正下方动作行按钮同档，不再用胶囊形；
+     胶囊堆的行侧子菜单（.hchips）仍是胶囊形 */
+  border-radius: 8px;
+  /* 反色墨面（用户定稿 2026-10-20）：chip 叠在结果正文上，不透明墨底 +
+     白字（任何半透明都会透字）；无边框无投影，暗色主题墨底叠暗面板靠
+     --ink-border 细白边立形；默认服务 = 浅靛文字（见下方 .primary） */
+  background: var(--ink-bg);
+  border: 1px solid var(--ink-border);
+  color: var(--ink-text);
+}
+
+/* hover = 蓝底白字（用户定稿 2026-10-20）：文字恒为白色，只有底色在变。
+   syn-hover = 非 key 窗口合成 hover（结果窗不点击就要有 hover 反馈） */
+.ocr-menu-slot .chip.syn-hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.ocr-menu-slot .chip:active {
+  filter: brightness(0.88);
+}
+
+.ocr-menu-slot .chip + .chip::before {
+  display: none;
+}
+
+/* 结果窗溢出浮层（§B.5.2 定稿：竖排胶囊堆）——无容器卡，每颗胶囊独立
+   浮层（实底 + 发丝 + 小投影），堆内右对齐成列。DOM 挂在 .panel 下：
+   .ocr-actions（单行收纳裁切）与 .ocr-main（菜单生长兜底）都 overflow:hidden，
+   向上出界的浮层必被裁切，面板是第一个不裁切的定位锚（position: relative）。
+   定位：内容右缘 13px 贴窗口内容区（.ocr-main 水平 padding）、内容底常态 =
+   动作行上方 8px（3px 主区底距 + 0.5px 发丝 + 5px 行上距 + 26px 行高 + 8 =
+   42.5px；offset 配负 margin 时内容内边距 = offset 值本身）；「回到底部」钮
+   可见（rail-lift）时抬到 34px 让出 6+22px 带，随 150ms 过渡落位。滚动容器
+   隐形，内边距 + 负 margin 补偿投影不被滚动边界裁切：限高 276 = 内容 264 +
+   12 补偿，内容限高再按面板剩余高度钳制（42.5 + 顶缘 8 呼吸 + 12 补偿 ≈ 62） */
+.pop.overflow.rail {
+  right: 13px;
+  bottom: 42.5px;
+  align-items: flex-end;
+  gap: 5px;
+  background: transparent;
+  /* 圆角 8px + box-shadow none：macOS 零线条（容器透明不吃 .pop 基类发丝）；
+     Windows 上容器带 1px 发丝描边（html.win 正例清单特异性更高），描边随圆角走 */
+  border-radius: 8px;
+  box-shadow: none;
+  padding: 0 12px 12px 0;
+  margin: 0 -12px -12px 0;
+  max-height: min(276px, calc(100% - 62px));
+  /* 整体入场：从「更多 N⌄」钮方向（右下角）浮起，压过 .pop 的纯淡入；
+     overflow↔pmenu 切换时堆保持挂载，入场只在堆首次展开时播一次 */
+  transform-origin: 100% 100%;
+  animation: menu-in-up var(--menu-in-ms) var(--menu-in-curve);
+  transition: bottom var(--menu-in-ms) var(--menu-in-curve);
+}
+
+/* 减弱动效须紧随其后声明：前面的总 reduced-motion 块与本规则同特异度，
+   按源序后者胜——放远了会被这里的入场动画压过 */
+@media (prefers-reduced-motion: reduce) {
+  .pop.overflow.rail,
+  .pop.overflow.rail.m-out {
+    animation: none;
+  }
+}
+
+.pop.overflow.rail.rail-lift {
+  bottom: 68.5px;
+}
+
+/* 堆内胶囊：悬浮在正文上 = 墨面反色（2026-10-20 用户定稿，与子菜单 chip
+   同语言；§B.5.2 的「实底+发丝+投影」随后翻案）。无边框无投影——白底上的
+   白胶囊+发丝区分不开（用户反馈），墨面靠反差立形 */
+.rail .pitem {
+  width: auto;
+  height: 28px;
+  gap: 2px;
+  padding: 0 4px 0 9px;
+  border-radius: 999px;
+  background: var(--ink-bg);
+  border: 1px solid var(--ink-border);
+  color: var(--ink-text);
+}
+
+/* 墨底上的按钮/箭头/图标继承墨面文字色（.action 自带 --text 深色、
+   .action .ic 自带 --sec 灰，均需压过） */
+.rail .pitem .action,
+.rail .pitem .ic,
+.rail .pitem .pchev {
+  color: inherit;
+}
+
+/* hover = 蓝底白字（与子菜单 chip 同款交互）：文字一律白，含展开态胶囊；
+   .ic 图标写死了 --sec 灰，必须一并显式覆盖（用户反馈：图标要跟文字同色）。
+   .syn-hover = 非 key 窗口合成 hover（结果窗不点击就要有 hover 反馈，
+   类由 useSynHover 挂在 .pitem 整颗胶囊上） */
+.rail .pitem.syn-hover {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.rail .pitem.syn-hover .action,
+.rail .pitem.syn-hover .ic,
+.rail .pitem.syn-hover .pchev {
+  color: var(--on-accent);
+}
+
+/* 选中/展开态：只变文字色（浅靛在墨底上可读），不加底色 */
+.rail .pitem.open .action,
+.rail .pitem.open .pchev {
+  color: var(--ink-accent);
+}
+
+/* 展开态胶囊被悬停：同样走蓝底白字——本规则必须排在 .open 之后，
+   否则浅靛/深靛文字落在品牌色底上 = 蓝底蓝字（用户指出的拉跨点） */
+.rail .pitem.open.syn-hover .action,
+.rail .pitem.open.syn-hover .ic,
+.rail .pitem.open.syn-hover .pchev {
+  color: var(--on-accent);
+}
+
+/* 覆盖 .pop.overflow .action 的拉伸/方角（特异度需压过它） */
+.pop.overflow.rail .action {
+  flex: 0 0 auto;
+  height: 28px;
+  border-radius: 999px;
+}
+
+.rail .pchev {
+  width: 18px;
+  height: 20px;
+  border-radius: 999px;
+}
+
+.rail .pchev svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 子菜单横向 chips（§B.5.3）：独立浮层无容器，定位 effect 摆到触发胶囊
+   左侧（右缘距 6px、垂直居中）；限宽换行、行右对齐；投影与胶囊同规格。
+   带 .pop 基类（点外收起的浮层判定 + 入场动画），卡片外观全部清零 */
+.hchips {
+  z-index: 10;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  /* 入场在内层 .mflow、退场由 .m-out 承担：容器保持无动画（压过 .pop 的
+     pop-in 淡入，避免与内层入场叠加成双重淡入） */
+  animation: none;
+}
+
+.hchips .chip {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  /* 反色墨面：同 .ocr-menu-slot .chip（2026-10-20，§B.5.3 子菜单同一语言） */
+  background: var(--ink-bg);
+  border: 1px solid var(--ink-border);
+  color: var(--ink-text);
+}
+
+.hchips .chip.syn-hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+/* 行侧子菜单容器：透明盒不拦截指针——盒子的缝隙/边距虽不可见，但会盖住
+   相邻胶囊堆 pill 的 hover/click（2026-10-26 用户反馈：悬停只在 pill 下
+   边缘生效）；交互全部交给 chip 自身，容器空白区穿透到下层 */
+html.win .hchips {
+  pointer-events: none;
+}
+
+html.win .hchips .chip {
+  pointer-events: auto;
+}
+
+.hchips .chip:active {
+  filter: brightness(0.88);
+}
+
+/* 识别中占位：截图预览（两段式推送，文本回填前显示） */
+.ocr-source-img {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+/* （识别失败的展示已收敛到全局 toast，原文区不再有错误态样式） */
+
+/* 固定上界线已并入上方 .ocr-source-wrap.has-result（边线 + 折叠基数） */
+
+/* 结果滚动区：弹性撑满原文区与 footer（动作行）之间的全部空间——
+   footer 恒贴窗口底边；内容超限仅此区域滚动 */
+.ocr-result-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain; /* 滚到边界不外溢，避免带动窗口抖动 */
+}
+
+.action.sm {
+  height: 26px; /* 24px 点击容错偏紧，抬到 26px 更稳 */
+  padding: 0 6px;
+  gap: 3px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.action.sm .chev {
+  height: 26px;
+}
+
+.action.active {
+  /* 选中动作：无背景，彩色文字/图标即选中态 */
+  color: var(--accent-strong);
+  font-weight: 590;
+}
+
+.action.active .ic {
+  color: var(--accent-strong);
+}
+
+/* 选中动作被悬停：与其它动作同款蓝底白字——本组必须排在 .active 之后，
+   否则 active 的品牌色文字压过 hover 白字 = 品牌底品牌字，文字不可读
+   （2026-10-25 用户反馈） */
+.action.active.syn-hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.action.active.syn-hover .ic {
+  color: var(--on-accent);
+}
+
+/* ---- 钉图窗口（pin-*）：无边框置顶图片 ---- */
+.pin {
+  position: relative;
+  width: max-content;
+  /* 12px 透明出血（toast .stage 同款）：给图片的 CSS 投影留渲染空间——
+     窗口=图片精确尺寸时投影被窗口边界整个裁掉，钉图呈「裸贴」无悬浮感
+     （2026-10-25 用户反馈太满）。与 PAD 常量同步（PinView.tsx / pin.rs） */
+  padding: 12px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+}
+
+.pin img {
+  display: block;
+  border-radius: 8px;
+  /* 发丝线描边必须用 box-shadow spread 画、不能用 border：全局 border-box 下
+     border 吃进内容区——nat 宽的图被 0.5px 边框挤成 (nat-1)px 内容盒，整图
+     0.998× 重采样，尺寸看不出变、锐度整张发虚（2026-10-27「钉图不如原图
+     清晰」的根因，此前修的 scale 快照/像素对齐都在它底下）。spread 环 +
+     双层投影随圆角裁切，布局零占位 */
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 4px 16px rgba(0, 0, 0, 0.28),
+    0 1px 3px rgba(0, 0, 0, 0.22);
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* 悬停工具条：默认隐藏，悬停浮现（识别文字 / 复制 / 关闭）。
+   半透明磨砂底（macOS 悬浮控件惯例）：backdrop-filter 把底下图像磨成色块，
+   比实心底遮挡感低、又保住图标对比度；saturate 防透出的颜色发灰 */
+.pin-tools {
+  position: absolute;
+  top: 18px; /* 出血 12 + 原内距 6：工具条贴图片右上角（出血加入后同位移） */
+  right: 18px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.72);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 0.5px solid var(--line);
+  border-radius: 9px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pin-tools {
+    background: rgba(40, 40, 44, 0.68);
+  }
+}
+
+.pin:hover .pin-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ocr-result .error {
+  color: var(--bad, #e5484d);
+  font-size: 12px;
+}
+
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--pulse);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 流式输出 + 用户上翻阅读时出现的「回到底部」按钮：
+   锚在动作行上（position:relative），悬浮于结果区右下、动作行上方 */
+.jump-down {
+  position: absolute;
+  right: 2px;
+  bottom: calc(100% + 6px);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0.5px solid var(--line);
+  border-radius: 50%;
+  background: var(--surf);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.output {
+  font: inherit;
+  width: 100%; /* 折行：继承面板宽度，不撑开 */
+  line-height: 1.85;
+  letter-spacing: 0.015em;
+}
+
+/* ---- markdown 排版层（AI 输出统一走此样式） ---- */
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p {
+  margin: 0 0 12px;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-size: 14px;
+  font-weight: 640;
+  margin: 14px 0 7px;
+}
+
+.md ul,
+.md ol {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+
+.md li {
+  margin: 5px 0;
+}
+
+.md strong {
+  /* 正文不刻意加粗：模型输出常滥用 **加粗** 标记，压回中等偏轻字重（苹方取整为 Medium） */
+  font-weight: 550;
+}
+
+.md code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  background: var(--hov);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.md pre {
+  background: var(--hov);
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 11px;
+  overflow-x: auto;
+  margin: 0 0 8px;
+}
+
+.md pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.md table {
+  border-collapse: collapse;
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+
+.md th,
+.md td {
+  border: 0.5px solid var(--line);
+  padding: 4px 8px;
+}
+
+.md blockquote {
+  margin: 0 0 8px;
+  padding: 2px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--sec);
+}
+
+.md hr {
+  border: 0;
+  border-top: 0.5px solid var(--line);
+  margin: 10px 0;
+}
+
+.md a {
+  color: var(--accent);
+}
+
+/* 翻译要点：次要信息区（小字弱色），不参与复制 */
+.notes {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--line);
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--sec);
+  word-break: break-word;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.placeholder {
+  color: var(--sec);
+  /* 出场淡入 + 呼吸明暗（小元素 opacity 动画安全，不影响窗口合成） */
+  animation:
+    placeholder-in 260ms ease-out,
+    placeholder-breathe 1.8s ease-in-out 260ms infinite;
+}
+
+@keyframes placeholder-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes placeholder-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.error p {
+  color: var(--err);
+  line-height: 1.55;
+  margin-bottom: 9px;
+  word-break: break-all;
+}
+
+.retry {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--hov);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.retry:hover {
+  background: var(--press);
+}
+
+/* ---- Windows 悬浮层（html.win 根类，见 main.tsx）----
+   方案甲「一卡一窗 + 出血投影」（2026-10-26 定稿）：胶囊 / 收纳面板 / 窄单列
+   菜单 / 结果面板各是一扇窗口，窗口 = 卡片 + 四周 8px 透明出血（FLOAT_PAD，
+   与 floating/mod.rs、App.tsx 三处一致），CSS 轻投影画在出血区——卡片从
+   「贴纸」变悬浮。历史归因更正：零出血时代「任何留白透出桌面成透明圈」
+   的根因是 toast 的影太淡（0.16/0.1 读不出深度只余一圈晕），不是出血本身
+   ——钉图 12px 出血 + 双层投影同期在 Windows 真机实证后翻案。卡间缝仍是
+   真实桌面，点击穿透、由钩子按缝外点击 dismiss。
+   圆角对齐 DWM 物理半径（系统约 8 物理像素）：CSS 弧若大于 DWM 弧，角部
+   会出现「CSS 半透明弧 vs 系统裁切弧」的双层抗锯齿毛刺，收到 ≤DWM 后可见
+   角恒由系统合成器裁出；发丝描边取 1 物理像素——0.5px 在分数缩放（1.25/1.5）
+   下被抗锯齿稀释成糊线（--dpr 由 main.tsx 注入，跨屏 DPI 变化随 resize 刷新）。
+   macOS 无 .win 根类，以下规则不生效，分离卡
+   （8px 出血 + 原生阴影按内容轮廓画影）样式零改动。 */
+html.win .stage {
+  background: transparent;
+}
+
+html.win .bar,
+html.win .panel,
+html.win .pop {
+  border-radius: calc(8px / var(--dpr, 1));
+}
+
+/* 出血 = FLOAT_PAD = 8px（三处同步，见 mod.rs）：.bar/.panel 的基础规则
+   本就是 8px margin，这里统一显式写出并为弹层卡补上（.pop 基类无 margin）。
+   **正面列举**有卡面的元素（.bar/.panel/.pop.menu/.pop.overflow 弹层卡）；
+   透明容器（.pop.overflow.rail / .pop.hchips）不吃出血、不描边、不加投影
+   （2026-10-25 用户定稿：描边画上去就是「透明的边框」bug）——也不要用
+   html.win .pop 通配 + 豁免重置：豁免会被 :not() 链的特异性压过（同日
+   事故根因）。胶囊堆容器（.pop.overflow.rail）的 class 含 overflow——
+   必须 :not(.rail) 排除，否则出血 margin 会把透明容器推离定位锚点 */
+html.win .bar,
+html.win .panel,
+html.win .pop.menu,
+html.win .pop.overflow:not(.rail) {
+  margin: 8px;
+}
+
+/* 悬浮感 = 双层轻投影（近距定形 + 远距环境）画在出血区 + 1px 发丝内描边。
+   影的下坠范围（y 偏移 + blur）必须收在 8px 出血内且尽量贴卡：1+4=5——
+   曾用 3+10=13px，越出出血 5px 被窗口边界硬切，白底上是一条下坠黑带
+   （2026-11-18 用户反馈「阴影太高」，两级收紧后的定稿值）。影强不得落回
+   toast 的 0.16/0.1 淡影区间——那是「透明圈」的成因 */
+html.win .bar,
+html.win .panel,
+html.win .pop.menu,
+html.win .pop.overflow:not(.rail) {
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.22),
+    0 1px 1px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+/* 暗色主题：白 14% 细边 + 加重的投影（比亮色 0.22/0.14 略重，暗壁纸靠发丝边
+   + 影读层次）。2026-11-18 从 0.45/0.3 降回 0.3/0.2——加重值按「暗卡贴暗壁纸」
+   调的，胶囊实际经常浮在白色内容页上，0.45 在白底是一团黑；几何随基类收短
+   （1+4=5 收在出血内，详见上方悬浮感注释）。收纳面板（.pop.overflow:not(.rail)）
+   与胶囊同待遇——此前漏列，暗色下面板回落亮色值、发丝边是黑 14%（暗卡上
+   不成立） */
+html.win.theme-dark .bar,
+html.win.theme-dark .panel,
+html.win.theme-dark .pop.menu,
+html.win.theme-dark .pop.overflow:not(.rail) {
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.3),
+    0 1px 1px rgba(0, 0, 0, 0.18),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  html.win:not(.theme-light):not(.theme-dark) .bar,
+  html.win:not(.theme-light):not(.theme-dark) .panel,
+  html.win:not(.theme-light):not(.theme-dark) .pop.menu,
+  html.win:not(.theme-light):not(.theme-dark) .pop.overflow:not(.rail) {
+    box-shadow:
+      0 1px 4px rgba(0, 0, 0, 0.3),
+      0 1px 1px rgba(0, 0, 0, 0.18),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* ---- 深色材质（2026-10-25 定稿：token 化，无独立结构规则）----
+   历史教训存档：本文件曾叠放四段互相冲突的「材质体系」块（CSS 模拟 B+ /
+   vibrancy B+ / 处方一 elevated / A 哑光），后又衍生暗色独立结构规则
+   （渐变/高光/暗边/发丝/颗粒）——亮色一套、暗色另一套，历次「只坏在暗色」
+   的问题（残影/白+黑双线/黑中灰）全部出自暗色分支，且改版时多处同文
+   （强制暗色块 + 跟随系统暗色块）漏改其一就「没改彻底」。2026-10-25 收敛：
+   表面与边缘收敛为 --surface / --surface-edge 两个 token（定义在文件头
+   主题 token 区），亮暗共用同一条结构规则（.bar/.pop 的 background/
+   box-shadow），主题只换值——此类漂移在结构上不可能再发生。
+   暗色 token 值 = elevated 提亮面（#34343c→#2b2b31，Spotlight 式）+ 零
+   边缘线条；悬浮感全部由原生 NSWindow shadow 承担（FLOAT_PAD=8，main.rs）。
+   ⚠️ 颗粒层（4.5% fractalNoise，mix-blend-mode: overlay）不再恢复：blend
+   mode 在 WKWebView 透明窗上触发合成器残帧（wry#1848 同类，macOS 26 实测）。
+   ⚠️ vibrancy 材质（material.rs）2026-10-25 停用（ENABLED=false）：
+   menu 材质基色致「黑中有灰」，重开条件见该文件头注释。 */

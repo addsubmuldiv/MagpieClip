@@ -1,0 +1,1854 @@
+/* 拾词主窗口：极简主义——单色墨系 + 大量留白 + 发丝线，无装饰（Apple / Dieter Rams 式克制） */
+:root {
+  color-scheme: light dark;
+  /* 表面 */
+  --bg: #f5f5f7;
+  --side: #f5f5f7; /* 与背景同色：只用发丝线分区，弱化侧栏存在感 */
+  --card: #ffffff;
+  /* 文本（--sec 须 ≥ WCAG AA 4.5:1） */
+  --text: #1d1d1f;
+  --sec: #6e6e73;
+  /* 线与交互面 */
+  --line: rgba(0, 0, 0, 0.08);
+  --hov: rgba(0, 0, 0, 0.05);
+  /* 交互色 = 系统蓝（双色极简：墨阶为骨、蓝为交互强调）；语义色仅用于状态 */
+  --accent: #0a7aff;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(10, 122, 255, 0.12);
+  --knob: #ffffff;
+  /* 语义状态 */
+  --danger: #d92f2f;
+  --ok: #1f9d4d;
+  --bad: #d92f2f;
+  --warn: #b45309;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --side: #1c1c1e;
+    --card: #28282a;
+    --text: #f5f5f7;
+    --sec: #98989f;
+    --line: rgba(255, 255, 255, 0.1);
+    --hov: rgba(255, 255, 255, 0.07);
+    --accent: #3f8cff;
+    --on-accent: #ffffff;
+    --accent-soft: rgba(63, 140, 255, 0.16);
+    --knob: #ffffff;
+    --danger: #ff6b61;
+    --ok: #32ad62;
+    --bad: #ff6b61;
+    --warn: #f5a623;
+    /* 暗底上整体提亮一档，保住色相可辨 */
+                        }
+}
+
+/* ---- 用户强制外观（设置页：亮色/暗色/跟随系统）----
+   「跟随系统」不挂 class，纯走媒体查询；「亮色/暗色」由前端在 html 挂
+   theme-light/theme-dark（特异性 0,2,0 > 媒体查询 :root 的 0,1,0）。
+   同时固定 color-scheme：原生控件/滚动条渲染跟随强制主题 */
+:root.theme-light {
+  color-scheme: light;
+  --bg: #f5f5f7;
+  --side: #f5f5f7;
+  --card: #ffffff;
+  --text: #1d1d1f;
+  --sec: #6e6e73;
+  --line: rgba(0, 0, 0, 0.08);
+  --hov: rgba(0, 0, 0, 0.05);
+  --accent: #0a7aff;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(10, 122, 255, 0.12);
+  --knob: #ffffff;
+  --danger: #d92f2f;
+  --ok: #1f9d4d;
+  --bad: #d92f2f;
+  --warn: #b45309;
+}
+
+:root.theme-dark {
+  color-scheme: dark;
+  --bg: #1c1c1e;
+  --side: #1c1c1e;
+  --card: #28282a;
+  --text: #f5f5f7;
+  --sec: #98989f;
+  --line: rgba(255, 255, 255, 0.1);
+  --hov: rgba(255, 255, 255, 0.07);
+  --accent: #3f8cff;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(63, 140, 255, 0.16);
+  --knob: #ffffff;
+  --danger: #ff6b61;
+  --ok: #32ad62;
+  --bad: #ff6b61;
+  --warn: #f5a623;
+  /* 与系统暗色（媒体查询块）同款提亮 */
+}
+
+/* 强制暗色时与系统暗色同款的灰度抗锯齿（原媒体查询只覆盖跟随系统的路径） */
+:root.theme-dark body {
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* 滚动条完全隐藏：滚动靠滚轮/触控板；不占布局、无出现/消失闪动 */
+::-webkit-scrollbar {
+  display: none;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 13px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 次像素渲染只关暗色：亮色用系统默认渲染，13px 中文更锐利；暗色灰度抗锯齿避免彩边 */
+@media (prefers-color-scheme: dark) {
+  body {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.loading {
+  padding: 48px;
+  text-align: center;
+  color: var(--sec);
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* ---- 顶栏：品牌居左 + 组 tabs 居中（T 型导航的横边，见 App.tsx NAV_GROUPS） ---- */
+.topbar {
+  position: relative; /* 组 tabs 绝对居中的锚 */
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 10px 18px 10px 16px;
+  background: var(--side);
+  border-bottom: 0.5px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+}
+
+.mark {
+  width: 26px;
+  height: 26px;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+/* 组 tabs：macOS 分段控件——一条凹陷浅槽装四组，选中项是浮起白卡（投影 + 发丝描边）。
+   对窗口真居中（brand 宽度 ~100px、槽半宽 ~180px，最窄窗口下也不会压到品牌区） */
+.group-tabs {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--hov);
+  border-radius: 9px;
+}
+
+.group-tab {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  color: var(--sec);
+  padding: 4px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: color 140ms, background 140ms, box-shadow 140ms;
+}
+
+.group-tab:hover {
+  color: var(--text);
+}
+
+.group-tab.on {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 1px 2.5px rgba(0, 0, 0, 0.12);
+}
+
+.shell-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- 侧栏（T 型竖边：当前组内的页面项） ---- */
+.side {
+  width: 196px;
+  flex-shrink: 0;
+  background: var(--side);
+  border-right: 0.5px solid var(--line);
+  padding: 14px 10px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--sec);
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms, color 120ms;
+}
+
+.nav-item:hover {
+  color: var(--text);
+  background: var(--hov);
+}
+
+.nav-item.active {
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.nav-ic {
+  display: flex;
+  color: var(--sec);
+}
+
+.nav-item.active .nav-ic {
+  color: var(--on-accent);
+}
+
+/* ---- 内容区 ---- */
+.content {
+  flex: 1;
+  min-width: 0;
+  /* 滚动条已隐藏（见顶部规则），auto/scroll 均不占布局 */
+  overflow-y: auto;
+  /* 页底不留白：保存条吸在底部时它的静止位就等于贴底位，
+     滚到最后一页才不会「脱离」上浮；没有保存条的页面自己补这段留白（见下） */
+  padding: 36px 44px 0;
+}
+
+.content > :last-child:not(.save-bar) {
+  margin-bottom: 52px;
+}
+
+/* 页首导读：左侧细墨线标记 + 限宽（中文一行约 40 字），与操作区明确分层 */
+.page-hint {
+  max-width: 600px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  color: var(--sec);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  line-height: 1.75;
+  margin-bottom: 24px;
+}
+
+/* 动作全关提示：随开关状态出现/消失（全关时划词不再弹出浮动条）。
+   克制墨系：无警示色，仅灰底 + 次级文字（与 .page-hint 同语言） */
+.all-off-note {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--hov);
+  color: var(--sec);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+h2.sec {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--sec);
+  margin: 28px 0 10px;
+}
+
+/* ---- 分组卡片：白卡轻浮起——发丝线定边界，两层极轻落影给厚度（暗色下落影
+   不可见，由发丝线兜底分离度）；圆角 12 与分段控件同一曲线语言 ---- */
+.card {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 8px;
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 2px 8px rgba(0, 0, 0, 0.03);
+}
+
+.card + .card {
+  margin-top: -4px; /* 同组卡片贴合 */
+}
+
+/* Star / 分享 / 反馈：一段轻文案流（次级色、居中），动作是行内链接。
+   组内 6px 紧排，组间 20px 拉开——两组的节奏一眼可辨 */
+.star-line {
+  margin: 14px 0 0;
+  display: grid;
+  justify-items: center;
+  row-gap: 6px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--sec);
+}
+
+.star-line p {
+  margin: 0;
+}
+
+/* 反馈组与 Star/分享组之间的语义分隔（拉大间距，不加线） */
+.star-line .gap-top {
+  margin-top: 20px;
+}
+
+/* 行内文字链接（错误提示内嵌教程入口等）：主题蓝 + 下划线，hover 减淡 */
+.text-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-left: 6px;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.text-link:hover {
+  opacity: 0.8;
+}
+
+/* 卡内提示行：卡顶的次级说明（替代页首导读——说明跟着卡走，卡自述） */
+.card-hint {
+  margin: -2px 0 10px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--sec);
+}
+
+h2.sec + .card {
+  border-bottom-left-radius: 12px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 11.5px;
+  color: var(--sec);
+}
+
+.field.wide {
+  grid-column: 1 / -1;
+}
+
+/* 自定义动作图标选择器：8 列紧凑网格，选中态用 accent 描边 + 淡底 */
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+
+/* 图标分组 tab：一行 pill 切换组，避免多组网格全平铺撑高编辑面板 */
+.icon-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.icon-tab {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sec);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.icon-tab:hover {
+  color: var(--text);
+  border-color: var(--edge);
+}
+
+.icon-tab.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.icon-cell {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.icon-cell:hover {
+  color: var(--text);
+  border-color: var(--edge);
+}
+
+.icon-cell.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+input {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 9px;
+  outline: none;
+  width: 100%;
+}
+
+input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+input[type="radio"] {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--accent);
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+/* 分隔线规则：sep 标记"非首行"。不能用 .sep + .sep 邻接选择器——
+   首行（无 sep）后接的 sep 行会漏线（权限页 辅助功能→输入监控、
+   快捷键页第 1-2 行都因此缺线）；:not(:first-child) 防御未来
+   某卡片以 sep 行开头的情况。
+   间距对齐：基础行 padding-bottom 4px + margin-top 10px = 分隔线上方 14px，
+   与行内 padding-top 14px 对称；否则上 14 / 下 4 的 padding 会让内容
+   （尤其右侧单独的开关）在分隔带里肉眼可见地偏下 */
+.row-between.sep:not(:first-child) {
+  border-top: 0.5px solid var(--line);
+  padding-top: 14px;
+  margin-top: 10px;
+}
+
+/* 紧凑变体：单行名称类列表（禁用应用），6px 留白 + 小号按钮压行高，
+   相邻行贴发丝线、无 margin——sep 的 14px 大留白是给多行说明文案的，纯名称行太松 */
+.row-between.tight {
+  padding: 6px 0;
+}
+
+.row-between.tight + .row-between.tight {
+  border-top: 0.5px solid var(--line);
+}
+
+/* 左侧说明文字弹性收缩，右侧控件（pill/开关）不被挤压变形 */
+.row-between > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-title {
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tag {
+  font-size: 10px;
+  font-weight: 640;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--hov);
+  color: var(--sec);
+  letter-spacing: 0.02em;
+}
+
+.tag.ai {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.row-ctl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- 翻译服务行（拖拽把手独立列；凭据折叠展开） ---- */
+.svc + .svc {
+  border-top: 0.5px solid var(--line);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+
+.svc.dragging {
+  opacity: 0.35;
+}
+
+.svc.drop-target {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* 把手独立左列，名称/说明/凭据全在内容列对齐 */
+.svc-main {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.svc-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.svc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* 凭据折叠的展开箭头（与浮动条 chevron 同语言） */
+.svc-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.svc-chev:hover {
+  background: var(--hov);
+  color: var(--text);
+}
+
+.svc-chev svg {
+  transition: transform 150ms;
+}
+
+.svc-chev.open svg {
+  transform: rotate(180deg);
+}
+
+/* 折叠体：grid-template-rows 0fr→1fr 高度过渡（Safari 16+） */
+.svc-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 160ms ease;
+}
+
+.svc-body.open {
+  grid-template-rows: 1fr;
+}
+
+.svc-body > div {
+  overflow: hidden;
+}
+
+.svc-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+
+/* 折叠体内的说明行跨全宽（否则会被两列网格压缩到半宽而折行） */
+.svc-fields .row-sub {
+  grid-column: 1 / -1;
+}
+
+.svc-fields-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---- 拖拽排序（把手常驻可见：静止灰色、hover 加深） ---- */
+.grip {
+  cursor: grab;
+  color: var(--sec);
+  font-size: 14px;
+  letter-spacing: -1px;
+  padding: 0 3px;
+  user-select: none;
+}
+
+.grip:hover {
+  color: var(--text);
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.action-row.dragging {
+  opacity: 0.35;
+}
+
+.action-row.drop-target {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* 提取信息卡无拖动把手：缩进对齐上方动作卡的把手列（grip 13+6 + gap 7），两卡名称同一条竖线 */
+.context-row .row-title {
+  padding-left: 26px;
+}
+
+/* 提取方式分段控件：节标题下、卡外一行——控件 + 尾随小字注释 */
+.mode-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px 10px;
+}
+
+.mode-note {
+  font-size: 12px;
+  color: var(--sec);
+}
+
+/* ---- 搜索引擎列表 ---- */
+.eng-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+}
+
+.eng-row + .eng-row {
+  border-top: 0.5px solid var(--line);
+}
+
+.eng-row.dragging {
+  opacity: 0.35;
+}
+
+.eng-row.drop-target {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.eng-name {
+  width: 92px;
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.eng-url {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--sec);
+  border-color: transparent;
+  background: var(--hov);
+}
+
+.eng-url:focus {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+.radio.sm {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 停用项不可设为默认：整组弱化 + 禁用光标（:has 需 Safari 15.4+） */
+.radio:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.eng-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--line);
+}
+
+.btn.sm {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.row-sub {
+  font-size: 12px;
+  color: var(--sec);
+  margin-top: 3px;
+  line-height: 1.65;
+}
+
+/* 说明行的危险语气（如兼容取词的「会中断正在运行的命令」）：同一字号，只换色 */
+.row-sub.bad {
+  color: var(--bad);
+}
+
+/* 状态行语气分级：warn=出错/告警（可恢复，琥珀轻于 danger），ok=成功确认，
+   lead=待配置空状态（不是错误，只加重不加色） */
+.row-sub.warn {
+  color: var(--warn);
+}
+
+.row-sub.ok {
+  color: var(--ok);
+}
+
+.row-sub.lead {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* 动作行：说明跟在动作名后面（同行弱化展示） */
+.action-desc {
+  font-size: 12px;
+  color: var(--sec);
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+/* ---- Prompt 设置页（手风琴卡，复用翻译服务的 .svc-body / .svc-chev） ---- */
+/* 卡片头整行可点：折叠态一行高度，三个动作全展开时页面要滚三屏 */
+.prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 编辑区 = 当前生效内容（未自定义时即默认文本），所以高度给足、允许纵向拉伸 */
+.prompt-input {
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text);
+  background: transparent;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+  width: 100%;
+  min-height: 190px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+/* 折叠体内 overflow:hidden，外发光环会被裁掉，故用内描边表达聚焦 */
+.prompt-input:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--accent-soft);
+}
+
+/* 编辑区下方操作行：「查看系统默认」在左、「恢复默认」浮到行右端。
+   按钮用绝对定位而非 flex 同行——flex 同行时只读正文只能占「行宽 - 按钮宽」，
+   整段文字会比编辑框窄一截；26px 行高与 .btn.sm 等高，两者仍齐平 */
+.prompt-foot {
+  position: relative;
+  margin-top: 10px;
+}
+
+.prompt-src summary {
+  font-size: 12px;
+  line-height: 26px;
+  color: var(--sec);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+/* 只读正文整宽展示 */
+.prompt-src {
+  display: block;
+}
+
+.prompt-foot .btn {
+  position: absolute;
+  right: 0;
+  top: 0;
+  white-space: nowrap;
+}
+
+.prompt-src summary::-webkit-details-marker {
+  display: none;
+}
+
+.prompt-src summary:hover {
+  color: var(--text);
+}
+
+/* 系统默认：只读参考区（可选中复制，但无输入控件） */
+.prompt-default {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--sec);
+  background: var(--hov);
+  border-radius: 6px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---- 自定义 AI 动作（动作管理页就地编辑） ---- */
+/* 虚线添加行：卡片末尾一条，与上方列表以间距区分而非发丝线 */
+.act-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--sec);
+  background: transparent;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.act-add:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hov);
+}
+
+.act-add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 自定义动作标记：描边而非实心底——内置动作的 tag 是实色，这里要一眼看出归属 */
+.tag.mine {
+  background: transparent;
+  border: 0.5px dashed var(--line);
+  color: var(--sec);
+}
+
+/* .svc-fields 默认两列，wide 成员跨满（就地编辑的名称之外都是） */
+.svc-fields > .wide {
+  grid-column: 1 / -1;
+}
+
+/* 就地编辑的提示词框比 Prompt 设置页矮一档：同一屏还要放名称与试跑输出 */
+.prompt-input.in-field {
+  min-height: 130px;
+  margin-top: 0;
+}
+
+/* 试跑样例只输一两句，比提示词框再矮一档 */
+.try-sample.prompt-input {
+  min-height: 52px;
+}
+
+/* Obsidian 模板框：两三行的短模板，rows 决定高度，不设下限 */
+.prompt-input.tpl {
+  min-height: 0;
+}
+
+/* 试跑输出：只读、限高内滚，错误直接以红字呈现 */
+.act-out {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--sec);
+  background: var(--hov);
+  border-radius: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.act-out.bad {
+  color: var(--danger);
+}
+
+.act-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.act-foot .row-sub {
+  margin-top: 0;
+  margin-right: auto;
+}
+
+/* ---- 模态（src/shared/Modal.tsx，portal 到 body）---- */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 620px;
+  max-height: 100%;
+  background: var(--card);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
+  outline: none;
+}
+
+/* 窄版：一句确认 + 两个按钮，无需表单宽度 */
+.modal.sm {
+  max-width: 380px;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 12px 13px 18px;
+  border-bottom: 0.5px solid var(--line);
+}
+
+.modal-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.modal-x:hover {
+  background: var(--hov);
+  color: var(--text);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+
+.modal-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+/* 「添加翻译服务」内联 chips 面板：单行名字即可决策（描述在列表行常年可见），
+   已添加的置灰打勾不可再选（管理回列表行做） */
+.svc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* 模型页「添加服务」容器：按钮 + 展开的预设 chips */
+.prov-add {
+  margin-top: 12px;
+}
+
+.svc-chip {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.svc-chip:hover {
+  background: var(--hov);
+}
+
+.svc-chip:disabled {
+  color: var(--sec);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.svc-chip:disabled:hover {
+  background: transparent;
+}
+
+/* 只读正文紧跟字段标题，间距由 .field 的 gap 统一给 */
+.field > .prompt-default {
+  margin-top: 0;
+}
+
+/* 输出不再自己滚动：限高滚动条套在滚动的模态正文里是两层滚动，难用 */
+.modal-body .act-out {
+  max-height: none;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 0.5px solid var(--line);
+}
+
+.modal-foot .row-sub {
+  margin-top: 0;
+  margin-right: auto;
+}
+
+/* 应用内更新弹窗的更新说明区（markdown，来自发版 Release body）：
+   限高自滚动，长说明不把弹窗撑爆、底部按钮始终可见 */
+.update-notes {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  margin: 0;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--side);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.update-notes h3,
+.update-notes h4 {
+  margin: 10px 0 4px;
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.update-notes h3:first-child,
+.update-notes h4:first-child {
+  margin-top: 0;
+}
+
+.update-notes p {
+  margin: 4px 0;
+}
+
+.update-notes ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.update-notes li {
+  margin: 2px 0;
+}
+
+.update-notes code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hov);
+  font-size: 11.5px;
+}
+
+.update-notes a {
+  color: var(--accent);
+}
+
+.pill {
+  font-size: 12px;
+  font-weight: 590;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--hov);
+  color: var(--sec);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pill.ok {
+  background: rgba(31, 157, 77, 0.13);
+  color: var(--ok);
+}
+
+.pill.bad {
+  background: rgba(217, 47, 47, 0.11);
+  color: var(--bad);
+}
+
+/* ---- 开关 ---- */
+.switch {
+  position: relative;
+  width: 32px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.switch .knob {
+  position: absolute;
+  inset: 0;
+  border-radius: 99px;
+  background: var(--hov);
+  /* 发丝线必须用 inset box-shadow 而非 border：绝对定位的白钮（::after）以
+     padding box 为定位原点，0.5px border 会把原点内挤——钮上下留边变成
+     2.5px/1.5px，肉眼可见地偏下偏右。box-shadow 不参与布局，原点不偏移 */
+  box-shadow: inset 0 0 0 0.5px var(--line);
+  transition: background 150ms;
+  pointer-events: none;
+}
+
+.switch .knob::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: transform 150ms;
+}
+
+.switch input:checked + .knob {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.switch input:checked + .knob::after {
+  transform: translateX(13px);
+}
+
+/* 禁用态（如智能提取未配置模型服务）：整组变淡、恢复默认光标 */
+.switch:has(input:disabled) {
+  opacity: 0.45;
+}
+
+.switch input:disabled {
+  cursor: default;
+}
+
+/* ---- 分段选择器（外观：跟随系统/亮色/暗色）----
+   macOS 风格：发丝线外壳 + 选中段 accent-soft 底 + 白色凸起块 */
+.seg {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  gap: 2px;
+  background: var(--hov);
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+}
+
+.seg button {
+  font: inherit;
+  font-size: 12px;
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg button:hover {
+  color: var(--text);
+}
+
+/* 禁用段（如 AI 理解未配置模型服务）：不变色不响应，明确不可点 */
+.seg button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.seg button:disabled:hover {
+  color: var(--sec);
+}
+
+/* 双行 seg（结果窗口尺寸档位）：档名 + 具体像素——档位名抽象，
+   不标实际尺寸用户只能逐个点开试 */
+.seg.sized button {
+  height: auto;
+  padding: 4px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.3;
+}
+
+.seg.sized button small {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--sec);
+}
+
+.seg.sized button.on small {
+  color: var(--text);
+  opacity: 0.65;
+}
+
+.seg button.on {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 590;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* ---- 按钮 ---- */
+.btn {
+  font: inherit;
+  font-weight: 500;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 0.5px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+  /* 按钮默认内联排版会把 svg 压到文字基线上（图标比字偏低），带图标的按钮靠 flex 居中 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.btn:hover {
+  background: var(--hov);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.btn.primary:hover {
+  background: var(--accent);
+  filter: brightness(1.05);
+}
+
+.btn.primary:active {
+  filter: brightness(0.9);
+}
+
+.btn.danger {
+  color: var(--danger);
+}
+
+.btn.danger:hover {
+  background: rgba(217, 47, 47, 0.08);
+}
+
+/* 列表项/卡片的删除钮：全应用统一这一种形态——无边框无底色的纯图标钮，
+   平时次要灰，hover 才转红并垫一点红底提示破坏性（macOS 列表的写法）。
+   别再改回描边胶囊或文字链：那是网页按钮的写法，行尾还白占六七个字的宽度，
+   四种删除钮各写一遍更是样式债（引擎行/模型服务/动作折叠/禁用应用曾全不同）。 */
+.row-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.row-del:hover {
+  background: rgba(217, 47, 47, 0.1);
+  color: var(--danger);
+}
+
+/* 键盘可达性：聚焦轮廓克制（细、弱于文字色） */
+button:focus-visible {
+  outline: 1.5px solid var(--sec);
+  outline-offset: 2px;
+}
+
+/* 保存条吸在滚动区底部：页面再长也够得着，不必滚到末尾。
+   负左右 margin 抵掉 .content 的 44px 内边距，再用自身 padding 换回同样的左右留白，
+   按钮右缘因此与卡片右缘齐平；不带底色与分隔线——就是一个浮在右下角的按钮 */
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin: 20px -44px 0;
+  padding: 0 44px 20px;
+}
+
+/* ---- 步骤 / 关于 ---- */
+.steps {
+  padding-left: 18px;
+  color: var(--sec);
+  line-height: 1.9;
+}
+
+/* 品牌信息：左图右文（居中竖排改为应用「关于」惯用的横排）。
+   大气 = 大图标 + 大名称 + 一句 slogan，层级少、留白足 */
+.about-card {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 42px 44px;
+}
+
+/* logo：裸图标出场（无底衬），尺寸本身即视觉重量 */
+.about-card .mark.big {
+  width: 108px;
+  height: 108px;
+  flex-shrink: 0;
+}
+
+.about-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.about-name {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* 品牌语层级（逐级递减，不抢重）：名称 > 定位句（是什么）> slogan（理念签名）> 版本 */
+.about-tagline {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+/* slogan 收成安静的签名行：小一号、次级色、字距拉开显从容 */
+.about-slogan {
+  margin-top: 10px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--sec);
+}
+
+.about-ver {
+  margin-top: 14px;
+  font-size: 11.5px;
+  color: var(--sec);
+  opacity: 0.75;
+}
+
+/* 全局提示（截图取消/权限缺失等后台事件反馈）：顶部居中悬浮条 */
+.toast {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  max-width: 70%;
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--card);
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  word-break: break-all;
+}
+
+/* 快捷键录制中：强调边框（聚焦态样式之外持续可见，含修饰键提示文案时） */
+input.recording {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 编辑模态里的试跑区：与上文表单用分隔线隔开，闭环「写→试→改」 */
+.try-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 0.5px solid var(--line);
+  padding-top: 12px;
+}
+
+/* 动作列表行的自定义图标预览（grip 与名称之间） */
+.row-ic {
+  display: inline-flex;
+  align-items: center;
+  color: var(--sec);
+  flex-shrink: 0;
+}
+
+/* ---- 朗读页：音色包下载与音色选择 ---- */
+/* 音色选择：收起时是一行「当前音色 + 默认徽标 + 箭头」，展开后是带试听钮的滚动列表
+   （100 个中文音色只能靠列表承载；男女并排各占一半，单个列表不至于翻 100 行） */
+.voice-rows {
+  display: flex;
+  gap: 14px;
+}
+
+.voice-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Anki 页单选下拉（Pick 组件）：与页内 input 同基线——透明底/细描边/28px/全宽，
+   聚焦同强调环；展开列表是就地卡片（无弹层阴影，同朗读页列表语言） */
+.pick-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pick-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 当前值占满剩余宽度，长名截断而不挤出箭头 */
+.pick-val {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-btn svg {
+  flex-shrink: 0;
+  color: var(--sec);
+  transition: transform 150ms;
+}
+
+.pick-btn.open svg {
+  transform: rotate(180deg);
+}
+
+.pick-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 4px;
+  padding: 4px;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+}
+
+.pick-opt {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pick-opt:hover {
+  background: var(--hov);
+}
+
+.pick-opt.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 映射行的一对下拉（绑哪个字段 × 填什么数据）：均分宽度，窄卡不下挤 */
+.pick-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.pick-pair > .pick-wrap {
+  flex: 1;
+}
+
+/* Anki 一键配置的就绪徽标（按钮旁的成功标识；样式与 voice-badge 同语言，
+   inline-flex 为容纳对勾图标） */
+.ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.voice-pick {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex: 1;
+  height: 28px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* 当前音色名占满剩余宽度，长名字截断而不挤出徽标与箭头 */
+.voice-pick > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 下拉行内的「推荐」徽标：与「默认」徽标同语言，但更轻——实心文字色，
+   不铺底色，避免和选中态/默认徽标在视觉上打擂 */
+.voice-rec {
+  flex: none;
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.voice-pick:hover {
+  background: var(--hov);
+}
+
+.voice-pick.on {
+  border-color: var(--accent);
+}
+
+.voice-pick svg {
+  color: var(--sec);
+  transition: transform 0.15s;
+}
+
+.voice-pick svg.open {
+  transform: rotate(180deg);
+}
+
+.voice-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 6px;
+  padding: 4px;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+}
+
+.voice-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.voice-opt:hover {
+  background: var(--hov);
+}
+
+.voice-opt.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.voice-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 行内试听钮：无边框纯图标，hover 才显底色 */
+.voice-play {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sec);
+  cursor: pointer;
+}
+
+.voice-play:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
+/* 播放中：声波图标走强调色并轻微呼吸，替代「停止方块」那种禁用感 */
+.voice-play.on {
+  color: var(--accent);
+}
+
+.voice-play.on svg {
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.voice-opt.on .voice-play {
+  color: var(--accent);
+}
+
+/* 试听行：示例文本靠左，播放按钮靠右 */
+.voice-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.voice-foot .row-sub {
+  margin-top: 0;
+}
+
+/* 下载进度条（下载可能持续几分钟，必须给可见进度） */
+.bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+  margin-top: 12px;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+/* 应用内使用教程弹窗：编号步骤列表（shared/TutorialModal.tsx） */
+.tutorial-steps {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tutorial-steps li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 30px;
+}
+
+.tutorial-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0.5px solid var(--line);
+  background: var(--hov);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.tutorial-step-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.tutorial-step-body {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+}

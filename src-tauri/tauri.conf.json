@@ -1,0 +1,115 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Magpie",
+  "version": "0.2.2",
+  "identifier": "app.magpie.desktop",
+  "mainBinaryName": "Magpie",
+  "build": {
+    "beforeDevCommand": "cargo build --manifest-path src-tauri/Cargo.toml --bin ocr_helper && pnpm dev",
+    "devUrl": "http://localhost:5174",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "拾趣",
+        "url": "index.html",
+        "width": 880,
+        "height": 620,
+        "minWidth": 780,
+        "minHeight": 520,
+        "visible": false,
+        "create": false
+      },
+      {
+        "label": "floating",
+        "url": "floating.html",
+        "width": 336,
+        "height": 54,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": true,
+        "focus": false,
+        "acceptFirstMouse": true,
+        "create": false
+      },
+      {
+        "label": "ocr",
+        "url": "floating.html",
+        "width": 420,
+        "height": 340,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": true,
+        "focus": false,
+        "acceptFirstMouse": true,
+        "create": false
+      },
+      {
+        "label": "toast",
+        "url": "toast.html",
+        "width": 384,
+        "height": 77,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "focus": false,
+        "create": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$TEMP/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "infoPlist": "Info.plist",
+      "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "magpie"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY2OTI5RjIzNjkwQTU3NUUKUldSZVZ3cHBJNStTOW84aDRJZmh2MGlabWVLUU04N0NzOGxxTkJLTzJEdGNHUWdiVm5DVlM3L3kK",
+      "endpoints": [
+        "https://github.com/demo007x/Magpie/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
