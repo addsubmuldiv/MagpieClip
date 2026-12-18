@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildIndex,queryIndex,savedQuery} from "../src/library/search.js";
+import {buildIndex,queryIndex,savedQuery,splitQuery} from "../src/library/search.js";
 import {parse} from "../src/library/notes.js";
 
 function row(name,body,fields={}){
@@ -38,4 +38,22 @@ test("duplicates and canonical source groups are distinct and exclude trash",()=
   assert.deepEqual(search("is:related"),["训练","Transformer"]);
   assert.deepEqual(search('source:"https://github.com/project"'),["训练","Transformer"]);
   assert.deepEqual(search("is:related",buildIndex([first,third])),[]);
+});
+test("saved searches keep quoted keywords, negative conditions and the current folder when reopened",()=>{
+  const q=savedQuery('"并行 编译" --sequence-parallel -安装 -site:example.com',{scope:"later",folder:first.folder,tags:first.tags});
+  const {keywords,filters}=splitQuery(q);
+  assert.equal(keywords,'"并行 编译" --sequence-parallel -安装');
+  assert.deepEqual(filters.map(f=>f.value),["example.com","local:My Folder","later","AI Infra","论文"]);
+  assert.equal(filters[0].neg,true);
+  assert.deepEqual(search([keywords,...filters.map(f=>f.raw)].join(" ")),["Transformer"]);
+  assert.deepEqual(splitQuery('"tag:论文" https://example.com').filters,[]);
+});
+test("topic and location filters distinguish replicas and fail closed for unavailable topics",()=>{
+  const nas={...first,name:"nas:My Folder/a.md",folder:"nas:My Folder"};
+  const index=buildIndex([first,nas,second]);
+  const topics=[{id:"nas:project 1",title:"AI",names:[nas.name]}];
+  const q='topic:"nas:project 1" type:text tag:论文';
+  assert.deepEqual(index.notes.filter(queryIndex(index,q+" location:nas",topics).matches),[nas]);
+  assert.deepEqual(index.notes.filter(queryIndex(index,q+" location:local",topics).matches),[]);
+  assert.deepEqual(index.notes.filter(queryIndex(index,q).matches),[]);
 });

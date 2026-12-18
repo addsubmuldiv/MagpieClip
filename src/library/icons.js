@@ -2,11 +2,10 @@
 const paths={
   all:"M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3Z M12 6v15",
   drafts:"M13 4H4v16h16v-8 M11 11l8-8 2 2-8 8-3 1z",
-  research:"M4 4h7v7H4Z M13 13h7v7h-7Z M8 11v5h5 M16 3v7 M12.5 6.5h7",
+  pin:"M15 3l6 6-3 1-4 5v4l-9-9h4l5-4z M9 15l-6 6",
   pictures:"M3 4h18v16H3Z M3 17l5-5 4 4 4-6 5 7 M10 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
   favorites:"M12 3l2.9 5.9 6.6 1-4.8 4.7 1.1 6.4-5.8-3.1-5.8 3.1 1.1-6.4-4.8-4.7 6.6-1Z",
   later:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2",
-  unread:"M4 7v13h16v-8 M4 7h7 M19 4a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 1 1 5.2 0 M8 12h6 M8 16h4",
   trash:"M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
   storage:"M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12 M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M9 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   new:"M12 5v14M5 12h14",
@@ -23,7 +22,7 @@ export function icon(name,size=16){
   path.setAttribute("d",paths[name]);svg.append(path);return svg;
 }
 export function decorate(){
-  for(const id of ["all","research","pictures","drafts","favorites","later","unread","trash","storage","new","reload"]){
+  for(const id of ["all","pictures","drafts","favorites","later","trash","storage","new","reload"]){
     const b=document.getElementById(id);
     if(id==="reload")b.replaceChildren();
     b.prepend(icon(id));
@@ -35,9 +34,16 @@ export function decorate(){
       toggle.setAttribute("aria-expanded",String(open));
       target.hidden=!open;
     }
-    try{set(localStorage.getItem("expanded:"+id)!=="false");}catch{}
+    const initial=toggle.getAttribute("aria-expanded");
+    try{set((localStorage.getItem("expanded:"+id)??initial)!=="false");}catch{set(initial!=="false");}
     toggle.onclick=()=>{
       set(target.hidden);
+      if(!target.hidden){
+        const scroller=document.getElementById("navScroll");
+        const overflow=target.getBoundingClientRect().bottom-scroller.getBoundingClientRect().bottom;
+        const space=toggle.getBoundingClientRect().top-scroller.getBoundingClientRect().top;
+        scroller.scrollTop+=Math.max(0,Math.min(overflow,space));
+      }
       try{localStorage.setItem("expanded:"+id,toggle.getAttribute("aria-expanded"));}catch{}
     };
   }

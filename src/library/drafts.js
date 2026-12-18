@@ -80,7 +80,7 @@ export function mountDrafts({notify,resume}){
       if(seq!==request)return;
       identity=info.identity;
       policy.checked=info.enabled;
-      link.querySelector("small").textContent=info.count??info.rows.length;
+      link.querySelector("small").textContent=(info.count??info.rows.length)||"";
       if(d.open){
         error.textContent=info.skipped?"有 "+info.skipped+" 份草稿无法读取。":"";
         draw(info.rows);

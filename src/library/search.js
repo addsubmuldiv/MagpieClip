@@ -1,5 +1,6 @@
 import {key} from "./notes.js";
 import {bodyKey,sourceKey,cacheIdentities} from "../clip/identity.js";
+import {orderNav,arrangeNav} from "./nav-order.js";
 
 // 中文、英文和代码共用相邻双字符倒排表。压缩到 16 位只会增加候选，命中后仍核对原文。
 // 内存索引随知识库快照重建，避免在客户端持久化 NAS 正文或附件。
@@ -50,13 +51,21 @@ function near(a,b){
   return a.slice(i+1)===b.slice(i+1)||
     (a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2));
 }
-function field(index,name,v){
+function field(index,name,v,topics){
   switch(name){
     case "tag":return r=>r.tags.includes(v.replace(/^#/,""));
     case "site":return r=>r.site===v||r.site.endsWith("."+v);
     case "source":return r=>r.source===v;
     case "folder":return r=>key(r.n.folder)===v;
-    case "type":if(v==="image")return r=>!!r.n.image;break;
+    case "location":if(v==="local"||v==="nas")return r=>r.n.folder.startsWith(v+":");break;
+    case "topic":if(v){
+      const names=new Set(topics?.find(t=>key(t.id)===v)?.names);
+      return r=>names.has(r.n.name);
+    }break;
+    case "type":
+      if(v==="image")return r=>!!r.n.image;
+      if(v==="text")return r=>!!r.n.body.trim();
+      break;
     case "is":switch(v){
       case "favorite":case "later":case "read":case "pinned":return r=>!!r.n[v];
       case "unread":return r=>!r.n.read;
@@ -79,15 +88,21 @@ function field(index,name,v){
   }
 }
 
-export function queryIndex(index,query){
+function tokens(query){
+  return query.match(/(?:"(?:\\.|[^"\\])*"|[^"\s])+/gu)||[];
+}
+function unquote(part){
+  return part.replace(/"((?:\\.|[^"\\])*)"/gu,(_,s)=>s.replace(/\\(["\\])/g,"$1"));
+}
+export function queryIndex(index,query,topics=[]){
   const filters=[],terms=[];
   let groups;
-  for(const token of key(query).match(/(?:"(?:\\.|[^"\\])*"|[^"\s])+/gu)||[]){
+  for(const token of tokens(key(query))){
     const neg=/^-[^-]/.test(token),part=neg?token.slice(1):token;
-    const value=part.replace(/"((?:\\.|[^"\\])*)"/gu,(_,s)=>s.replace(/\\(["\\])/g,"$1"));
+    const value=unquote(part);
     if(!value)continue;
     const colon=value.indexOf(":");
-    const test=colon>0&&!part.startsWith('"')&&field(index,value.slice(0,colon),value.slice(colon+1));
+    const test=colon>0&&!part.startsWith('"')&&field(index,value.slice(0,colon),value.slice(colon+1),topics);
     if(test){
       filters.push(r=>test(r)!==neg);
       if(!neg&&value==="is:duplicate")groups=index.repeated;
@@ -158,140 +173,272 @@ function button(label,click){
   el.onclick=click;
   return el;
 }
-export function mountSearch(apply,current=()=>({})){
+// 保存与筛选沿用原来的查询格式。界面只拆出能识别的条件，保留引号、排除词和代码参数。
+export function splitQuery(text){
+  const terms=[],filters=[];
+  for(const raw of tokens(text)){
+    const neg=raw.startsWith("-"),part=neg?raw.slice(1):raw,colon=part.indexOf(":");
+    const name=key(part.slice(0,colon)),value=unquote(part.slice(colon+1));
+    if(colon>0&&field(null,name,key(value)))filters.push({raw,name,value,neg});
+    else terms.push(raw);
+  }
+  return {keywords:terms.join(" "),filters};
+}
+function joinQuery(keywords,filters){
+  return [keywords.trim(),...filters.map(f=>f.raw)].filter(Boolean).join(" ");
+}
+const flags={
+  "is:unread":"未读","is:read":"已读","is:favorite":"收藏","is:later":"稍后阅读","is:pinned":"置顶",
+  "type:text":"有正文","type:image":"含图片","is:thought":"有个人想法","is:untagged":"无标签",
+  "is:duplicate":"重复内容","is:related":"同源摘录","location:local":"本地","location:nas":"NAS"
+};
+function describe({name,value,neg},topics){
+  let title=flags[name+":"+key(value)];
+  switch(name){
+    case "days":title=value==="1"?"今天":"近 "+value+" 天";break;
+    case "after":title="从 "+value+" 起";break;
+    case "before":title="截至 "+shiftDay(value,-1);break;
+    case "site":title="来源 · "+value;break;
+    case "source":title="原文 · "+value;break;
+    case "tag":title="# "+value;break;
+    case "folder":title=value.replace(/^local:/,"本地 / ").replace(/^nas:/,"NAS / ");break;
+    case "topic":title="课题 · "+(topics.find(t=>key(t.id)===key(value))?.title||"暂不可用");break;
+  }
+  return (neg?"排除 ":"")+title;
+}
+function drawChips(box,filters,topics,remove){
+  box.replaceChildren();
+  for(const f of filters){
+    const label=describe(f,topics),b=button("",()=>remove(f));
+    b.append(node("span",label),node("span","×"));
+    b.title=label;b.setAttribute("aria-label","移除筛选 "+label);
+    box.append(b);
+  }
+}
+// 日期输入为含首尾的自然日，before 沿用早期查询的开区间。按日历运算，避免夏令时偏移。
+function shiftDay(value,days){
+  const date=new Date(value+"T00:00:00Z");
+  date.setUTCDate(date.getUTCDate()+days);
+  return Number.isNaN(date.valueOf())?"":date.toISOString().slice(0,10);
+}
+function filterForm(form,text,index,topics){
+  const parts=splitQuery(text);
+  const terms=node("input");terms.type="search";terms.value=parts.keywords;terms.placeholder="搜索关键词（可留空）";
+  terms.setAttribute("aria-label","搜索关键词");
+  const fields=node("div"),chips=node("div"),clear=button("清空条件",()=>{parts.filters=[];render();});
+  chips.className="query-chips";fields.className="search-fields";
+  form.append(terms,chips,fields);
+  function set(raw,replace=[]){
+    parts.filters=parts.filters.filter(f=>f.neg||!replace.includes(f.name));
+    if(raw)parts.filters.push(...splitQuery(raw).filters);
+    render();
+  }
+  function remove(f){parts.filters=parts.filters.filter(x=>x!==f);render();}
+  function select(label,options,empty){
+    const row=node("label",label),picker=node("select");
+    picker.append(new Option(empty||"不限",""));
+    for(const [value,title] of options)picker.append(new Option(title,value));
+    row.append(picker);fields.append(row);
+    return picker;
+  }
+  function render(){
+    fields.replaceChildren();
+    const positive=parts.filters.filter(f=>!f.neg);
+    const value=name=>positive.find(f=>f.name===name)?.value;
+    const time=select("时间",[["1","今天"],["7","近 7 天"],["30","近 30 天"],["90","近 90 天"],["custom","自定义日期"]]);
+    const days=value("days");
+    if(days&&!Array.from(time.options).some(o=>o.value===days))time.append(new Option("近 "+days+" 天",days));
+    time.value=days||(value("after")||value("before")?"custom":"");
+    const dates=node("div");dates.className="date-range";
+    const from=node("input"),to=node("input");
+    from.type=to.type="date";from.max=to.max="9999-12-30";
+    from.setAttribute("aria-label","开始日期");to.setAttribute("aria-label","结束日期（含当天）");
+    from.value=value("after")||"";to.value=value("before")?shiftDay(value("before"),-1):"";
+    dates.append(from,node("small","至"),to);fields.append(dates);
+    dates.hidden=time.value!=="custom";
+    const replaceRange=["days","after","before"];
+    time.onchange=()=>{
+      if(time.value==="custom"){
+        parts.filters=parts.filters.filter(f=>f.neg||!replaceRange.includes(f.name));
+        updateChips();
+        dates.hidden=false;from.focus();return;
+      }
+      set(time.value?"days:"+time.value:"",replaceRange);
+    };
+    from.onchange=to.onchange=()=>{
+      to.setCustomValidity(from.value&&to.value&&from.value>to.value?"结束日期不能早于开始日期。":"");
+      const range=[from.value&&"after:"+from.value,to.value&&"before:"+shiftDay(to.value,1)];
+      parts.filters=parts.filters.filter(f=>f.neg||!replaceRange.includes(f.name));
+      parts.filters.push(...splitQuery(range.filter(Boolean).join(" ")).filters);
+      updateChips();
+    };
+    function options(name,items){
+      const row=node("div"),group=node("div");row.append(node("span",name),group);
+      for(const raw of items){
+        const [fieldName,fieldValue]=raw.split(":");
+        const active=positive.find(f=>f.name===fieldName&&key(f.value)===fieldValue);
+        const control=button(flags[raw],()=>{
+          if(active)return remove(active);
+          const opposite=raw==="is:read"?"unread":raw==="is:unread"?"read":"";
+          if(opposite)parts.filters=parts.filters.filter(f=>f.neg||f.name!=="is"||key(f.value)!==opposite);
+          set(raw,fieldName==="location"?["location"]:[]);
+        });
+        control.setAttribute("aria-pressed",String(!!active));
+        group.append(control);
+      }
+      fields.append(row);
+    }
+    options("状态",["is:unread","is:read","is:favorite","is:later","is:pinned"]);
+    options("内容",["type:text","type:image","is:thought","is:untagged"]);
+    function add(name,label,items){
+      const options=items.filter(([v])=>!positive.some(f=>f.name===name&&key(f.value)===key(v)));
+      if(!items.length)return;
+      const picker=select(label,options,"添加"+label+"…");
+      picker.disabled=!options.length;
+      picker.onchange=()=>{if(picker.value)set(name+":"+JSON.stringify(picker.value));};
+    }
+    add("topic","课题",topics.map(t=>[t.id,t.title]));
+    const tags=new Set(index.notes.filter(n=>!n.trash).flatMap(n=>n.tags));
+    add("tag","标签",[...tags].sort((a,b)=>a.localeCompare(b,"zh-CN")).map(t=>[t,t]));
+    const byCount=([,a],[,b])=>b.length-a.length;
+    for(const [name,label,map] of [["site","来源",index.sites],["source","同一原文",index.sources]]){
+      const options=[...map].filter(([,rows])=>name==="site"||rows.length>1).sort(byCount)
+        .map(([v,rows])=>[v,v+" · "+rows.length]);
+      if(!options.length)continue;
+      const picker=select(label,options);
+      picker.value=options.find(([v])=>key(v)===key(value(name)||""))?.[0]||"";
+      picker.onchange=()=>set(picker.value?name+":"+JSON.stringify(picker.value):"",[name]);
+    }
+    options("位置",["location:local","location:nas"]);
+    options("查重",["is:duplicate","is:related"]);
+    updateChips();
+  }
+  function updateChips(){
+    drawChips(chips,parts.filters,topics,remove);
+    clear.disabled=!parts.filters.length;
+  }
+  render();
+  return {fields,clear,read:()=>joinQuery(terms.value,parts.filters)};
+}
+export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify}={}){
   const root=document.getElementById("smart"),query=document.getElementById("query");
-  const heading=node("section"),list=node("div"),pick=node("select");
-  list.className="collections";
-  const group=node("div"),toggle=button("智能集合",()=>{});
-  group.id="collectionGroup";
-  toggle.setAttribute("aria-controls",group.id);
-  toggle.setAttribute("aria-expanded","true");
-  heading.append(toggle);
-  pick.setAttribute("aria-label","按来源或重复内容筛选");
-  let index,collection=[];
+  const heading=node("section"),list=node("div"),toggle=button("常用搜索",null);
+  list.id="collectionGroup";list.className="collections";
+  toggle.setAttribute("aria-controls",list.id);
+  heading.append(toggle);root.append(heading,list);
+  let index,collection=[],conditions=[];
+  const text=()=>joinQuery(query.value,conditions);
+  const fullQuery=()=>savedQuery(text(),current());
+  function set(value){
+    const parts=splitQuery(value);
+    query.value=parts.keywords;conditions=parts.filters;
+  }
   try{
     const data=JSON.parse(localStorage.getItem(storage));
-    if(Array.isArray(data))collection=data.filter(x=>typeof x?.name==="string"&&typeof x.query==="string");
+    if(Array.isArray(data))collection=data.filter(x=>typeof x?.name==="string"&&typeof x.query==="string")
+      .map(x=>({...x,id:x.id||"legacy:"+x.name}));
   }catch{/* 存储不可用时仍可搜索 */}
-  const help=node("dialog");
-  help.id="searchHelp";
-  help.innerHTML='<h2>搜索与智能集合</h2><p>多个条件用空格分开，结果需同时满足。保存后，符合条件的新摘录会自动加入。</p><div></div><footer></footer>';
-  const examples=[
-    ["tag:论文 site:github.com","标签与网站"],['"多卡训练" -安装',"精确短语和排除词"],
-    ["is:unread days:30","近 30 天未读"],["is:thought","有个人想法"],["type:image","图片与识别文字"],
-    ["is:later","稍后阅读"],["after:2026-01-01 before:2026-02-01","按日期范围"],
-    ["is:duplicate","相同正文或相同图片"],["is:related","相同原文链接或来源名称"]
-  ];
-  for(const [q,title] of examples){
-    const b=button(title,()=>{help.close();apply(q);query.focus();});
-    b.append(node("small",q));
-    help.querySelector("div").append(b);
-  }
-  help.querySelector("footer").append(button("关闭",()=>help.close()));
-  const hint=button("?",()=>help.showModal());
-  hint.title="查看搜索示例";
-  hint.setAttribute("aria-label",hint.title);
-  const filter=button("筛选",()=>{
-    const d=node("dialog");d.id="visualFilters";
-    const form=node("form");
-    form.append(node("h2","筛选摘录"),node("p","将所选条件加入当前搜索，可修改搜索框中的条件。"));
-    const values=[];
-    function select(label,options){
-      const field=node("label",label),picker=node("select");
-      picker.append(new Option("不限",""));
-      for(const [title,value] of options)picker.append(new Option(title,value));
-      field.append(picker);form.append(field);values.push(picker);
+  function showFilters(old,saveAs=false){
+    if(!index)return;
+    const d=node("dialog"),form=node("form");
+    d.id=saveAs?"collectionEditor":"visualFilters";
+    form.append(node("h2",old?"编辑常用搜索":saveAs?"保存为常用搜索":"筛选摘录"));
+    const name=node("input"),error=node("p");
+    if(saveAs){
+      name.required=true;name.maxLength=60;name.placeholder="例如 近期论文";name.value=old?.name||"";
+      const label=node("label","名称");label.append(name);form.append(label);
+      form.append(node("small","保存在此设备。新摘录符合条件时会自动显示。"));
     }
-    select("时间",[["今天","days:1"],["最近 7 天","days:7"],["最近 30 天","days:30"],["最近 90 天","days:90"]]);
-    select("状态",[["未读","is:unread"],["已读","is:read"],["收藏","is:favorite"],["置顶","is:pinned"],["稍后阅读","is:later"]]);
-    select("内容",[["含图片","type:image"],["有个人想法","is:thought"],["重复内容","is:duplicate"],["同源摘录","is:related"]]);
-    const tags=new Set((index?.notes||[]).filter(n=>!n.trash).flatMap(n=>n.tags));
-    select("标签",Array.from(tags,t=>[t,"tag:"+JSON.stringify(t)]));
-    select("来源",Array.from(index?.sites.keys()||[],s=>[s,"site:"+JSON.stringify(s)]));
-    const actions=node("footer"),submit=node("button","应用筛选");
-    submit.className="primary";
-    actions.append(button("取消",()=>d.close()),submit);form.append(actions);d.append(form);
+    const filters=filterForm(form,old?.query??fullQuery(),index,topics());
+    const help=node("details");
+    help.append(node("summary","高级搜索示例"),node("small",'用空格组合多个条件。例如「"多卡训练" -安装」查找完整短语并排除含有“安装”的内容。输入 tag:论文 site:github.com 可以同时限制标签和来源。'));
+    if(saveAs&&!old){
+      const more=node("details");
+      more.append(node("summary","调整筛选"),filters.fields);
+      form.append(more);
+    }else form.append(help);
+    const actions=node("footer"),submit=node("button",saveAs?"保存":"应用筛选");
+    submit.className="primary";error.setAttribute("role","alert");
+    function persist(next){
+      try{localStorage.setItem(storage,JSON.stringify(next));}
+      catch{error.textContent="无法保存，请检查此设备的可用空间。";return false;}
+      collection=next;d.close();draw();return true;
+    }
+    if(old){
+      const remove=button("移除",()=>{
+        if(remove.dataset.confirm){
+          if(persist(collection.filter(x=>x!==old)))refresh();
+        }else{
+          remove.dataset.confirm="1";remove.textContent="确认移除";
+          error.textContent="只移除常用搜索，已保存的摘录不受影响。";
+        }
+      });
+      remove.className="danger";actions.append(remove);
+    }
+    if(!saveAs||old)actions.append(filters.clear);
+    actions.append(button("取消",()=>d.close()),submit);
+    form.append(error,actions);d.append(form);
     form.onsubmit=e=>{
-      e.preventDefault();d.close();
-      query.value=[query.value.trim(),...values.map(v=>v.value)].filter(Boolean).join(" ");
-      query.dispatchEvent(new Event("input"));query.focus();
+      e.preventDefault();
+      const q=filters.read();
+      if(saveAs){
+        const item={id:old?.id||crypto.getRandomValues(new Uint32Array(4)).join("-"),name:name.value.trim(),query:q};
+        if(!item.name||!q){error.textContent="请填写名称，并输入关键词或选择筛选条件。";return;}
+        if(collection.some(x=>x!==old&&x.name===item.name)){error.textContent="名称已使用，请换一个。";return;}
+        if(!persist(old?collection.map(x=>x===old?item:x):[...collection,item]))return;
+        if(list.hidden)toggle.click();
+        notify?.("已保存到常用搜索");
+      }else d.close();
+      if(current().scope==="trash"&&!saveAs){set(q);refresh();}
+      else apply(q);
+      query.focus();
     };
     d.onclose=()=>d.remove();
     document.body.append(d);d.showModal();
-  });
-  query.parentElement.append(filter,hint);
+  }
+  const filter=button("筛选",()=>showFilters());
+  query.parentElement.append(filter);
   query.parentElement.classList.add("smart-query");
-  const dialog=node("dialog");
-  dialog.id="collectionEditor";
-  dialog.innerHTML='<form><h2>智能集合</h2><label>名称<input required maxlength="60" placeholder="例如 近期论文"></label><label>搜索条件<input required placeholder="例如 tag:论文 days:30"></label><small>保存到此设备。移除集合不会删除摘录。</small><p role="alert"></p><footer><button class="danger" type="button">移除集合</button><button type="button">取消</button><button class="primary">保存</button></footer></form>';
-  document.body.append(help,dialog);
-  const [name,rule]=dialog.querySelectorAll("input"),[remove,cancel]=dialog.querySelectorAll("button");
-  const error=dialog.querySelector("p");
-  cancel.onclick=()=>dialog.close();
-  function edit(old){
-    name.value=old?.name||"";
-    rule.value=old?.query??savedQuery(query.value,current());
-    remove.hidden=!old;
-    error.textContent="";
-    function save(next){
-      try{localStorage.setItem(storage,JSON.stringify(next));}
-      catch{error.textContent="无法保存集合，请检查此设备的可用空间。";return false;}
-      collection=next;
-      dialog.close();
-      draw();
-      return true;
-    }
-    remove.onclick=()=>{if(save(collection.filter(x=>x!==old)))query.dispatchEvent(new Event("input"));};
-    dialog.querySelector("form").onsubmit=e=>{
-      e.preventDefault();
-      const item={name:name.value.trim(),query:rule.value.trim()};
-      if(!item.name||!item.query){error.textContent="请填写名称和搜索条件。";return;}
-      if(collection.some(x=>x!==old&&x.name===item.name)){error.textContent="名称已使用，请换一个。";return;}
-      if(save(old?collection.map(x=>x===old?item:x):[...collection,item]))apply(item.query);
-    };
-    dialog.showModal();
-    name.focus();
+  const bar=node("div"),chips=node("div"),save=button("保存为常用搜索",()=>showFilters(null,true));
+  bar.className="search-options";chips.className="query-chips";bar.hidden=true;
+  bar.append(chips,save);query.parentElement.after(bar);
+  function updateActive(){
+    const q=fullQuery();
+    const active=current().scope!=="trash"&&collection.find(item=>{
+      const {keywords,filters}=splitQuery(item.query);
+      return joinQuery(keywords,filters)===q;
+    });
+    save.hidden=!!active||current().scope==="trash";
+    bar.hidden=!q||(!chips.childElementCount&&save.hidden);
+    for(const row of list.children)row.firstChild.classList.toggle("active",row.dataset.id===active?.id);
   }
   function draw(){
-    list.replaceChildren();
-    for(const item of collection){
-      const row=node("div"),open=button(item.name,()=>apply(item.query)),more=button("⋯",()=>edit(item));
-      more.setAttribute("aria-label","编辑集合 "+item.name);
-      open.title=item.query;
-      row.append(open,more);
-      list.append(row);
+    list.replaceChildren();root.hidden=!collection.length;
+    for(const item of orderNav(collection,"searches")){
+      const row=node("div"),open=button(item.name,()=>apply(item.query)),more=button("⋯",()=>showFilters(item,true));
+      row.dataset.id=item.id;
+      more.setAttribute("aria-label","编辑常用搜索 "+item.name);
+      open.title=item.name;
+      const pin=arrangeNav(row,{id:item.id,key:"searches",redraw:draw,label:item.name});
+      row.append(open,pin,more);list.append(row);
     }
+    updateActive();
   }
-  heading.append(button("＋ 保存",()=>edit()));
-  group.append(pick,list);root.append(heading,group);
   draw();
-  pick.onchange=()=>{if(pick.value)apply(pick.value);};
-  function sources(){
-    pick.replaceChildren(new Option("来源与查重…",""),
-      new Option("重复内容 · "+index.repeated.size,"is:duplicate"),
-      new Option("同源摘录 · "+index.related.size,"is:related"));
-    for(const [title,map,fieldName] of [["网站与应用",index.sites,"site"],["同一篇原文",index.sources,"source"]]){
-      const group=node("optgroup");
-      group.label=title;
-      for(const [value,rows] of [...map].sort((a,b)=>b[1].length-a[1].length)){
-        if(fieldName==="source"&&rows.length<2)continue;
-        const option=new Option(value+" · "+rows.length,fieldName+":"+JSON.stringify(value));
-        group.append(option);
-      }
-      if(group.children.length)pick.append(group);
-    }
-  }
-  return {run(notes,text){
+  window.addEventListener("research-updated",()=>{if(/(?:^|\s)-?topic:/i.test(text()))refresh();});
+  return {set,text,run(notes,q){
     if(index?.notes!==notes){
       index=buildIndex(notes);
-      sources();
       cacheIdentities(notes.filter(n=>!n.trash)).catch(()=>{});
     }
-    pick.value=text;
-    if(pick.selectedIndex<0)pick.selectedIndex=0;
-    const state=current();
-    const active=state.scope==="all"&&!state.tags?.length?collection.findIndex(c=>c.query===text):-1;
-    for(const [i,row] of Array.from(list.children).entries())row.firstChild.classList.toggle("active",i===active);
-    return queryIndex(index,text);
+    const state=current(),parts=splitQuery(savedQuery(q,state));
+    const activeTopics=parts.filters.some(f=>f.name==="topic")?topics():[];
+    drawChips(chips,parts.filters,activeTopics,f=>{
+      const next=joinQuery(parts.keywords,parts.filters.filter(x=>x!==f));
+      if(state.scope==="trash"){set(next);refresh();}
+      else apply(next);
+    });
+    updateActive();
+    return queryIndex(index,q,activeTopics);
   }};
 }

@@ -61,24 +61,19 @@ export function researchAI(note,relations,onOpen,onSave){
 
   function open(){
     const rows=collect(note,relations);
-    const dialog=el("dialog",null,"researchAnalysis");
-    dialog.setAttribute("aria-label","AI 深入分析");
-    const info=el("p"),status=el("p"),sources=el("div"),output=el("div"),actions=el("footer");
-    status.setAttribute("role","status");
-    let model,request,timer,version=0;
-    function citation(row){
+    analysisDialog({
+      title:"AI 深入分析",instructions,
+      rows:rows.map(({source,title,text,cross})=>({source,title,text,cross})),
+      progress:"正在分析证据和验证思路…",review:"以下为模型推断，请核对原文后再采用。",
+      render:(raw,output,dialog)=>render(parseAnalysis(raw,rows.length),output,dialog)
+    });
+    function citation(row,dialog){
       return button("["+row.source+"] "+row.title,()=>{
         dialog.close();
         onOpen(row.note);
       },"link");
     }
-    for(const row of rows){
-      const details=el("details");
-      const label=row.source===1?"本篇":row.cross?"跨课题":"候选证据";
-      details.append(el("summary","["+row.source+"] "+label+" · "+row.title),el("p",row.text));
-      sources.append(details);
-    }
-    function render(items){
+    function render(items,output,dialog){
       output.replaceChildren();
       for(const item of items){
         const card=el("div",null,"analysisCard");
@@ -87,7 +82,7 @@ export function researchAI(note,relations,onOpen,onSave){
           card.append(el("strong",label),el("p",item[key]));
         }
         card.append(el("strong","核对原文"));
-        for(const i of item.sources)card.append(citation(rows[i-1]));
+        for(const i of item.sources)card.append(citation(rows[i-1],dialog));
         if(onSave){
           const keep=button("核对并收录到 Wiki",()=>{
             dialog.close();
@@ -98,77 +93,97 @@ export function researchAI(note,relations,onOpen,onSave){
         output.append(card);
       }
     }
-    const cancel=button("关闭",()=>dialog.close());
-    const settings=button("模型设置",()=>invoke("ai_settings").catch(e=>{status.textContent=String(e);}),"link");
-    const run=button("确认发送并分析",generate,"primary");
-    function finish(stop=false){
-      clearTimeout(timer);
-      if(stop&&request)invoke("library_cancel",{request}).catch(()=>{});
-      request=null;
-      run.disabled=false;
-      settings.hidden=false;
-      cancel.textContent="关闭";
-    }
-    async function inspect(){
-      if(request||!dialog.open||output.childNodes.length)return;
-      const current=++version;
-      run.disabled=true;
-      try{
-        const next=await invoke("library_model");
-        if(current!==version||!dialog.open||request)return;
-        model=next;
-        info.textContent=model?.ready?
-          "确认后将以下标题和片段发送至 "+model.name+" · "+model.model+"。展开核对本次发送的内容。":
-          "请先在模型设置中配置默认模型。";
-      }catch(e){
-        if(current!==version)return;
-        model=null;info.textContent=String(e);
-      }
-      run.textContent=model?.ready?"确认发送并分析":"重新检查";
-      run.disabled=false;
-    }
-    function generate(){
-      if(request)return;
-      if(!model?.ready){inspect();return;}
-      const token=request=draftId(),channel=new Channel();
-      let raw="";
-      run.disabled=settings.hidden=true;
-      cancel.textContent="停止并关闭";
-      status.textContent="正在分析证据和验证思路…";
-      function fail(message){
-        if(request!==token)return;
-        finish(true);
-        status.textContent=String(message);
-        inspect();
-      }
-      timer=setTimeout(()=>fail("等待超时，请重试。"),60000);
-      channel.onmessage=msg=>{
-        if(!dialog.open||request!==token)return;
-        if(msg.type==="delta"){raw+=msg.content;return;}
-        if(msg.type==="error"){fail(msg.message);return;}
-        if(msg.type!=="done")return;
-        try{render(parseAnalysis(raw,rows.length));}
-        catch{fail("结果格式或来源编号无效，请重试。");return;}
-        finish();
-        info.textContent=model.name+' · '+model.model;
-        sources.hidden=settings.hidden=run.hidden=true;
-        status.textContent="以下为模型推断，请核对原文后再采用。";
-      };
-      invoke("library_generate",{request:token,provider:model.id,model:model.model,channel,messages:[
-        {role:"system",content:instructions},
-        {role:"user",content:JSON.stringify(rows.map(({source,title,text,cross})=>({source,title,text,cross})))}
-      ]}).catch(fail);
-    }
-    actions.append(settings,cancel,run);
-    dialog.append(el("h2","AI 深入分析"),info,sources,status,output,actions);
-    dialog.onclose=()=>{
-      finish(true);
-      window.removeEventListener("focus",inspect);
-      dialog.remove();
-    };
-    document.body.append(dialog);
-    dialog.showModal();
-    window.addEventListener("focus",inspect);
-    inspect();
   }
+}
+
+// 共用预览、显式发送和取消逻辑。rows 必须是预览的公开字段，不能传入完整笔记。
+export function analysisDialog({title,instructions,rows,progress,review,render}){
+  const dialog=el("dialog",null,"researchAnalysis");
+  dialog.setAttribute("aria-label",title);
+  const info=el("p"),status=el("p"),sources=el("div"),output=el("div"),actions=el("footer");
+  status.setAttribute("role","status");
+  let model,request,timer,version=0;
+  for(const row of rows){
+    const details=el("details");
+    const label=row.source?"["+row.source+"] "+(row.source===1?"本篇":row.cross?"跨课题":"候选证据")+" · ":"";
+    details.append(el("summary",label+row.title),el("p",row.text));
+    sources.append(details);
+  }
+  const cancel=button("关闭",()=>dialog.close());
+  const settings=button("模型设置",()=>invoke("ai_settings").catch(e=>{status.textContent=String(e);}),"link");
+  const run=button("确认发送并分析",generate,"primary");
+  function finish(stop=false){
+    clearTimeout(timer);
+    if(stop&&request)invoke("library_cancel",{request}).catch(()=>{});
+    request=null;
+    run.disabled=false;
+    settings.hidden=false;
+    cancel.textContent="关闭";
+  }
+  async function inspect(){
+    if(request||!dialog.open||output.childNodes.length)return;
+    const current=++version;
+    run.disabled=true;
+    try{
+      const next=await invoke("library_model");
+      if(current!==version||!dialog.open||request)return;
+      model=next;
+      info.textContent=model?.ready?
+        "确认后将以下标题和片段发送至 "+model.name+" · "+model.model+"。展开核对本次发送的内容。":
+        "请先在模型设置中配置默认模型。";
+    }catch(e){
+      if(current!==version)return;
+      model=null;info.textContent=String(e);
+    }
+    run.textContent=model?.ready?"确认发送并分析":"重新检查";
+    run.disabled=false;
+  }
+  function generate(){
+    if(request)return;
+    if(!model?.ready){inspect();return;}
+    const token=request=draftId(),channel=new Channel();
+    let raw="";
+    run.disabled=settings.hidden=true;
+    cancel.textContent="停止并关闭";
+    status.textContent=progress;
+    function fail(message){
+      if(request!==token)return;
+      finish(true);
+      status.textContent=String(message);
+      inspect();
+    }
+    timer=setTimeout(()=>fail("等待超时，请重试。"),60000);
+    channel.onmessage=msg=>{
+      if(!dialog.open||request!==token)return;
+      if(msg.type==="delta"){
+        raw+=msg.content;
+        if(raw.length>64000)fail("生成内容太长，请重试。");
+        return;
+      }
+      if(msg.type==="error"){fail(msg.message);return;}
+      if(msg.type!=="done")return;
+      try{render(raw,output,dialog);}
+      catch{fail("结果格式不符合要求，请重试。");return;}
+      finish();
+      info.textContent=model.name+' · '+model.model;
+      sources.hidden=settings.hidden=run.hidden=true;
+      status.textContent=review;
+    };
+    invoke("library_generate",{request:token,provider:model.id,model:model.model,channel,messages:[
+      {role:"system",content:instructions},
+      {role:"user",content:JSON.stringify(rows.map(({source,title,text,cross})=>({source,title,text,cross})))}
+    ]}).catch(fail);
+  }
+  actions.append(settings,cancel,run);
+  dialog.append(el("h2",title),info,sources,status,output,actions);
+  dialog.onclose=()=>{
+    finish(true);
+    window.removeEventListener("focus",inspect);
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  window.addEventListener("focus",inspect);
+  inspect();
+  return dialog;
 }

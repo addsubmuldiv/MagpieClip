@@ -28,7 +28,14 @@ test("automatic import is idempotent and refreshes only affected pages",async()=
   await first.publish();
   assert.equal(first.docs.length,2);
   const nId=first.docs.find(doc=>doc.name===n.name).id;
-  const topic=first.rules.topics.find(t=>t.title==="模型量化");
+  assert.deepEqual(first.rules.topics,[]);
+  assert.deepEqual(first.docs.map(n=>n.topicIds),[[],[]]);
+  assert.match(first.pages["index.md"],/模型量化/);
+  const topic={id:"quant",title:"低精度训练",question:"",terms:["模型量化"],exclude:[]};
+  await first.saveRules({...first.rules,topics:[topic]});
+  const configured=await loadResearch([n,other],io);
+  await configured.publish();
+  assert.match(configured.pages["topics/quant.md"],/量化/);
   io.writes.length=0;
   await (await loadResearch([other,n],io)).publish();
   assert.deepEqual(io.writes,[]);
@@ -87,12 +94,13 @@ test("captured original, copied identifiers, evidence version and new paths",asy
 });
 
 
-test("legacy untagged notes about scheduling bootstrap a topic, repair replaces only missing pages",async()=>{
+test("legacy untagged notes stay unassigned, repair replaces only missing pages",async()=>{
   const io=storage();
   const n=parse({name:"nas:old.md",raw:"任务依赖导致等待。",version:"abc"});
   const first=await loadResearch([n],io);
   await first.publish();
-  assert.ok(first.docs[0].topicIds.length);
+  assert.deepEqual(first.docs[0].topicIds,[]);
+  assert.deepEqual(first.rules.topics,[]);
   io.files.delete("index.md");
   io.writes.length=0;
   await (await loadResearch([n],io)).publish(true);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parse} from "../src/library/notes.js";
-import {classify,evidence,related,suggestTopics,wikiPages} from "../src/library/research-engine.js";
+import {classify,evidence,mergeTopics,related,suggestTopics,wikiPages} from "../src/library/research-engine.js";
 
 const topic=(id,title,terms=[],question="",exclude=[])=>({id,title,terms,question,exclude});
 const topics=[
@@ -13,13 +13,48 @@ const note=(id,body,tags=[],topicIds=[])=>({
   ...parse({name:"local:论文/"+id+".md",raw:body}),id,title:"笔记 "+id,tags,topicIds
 });
 
-test("bootstrap groups specific tags without suggestions from trash or generic words",()=>{
-  const notes=[note("1","",["学习","ＲＡＭ","AI"]),note("2","",["ram","分析","缓存"]),{...note("3","",["广告"]),trash:{}}];
+test("suggestions require independent evidence, show recency and can be dismissed",()=>{
+  const a={...note("1","RAM 容量和吞吐",["学习","ＲＡＭ","AI"]),date:new Date()};
+  const b={...note("2","RAM 大小不同",["ram","分析","缓存"]),date:new Date(0)};
+  const notes=[a,b,{...note("3","RAM 测试",["ram"]),trash:{}}];
   const result=suggestTopics(notes);
   assert.deepEqual(result,suggestTopics(notes.reverse()));
-  assert.deepEqual(result.map(t=>t.title),["ram","缓存"]);
-  assert.ok(result.every(t=>!t.id&&t.terms.length));
-  assert.equal(suggestTopics([note("1","",Array.from({length:32},(_,i)=>"术语"+i))]).length,8);
+  assert.equal(result.length,1);
+  const [s]=result;
+  assert.equal(s.recent,1);
+  assert.deepEqual(s.notes,[a,b]);
+  assert.ok(s.question&&s.terms.length&&!s.id&&!s.terms.includes(s.title));
+  assert.deepEqual(suggestTopics(notes,{ignored:[s.key]}),[]);
+  assert.deepEqual(suggestTopics([a,{...b,body:a.body}]),[]);
+  assert.deepEqual(suggestTopics([a,{...b,body:"program"}]),[]);
+  assert.deepEqual(suggestTopics([note("1","",Array.from({length:32},(_,i)=>"术语"+i))]),[]);
+  const both=[a,b].map(n=>({...n,tags:["显存容量","吞吐量"],body:n.body+"，显存容量和吞吐量。"}));
+  assert.deepEqual(suggestTopics(both).map(s=>s.title),["显存容量与吞吐量的关系"]);
+});
+
+test("merge preserves assignments and other topics, including manual opt-outs",()=>{
+  const rules={topics,assign:{manual:["a","b","c"],other:["b"],none:[]}};
+  const old=note("old","只在之前匹配过",[],["b"]);
+  const merged=mergeTopics(rules,["a","b"],{title:"并行调度"},[old]);
+  assert.deepEqual(rules.assign,{manual:["a","c"],other:["a"],none:[]});
+  assert.deepEqual(rules.topics,[merged,topics[2]]);
+  assert.deepEqual(classify(old,rules.topics),["a"]);
+  assert.deepEqual(classify(note("new","流水线"),rules.topics),["a"]);
+  assert.deepEqual(classify(note("new","广告：流水线"),rules.topics),[]);
+  assert.throws(()=>mergeTopics(rules,["a","c"],{title:""}));
+  assert.throws(()=>mergeTopics(rules,["a","missing"],{title:"新方向"}));
+});
+
+test("history, future matches and cross-topic links can be disabled independently",()=>{
+  const a=note("a","Agent 之间互相等待。",[],["a"]),b=note("b","流水线导致空闲。",[],["b"]);
+  const t={...topics[0],skipIds:["a"],cross:false};
+  assert.deepEqual(classify(a,[t]),[]);
+  assert.deepEqual(classify({...a,id:"future"},[t]),["a"]);
+  assert.deepEqual(related(a,[a,b],[t,topics[1]]),[]);
+  assert.deepEqual(related(b,[a,b],[t,topics[1]]),[]);
+  const fixed={...topics[0],auto:false,includeIds:["a"]};
+  assert.deepEqual(classify(a,[fixed]),["a"]);
+  assert.deepEqual(classify({...a,id:"future"},[fixed]),[]);
 });
 
 test("classification accepts several topics, respects exclusions and token boundaries",()=>{

@@ -1,4 +1,4 @@
-import {classify,suggestTopics,wikiPages} from "./research-engine.js";
+import {classify,wikiPages} from "./research-engine.js";
 
 const safeId=/^[a-zA-Z0-9_-]{1,100}$/;
 const cleanId=id=>typeof id==="string"&&safeId.test(id);
@@ -14,7 +14,10 @@ function decode(raw,initial){
 export function validateRules(rules){
   const validList=a=>Array.isArray(a)&&a.every(v=>typeof v==="string");
   if(!Array.isArray(rules.topics)||rules.topics.some(t=>!cleanId(t.id)||typeof t.title!=="string"||!t.title.trim()||
-    typeof t.question!=="string"||!validList(t.terms)||!validList(t.exclude))||
+    typeof t.question!=="string"||!validList(t.terms)||!validList(t.exclude)||
+    [t.auto,t.cross].some(v=>v!==undefined&&typeof v!=="boolean")||
+    [t.skipIds,t.includeIds].some(v=>v!==undefined&&!validList(v)))||
+    rules.ignored!==undefined&&!validList(rules.ignored)||
     new Set(rules.topics.map(t=>t.id)).size!==rules.topics.length||
     !rules.assign||typeof rules.assign!=="object"||Array.isArray(rules.assign)||
     Object.values(rules.assign).some(a=>!validList(a)))throw Error("课题规则格式错误，请检查 schema.md。");
@@ -69,7 +72,6 @@ export async function loadResearch(notes,io){
   const state=decode(oldState,{format:1,records:[],pages:{}});
   const {records,docs}=mapDocuments(notes,state.records);
   const rules=validateRules(decode(oldRules,{format:1,topics:[],assign:{}}));
-  if(!oldRules)rules.topics=suggestTopics(docs).map(t=>({...t,id:uid()}));
   const rulesRaw=file("课题规则",rules);
   const ruleHash=await digest(rulesRaw);
   const old=new Map(state.records.map(r=>[r.id,r]));

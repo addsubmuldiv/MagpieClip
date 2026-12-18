@@ -13,6 +13,7 @@ import {mountResearch} from "./research.js";
 import {mountDrafts} from "./drafts.js";
 import {organize,organizeBatch} from "./organize.js";
 import {trackReading,moveBookmark} from "./reading.js";
+import {orderNav,arrangeNav} from "./nav-order.js";
 import {decorate,icon} from "./icons.js";
 import {key,split,parse,patchNote,groupReplicas} from "./notes.js";
 
@@ -38,7 +39,7 @@ async function post(cmd,data={}){
       identity=next;
       sync.reset(result.dir.includes(" → "));
       folder="";scope="all";selected=anchor="";checked.clear();filters.clear();untagged=false;
-      $("query").value="";
+      search.set("");
       hideUndo();$("message").hidden=true;
       drafts.refresh();
     }
@@ -55,7 +56,7 @@ async function post(cmd,data={}){
       try{localStorage.removeItem("research.focus");}catch{}
       research.focus(focus);
       scope="all";folder="";filters.clear();untagged=false;
-      $("query").value="";selected=target.name;
+      search.set("");selected=target.name;
     }
     finish(result);
   }catch(error){
@@ -122,7 +123,7 @@ function button(label,action,cls){
   e.type="button";e.onclick=action;
   return e;
 }
-let notes=[],grouped=[],visible=[],incoming=[],selected="",filters=new Set(),untagged=false,manage=false,desc=true;
+let notes=[],grouped=[],visible=[],incoming=[],selected="",filters=new Set(),untagged=false,desc=true;
 let counts=new Map(),timer,words=[],limit=80,titleSort=0;
 function notify(s){
   clearTimeout(timer);$("message").textContent=s;$("message").hidden=false;
@@ -185,34 +186,39 @@ multiTags.onchange=()=>{
   refresh();
 };
 function choose(tag){
+  if(document.body.classList.contains("research-open"))reset();
   untagged=false;
   if(scope==="none")scope="all";
   if(!multiTags.checked)filters.clear();
   if(filters.has(tag))filters.delete(tag);else filters.add(tag);
   refresh();
 }
-function reset(next="all",path=""){
+function reset(next="all",path="",query=""){
+  research.close();
   scope=next;folder=path;checked.clear();anchor="";
-  filters.clear();untagged=next==="none";$("query").value="";refresh();
+  filters.clear();untagged=next==="none";search.set(query);refresh();
 }
 function sidebar(){
   $("all").classList.toggle("active",scope==="all"&&!filters.size&&!document.querySelector(".collections .active"));
   $("none").classList.toggle("active",untagged);
   const live=grouped.filter(n=>!n.trash);
-  $("all").querySelector("small").textContent=live.length;
-  $("pictures").querySelector("small").textContent=live.filter(n=>n.image).length;
-  $("favorites").querySelector("small").textContent=live.filter(n=>n.favorite).length;
-  $("trash").querySelector("small").textContent=grouped.length-live.length;
-  $("later").querySelector("small").textContent=live.filter(n=>n.later).length;
-  $("unread").querySelector("small").textContent=live.filter(n=>!n.read).length;
-  for(const id of ["favorites","pictures","trash","later","unread"])$(id).classList.toggle("active",scope===id);
-  $("addFolder").hidden=$("manage").hidden=sync.readOnly;
+  const totals={
+    all:live.length,pictures:live.filter(n=>n.image).length,favorites:live.filter(n=>n.favorite).length,
+    later:live.filter(n=>n.later).length,trash:grouped.length-live.length,none:live.filter(n=>!n.tags.length).length
+  };
+  for(const [id,count] of Object.entries(totals)){
+    $(id).querySelector("small").textContent=loading||!count?"":count;
+    if(id!=="all"&&id!=="none")$(id).classList.toggle("active",scope===id);
+  }
+  $("addFolder").hidden=sync.readOnly;
 
   const tree=$("folders");tree.replaceChildren();
+  const flat=folders.includes("local:")&&!folders.some(path=>path.startsWith("nas:"));
   for(const path of [...folders].sort((a,b)=>a.localeCompare(b,"zh-CN"))){
     const row=el("div"),root=path.endsWith(":");
+    if(root&&flat)continue;
     const b=button(root?place(path):path.split(/[:/]/).pop(),()=>reset("folder",path),folder===path?"active":"");
-    b.style.paddingLeft=(root?9:19+12*(path.split("/").length-1))+"px";
+    b.style.paddingLeft=(root?9:(flat?9:19)+12*(path.split("/").length-1))+"px";
     b.title=place(path);
     const more=button("⋯",e=>folderMenu(path,e),"more");
     more.setAttribute("aria-label","管理 "+place(path));
@@ -220,28 +226,45 @@ function sidebar(){
     if(!sync.readOnly)row.oncontextmenu=e=>folderMenu(path,e);
     row.append(b,more);tree.append(row);
   }
-  $("none").querySelector("small").textContent=live.filter(n=>!n.tags.length).length;
-  if(loading||(!notes.length&&sync.unavailable)){
-    for(const id of ["all","none","favorites","pictures","trash","later","unread"])$(id).querySelector("small").textContent="";
+  if(!tree.childElementCount&&!loading)tree.append(el("small",sync.unavailable?"暂时无法读取文件夹":"还没有文件夹"));
+  drawTags();
+  if($("tagManager").open)drawTags(true);
+}
+function drawTags(full=false){
+  const box=$(full?"tagRows":"filters");
+  const term=key($(full?"findTag":"tagQuery").value.trim());
+  const tags=orderNav([...counts].filter(([id])=>id.includes(term)).map(([id,t])=>({id,...t})),"tags");
+  const shown=full||term?tags:tags.filter(({id},i)=>i<5||filters.has(id));
+  if(!full){
+    $("none").hidden=!!term;
+    $("allTags").hidden=shown.length===tags.length;
+    $("allTags").textContent="查看全部 "+tags.length+" 个标签";
   }
-  const box=$("filters");box.replaceChildren();
-  for(const [id,t] of counts){
-    const row=el("div");
-    const pick=button("",()=>manage&&!sync.readOnly?edit(null,t):choose(id),filters.has(id)?"active":"");
-    if(!manage||sync.readOnly)pick.setAttribute("aria-pressed",String(filters.has(id)));
-    pick.title=t.label;pick.append(el("span","# "+t.label),el("small",t.total));
-    if(!sync.readOnly)row.oncontextmenu=e=>popup(e,[["重命名或合并",()=>edit(null,t)],["移除标签…",()=>{edit(null,t);$("remove").click();},"danger"]]);
-    row.append(pick);
-    if(manage&&!sync.readOnly)row.append(button("⋯",()=>edit(null,t)));
+  box.replaceChildren();
+  for(const t of shown){
+    const {id,label}=t,row=el("div");
+    const pick=button("",()=>{
+      if(full)$("tagManager").close();
+      choose(id);
+    },filters.has(id)?"active":"");
+    pick.setAttribute("aria-pressed",String(filters.has(id)));
+    pick.title=label;pick.append(el("span","# "+label),el("small",t.total));
+    row.append(pick,arrangeNav(row,{id,key:"tags",label,redraw:()=>{
+      drawTags();if(full)drawTags(true);
+    }}));
+    if(!sync.readOnly){
+      if(full)row.append(button("管理",()=>edit(null,t),"link"));
+      else row.oncontextmenu=e=>popup(e,[["重命名或合并",()=>edit(null,t)],["移除标签…",()=>{edit(null,t);$("remove").click();},"danger"]]);
+    }
     box.append(row);
   }
-  if(!counts.size)box.append(el("small","打开摘录可添加标签"));
+  if(!shown.length)box.append(el("small",term?"没有匹配的标签":"打开摘录可添加标签"));
 }
 function refresh(preserve=false){
-  const query=$("query").value;
-  const rows=folder||/(?:^|\s)-?folder:/i.test(query)?notes:grouped;
+  const query=search.text();
+  const rows=folder||/(?:^|\s)-?(?:folder|location|topic):/i.test(query)?notes:grouped;
   const result=search.run(rows,query);words=result.words;
-  visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(scope!=="pictures"||n.image)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&(scope!=="unread"||!n.read)&&result.matches(n));
+  visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(scope!=="pictures"||n.image)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&result.matches(n));
   visible.sort((a,b)=>result.compare(a,b)||(isTrash()?0:Number(b.pinned)-Number(a.pinned))||(titleSort&&titleSort*a.title.localeCompare(b.title,"zh-CN"))||(desc?1:-1)*((b.trash?.deletedAt||b.date)-(a.trash?.deletedAt||a.date)));
   menu.hidden=true;
   const shown=new Set(visible.map(n=>n.name));
@@ -291,7 +314,7 @@ function list(){
   }
   if(visible.length>limit)box.append(button("加载更多",()=>{limit+=80;list();}));
   if(!visible.length){
-    const text=loading?"正在读取知识库…":notes.length?(isTrash()&&!$("query").value?"回收站为空":"没有匹配的摘录"):sync.unavailable?"无法显示全部摘录":isTrash()?"回收站为空":"还没有摘录";
+    const text=loading?"正在读取知识库…":notes.length?(isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"):sync.unavailable?"无法显示全部摘录":isTrash()?"回收站为空":"还没有摘录";
     box.append(el("p",text,"empty"));
   }
   box.scrollTop=pos;
@@ -346,7 +369,7 @@ function read(){
     if(!notes.length&&sync.unavailable){
       empty.append(icon("offline",32),el("h2","暂时无法显示摘录"),el("p","请检查保存位置和连接，再重新读取。"),button("存储设置",()=>$("storage").click(),"primary"),button("重新读取",()=>post("load")));
     }else if(notes.length||isTrash()){
-      empty.append(icon("search",32),el("h2",isTrash()&&!$("query").value?"回收站为空":"没有匹配的摘录"),button("查看全部摘录",()=>reset(),"link"));
+      empty.append(icon("search",32),el("h2",isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"),button("查看全部摘录",()=>reset(),"link"));
     }else{
       empty.append(icon("all",32),el("h2","收藏第一条摘录"),el("p","选择文字后按 "+(/Mac/.test(navigator.platform)?"Option":"Alt")+" + Q，或直接粘贴文字和图片。"),button("新建摘录",()=>post("new"),"primary"));
     }
@@ -458,7 +481,15 @@ function edit(note,tag){
   $("cancel").onclick=()=>d.close();
   d.showModal();input.select();
 }
-$("manage").onclick=()=>{manage=!manage;$("manage").textContent=manage?"完成":"管理";sidebar();};
+$("tagQuery").oninput=()=>drawTags();
+$("findTag").oninput=()=>drawTags(true);
+$("closeTags").onclick=()=>$("tagManager").close();
+$("manage").onclick=$("allTags").onclick=()=>{
+  $("findTag").value="";
+  drawTags(true);
+  $("tagManager").showModal();
+  $("findTag").focus();
+};
 $("all").onclick=()=>reset();
 $("none").onclick=()=>reset("none");
 $("order").onclick=()=>{titleSort=0;desc=!desc;$("order").textContent=desc?"最新优先 ↓":"最早优先 ↑";refresh();};
@@ -469,6 +500,12 @@ $("query").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>ref
 document.onkeydown=e=>{
   if(document.querySelector("dialog[open]"))return;
   if(e.key==="Escape"&&!menu.hidden){menu.hidden=true;return;}
+  if(document.body.classList.contains("research-open")){
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"){e.preventDefault();reset();$("query").select();}
+    else if(e.key==="Escape")research.close();
+    return;
+  }
+  if(e.key==="Escape"&&e.target===$("tagQuery")&&e.target.value){e.preventDefault();e.target.value="";drawTags();return;}
   if(e.key==="Escape"&&checked.size){checked.clear();list();return;}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="a"&&$("list").contains(e.target)&&!sync.readOnly){
     e.preventDefault();$("selectAll").click();return;
@@ -548,7 +585,6 @@ function selectCard(n,e,checkbox=false){
 }
 function selectedNotes(){return visible.filter(n=>checked.has(n.name));}
 $("later").onclick=()=>reset("later");
-$("unread").onclick=()=>reset("unread");
 $("pictures").onclick=()=>reset("pictures");
 $("favorites").onclick=()=>reset("favorites");
 $("trash").onclick=()=>reset("trash");
@@ -579,6 +615,7 @@ function folderEditor(path,rename=false){
     if(!name||/[\\/:*?"<>|\x00-\x1f]/.test(name)||/^\.+$/.test(name))throw Error("请输入有效的文件夹名称。");
     const target=rename?path.slice(0,path.length-path.split(/[:/]/).pop().length)+name:parent.value+(parent.value.endsWith(":")?"":"/")+name;
     await manageNotes(rename?"renameFolder":"mkdir",rename?[{name:path,version:""}]:[],target);
+    if($("folders").hidden)document.querySelector('[aria-controls="folders"]').click();
     reset("folder",target);
   });
 }
@@ -881,7 +918,9 @@ const research=mountResearch({notify,markdown,reload:(repair=false)=>post("load"
 }});
 const drafts=mountDrafts({notify,resume:resumeEdit});
 const sync=mountSync({$,directory,command,notify,el,load:()=>post("load"),notes:()=>notes});
-const search=mountSearch(q=>{reset();$("query").value=q;refresh();},()=>({tags:[...filters],scope,folder,untagged}));
+const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{
+  topics:()=>research.filterTopics(),refresh:()=>refresh(true),notify
+});
 decorate();
 const layout=$("layout");
 layout.value=localStorage.getItem("library.layout")||"list";

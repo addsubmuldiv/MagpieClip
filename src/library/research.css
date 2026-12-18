@@ -1,6 +1,23 @@
 #researchTopics:empty,.researchPanel:empty{display:none}
-#researchTopics button{width:100%;padding:4px 9px 4px 32px;font-size:12px;color:var(--sec);text-align:left;overflow-wrap:anywhere}
-#researchTopics button small{padding-left:5px}
+.topicNavRow{display:flex;align-items:center}
+.topicNavRow>button:first-child{min-width:0;flex:1;padding:5px 5px 5px 14px;font-size:13px}
+.topicNavRow .ellipsis{min-width:0;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#researchTopics .topicAll{font-size:12px;color:var(--sec);padding-left:14px}
+body.research-open>main,body.research-open>#readerPane{display:none}
+body.research-open #navScroll>:not(#researchTopics) .active:not(#research),body.research-open #navScroll>button.active,body.research-open #navBottom .active{color:inherit;background:none;font-weight:inherit}
+body.research-open #navScroll>:not(#researchTopics) .active small,body.research-open #navScroll>button.active small{color:var(--muted)}
+.researchWorkspace{grid-column:2/-1;grid-row:1;min-width:0;overflow:auto;scrollbar-width:thin;background:var(--card);padding:clamp(18px,3vw,48px)}
+.researchWorkspace .researchContent{margin:auto;max-width:860px;max-height:none;overflow:visible;padding:0 0 48px}
+.researchWorkspace h1{margin:0;font-size:clamp(22px,2.2vw,30px)}
+.researchWorkspace header .link{flex:none}
+.researchWorkspace .wikiPage{border-top:none;padding-top:0}
+.researchWorkspace .topicName{min-width:0;text-align:left}
+.topicTabs{display:flex;gap:clamp(8px,2vw,24px);border-bottom:1px solid var(--line);margin:12px 0 20px}
+.topicTabs button{color:var(--sec);border-radius:0;padding:9px 2px;border-bottom:2px solid transparent}
+.topicTabs button[aria-pressed=true]{color:var(--accent);border-bottom-color:currentColor;font-weight:600}
+.topicDay{color:var(--sec);font-size:13px;margin:20px 0 6px}
+.timelineItem{position:relative;display:block;margin-left:5px;border-left:1px solid var(--line);border-radius:0;padding:8px 16px}
+.timelineItem::before{content:"";position:absolute;left:-4px;top:15px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .researchDialog{width:min(680px,94vw);max-height:90vh;padding:20px;overflow:hidden}
 .researchDialog header{margin:0 0 10px}
 .researchDialog h2{font-size:18px;margin:0}
@@ -9,6 +26,9 @@
 .researchBar .active,.researchChip{background:var(--accent-soft);color:var(--accent)}
 .researchContent button,.researchPanel button{font-size:13px}
 .researchContent label{display:block;margin:12px 0}
+.researchContent summary{cursor:pointer;color:var(--sec);font-size:13px;margin:10px 0}
+.researchContent summary:hover{color:var(--accent)}
+.researchContent textarea,.researchContent select{display:block;width:100%;margin-top:5px;font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--text);background:var(--bg);resize:vertical}
 .researchContent input:not([type=checkbox]),.researchContent textarea{display:block;width:100%;margin-top:4px}
 .researchContent input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--accent)}
 .researchContent footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}

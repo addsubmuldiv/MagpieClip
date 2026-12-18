@@ -27,39 +27,77 @@ function mentions(text,term){
   return false;
 }
 
-export function suggestTopics(notes){
-  const counts=new Map();
-  for(const n of notes){
-    if(n.trash)continue;
-    for(const [term,title] of termsOf(n.tags)){
-      const item=counts.get(term)||{term,title,count:0};
-      item.count++;
-      if(title<item.title)item.title=title;
-      counts.set(term,item);
+// 只在用户查看研究课题时计算候选。按实际出现的术语分组，避免两两比较整库；
+// 同一批证据只出现一次，忽略后也不换一个关键词立刻再推荐。
+export function suggestTopics(notes,rules={},now=Date.now()){
+  const groups=new Map(),seen=new Set(),ignored=new Set(rules.ignored);
+  const active=notes.filter(n=>!n.trash).sort((a,b)=>(+b.date||0)-(+a.date||0)||compare(a.name,b.name));
+  for(const n of active){
+    const text=clean(n.summary+" "+n.body.slice(0,4000));
+    if(!text||seen.has(text))continue;
+    seen.add(text);
+    const cues=termsOf(n.tags);
+    for(const word of keywords(n.title))if(!cues.has(word))cues.set(word,word);
+    for(const [term,label] of cues){
+      if(!mentions(text,term))continue;
+      if(!groups.has(term))groups.set(term,{term,label,notes:[],recent:0});
+      const g=groups.get(term);
+      g.notes.push(n);
+      if(now-n.date>=0&&now-n.date<30*86400000)g.recent++;
     }
   }
-  // 对尚无标签的旧收藏，先从反复出现的标题术语引导建库。
-  if(!counts.size){
-    for(const n of notes){
-      if(n.trash)continue;
-      for(const term of keywords(n.title)){
-        if(term.length<2||term.length>48)continue;
-        const item=counts.get(term)||{term,title:term,count:0};
-        item.count++;counts.set(term,item);
-      }
-    }
-    for(const [term,item] of counts)if(item.count<2)counts.delete(term);
+  const candidates=[...groups.values()].filter(g=>g.notes.length>=2)
+    .sort((a,b)=>b.recent-a.recent||b.notes.length-a.notes.length||b.term.length-a.term.length||compare(a.term,b.term));
+  const results=[],covered=new Set(),cooccurring=new Map();
+  for(const g of candidates){
+    const first=g.notes[0];
+    if(!cooccurring.has(first))cooccurring.set(first,[]);
+    cooccurring.get(first).push(g);
   }
-  const seed=[...counts.values()].sort(rank).slice(0,8).map(({title})=>({
-    title,question:"",terms:[title],exclude:[]
-  }));
-  // 没有标签的资料也可通过明确的研究机制参与首次归类。
-  for(const [title,terms] of mechanisms){
-    if(seed.length>=8)break;
-    if(notes.some(n=>{if(n.trash||n.tags.length)return false;const text=content(n);return terms.some(t=>mentions(text,t));})&&
-       !seed.some(t=>t.title===title))seed.push({title,terms,question:"",exclude:[]});
+  for(const group of candidates){
+    const {term,label,notes,recent}=group;
+    const id=conceptId(term);
+    if(notes.every(n=>covered.has(n)))continue;
+    for(const n of notes)covered.add(n);
+    // 优先围绕两项共同出现的概念提问，避免把同义词或包含关系伪装成两个方向。
+    const pair=cooccurring.get(notes[0]).find(g=>g.notes.length===notes.length&&!g.term.includes(term)&&!term.includes(g.term)&&
+      g.label.length+label.length<=72&&g.notes.every((n,i)=>n===notes[i]));
+    const title=pair?label+"与"+pair.label+"的关系":label+"的应用与局限";
+    const question=pair?"在相同条件下，"+label+"的变化是否会影响"+pair.label+"？哪些资料可以验证这种关系？":
+      "在什么条件下，"+label+"能取得预期效果？有哪些限制和反例？";
+    if(ignored.has(id)||rules.topics?.some(t=>clean(t.title)===clean(title)||notes.every(n=>n.topicIds.includes(t.id))))continue;
+    results.push({key:id,title,question,terms:pair?[label,pair.label]:[label],exclude:[],notes,recent});
+    if(results.length>=4)break;
   }
-  return seed;
+  return results;
+}
+
+// 沿用第一个课题的 ID，保留已保存的搜索和页面链接。手动归类优先，即使明确选了空集合。
+export function mergeTopics(rules,ids,{title,question},docs=[]){
+  const chosen=new Set(ids),topics=rules.topics.filter(t=>chosen.has(t.id));
+  if(chosen.size<2||topics.length!==chosen.size)throw Error("请选择至少两个现有课题。");
+  title=title.trim();
+  if(!title||rules.topics.some(t=>!chosen.has(t.id)&&clean(t.title)===clean(title)))throw Error("请填写未使用的课题名称。");
+  const unique=list=>[...new Map(list.map(s=>[clean(s),s])).values()];
+  const merged={id:topics[0].id,title,question:question?.trim()||unique(topics.map(t=>t.question).filter(Boolean)).join("\n"),
+    terms:unique(topics.flatMap(t=>[t.title,...t.terms])).filter(s=>clean(s)!==clean(title)),
+    exclude:unique(topics.flatMap(t=>t.exclude))};
+  if(topics.every(t=>t.auto===false))merged.auto=false;
+  if(topics.some(t=>t.cross===false))merged.cross=false;
+  for(const [id,items] of Object.entries(rules.assign)){
+    if(items.some(t=>chosen.has(t)))rules.assign[id]=[...new Set(items.map(t=>chosen.has(t)?merged.id:t))];
+  }
+  const keep=new Set(topics.flatMap(t=>t.includeIds||[])),skipped=new Set(topics.flatMap(t=>t.skipIds||[]));
+  for(const n of docs){
+    if(!n.topicIds.some(id=>chosen.has(id))||Object.hasOwn(rules.assign,n.id))continue;
+    skipped.delete(n.id);
+    if(!classify(n,[merged]).length)keep.add(n.id);
+  }
+  if(keep.size)merged.includeIds=[...keep];
+  for(const id of keep)skipped.delete(id);
+  if(skipped.size)merged.skipIds=[...skipped];
+  rules.topics=rules.topics.filter(t=>!chosen.has(t.id)||t.id===merged.id).map(t=>t.id===merged.id?merged:t);
+  return merged;
 }
 
 const segmenter=typeof Intl.Segmenter==="function"?new Intl.Segmenter("zh",{granularity:"word"}):null;
@@ -78,7 +116,8 @@ function matchesTopic(topic,text,tags){
 export function classify(note,topics){
   if(note.trash)return [];
   const text=content(note),tags=new Set(note.tags.map(clean));
-  return topics.filter(t=>matchesTopic(t,text,tags)).map(t=>t.id);
+  return topics.filter(t=>t.includeIds?.includes(note.id)||
+    (t.auto!==false&&!t.skipIds?.includes(note.id)&&matchesTopic(t,text,tags))).map(t=>t.id);
 }
 
 function bestSentence(n,focus=[]){
@@ -115,6 +154,7 @@ const mechanisms=[
 export function related(note,notes,topics){
   const text=content(note),tags=termsOf(note.tags);
   const known=new Map(topics.map(t=>[t.id,t.title]));
+  const privateTopics=new Set(topics.filter(t=>t.cross===false).map(t=>t.id));
   const matches=mechanisms.map(([,terms])=>terms.find(w=>mentions(text,w)));
   const terms=termsOf(topics.flatMap(t=>t.terms));
   const cues=[...terms].filter(([k])=>mentions(text,k)).slice(0,20);
@@ -123,6 +163,7 @@ export function related(note,notes,topics){
     if(other.trash||other.name===note.name||(note.id&&other.id===note.id)||other.replica===note.name||note.replica===other.name)continue;
     const same=other.topicIds.find(id=>known.has(id)&&note.topicIds.includes(id));
     const cross=!same&&!!note.topicIds.length&&!!other.topicIds.length;
+    if(cross&&[...note.topicIds,...other.topicIds].some(id=>privateTopics.has(id)))continue;
     const haystack=content(other);
     const common=new Map(cues.filter(([term])=>mentions(haystack,term)));
     for(const [term,label] of tags)if(mentions(haystack,term))common.set(term,label);
