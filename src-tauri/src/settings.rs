@@ -522,7 +522,7 @@ fn default_file_ocr_shortcut() -> String {
 }
 
 fn default_clip_shortcut() -> String {
-    "Alt+Shift+K".into()
+    "Alt+Q".into()
 }
 
 fn default_appearance() -> String {

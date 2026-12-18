@@ -24,7 +24,7 @@ const SHORTCUT_ITEMS: Array<{
   {
     key: "clipShortcut",
     label: "sc.clip.label",
-    default: "Alt+Shift+K",
+    default: "Alt+Q",
     desc: "sc.clip.desc",
   },
   {
