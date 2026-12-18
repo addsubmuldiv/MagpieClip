@@ -19,3 +19,7 @@ button[type=submit] { background: var(--accent); color: light-dark(white,#12382f
 button:disabled { opacity: .55; cursor: default; }
 #error { color: light-dark(#b22e23,#ff9289); white-space: normal; }
 #error:empty { display: none; }
+#ai:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+#ai button { font-size:13px; padding:5px 8px; }
+#suggest { background:#74938922; font-weight:600; }
+#feedback:not(:empty) { flex-basis:100%; white-space:normal; }

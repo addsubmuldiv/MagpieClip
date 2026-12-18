@@ -26,8 +26,8 @@ class Clip : ApplicationContext {
             base.WndProc(ref m);
         }
     }
-    class Draft { public string text="", html="", app="", folder="", source=""; }
-    class Command { public string cmd {get;set;} public string content {get;set;} }
+    class Draft { public string text="", html="", app="", folder="", source=""; public bool ai=true, automatic; }
+    class Command { public int id {get;set;} public string cmd {get;set;} public string content {get;set;} }
     readonly NotifyIcon tray = new NotifyIcon();
     readonly Hotkey key = new Hotkey();
     static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength=16777216 };
@@ -141,12 +141,19 @@ class Clip : ApplicationContext {
         return d;
     }
     void Tip(string s) { tray.ShowBalloonTip(2500,"拾趣 · 快捷摘录",s,ToolTipIcon.Info); }
+    Form settingsWindow;
+    void ConfigureAi() {
+        if(settingsWindow!=null) {settingsWindow.Activate();return;}
+        try { ClipAi.Settings(config,current,f=>settingsWindow=f); }
+        finally { settingsWindow=null; }
+    }
     public Clip() {
         Directory.CreateDirectory(config);
         if(File.Exists(location)) folder=File.ReadAllText(location);
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray.Text="拾趣 · 快捷摘录 (Alt + Q)";
         var menu=new ContextMenuStrip();
+        menu.Items.Add("AI 设置…",null,(s,e)=>ConfigureAi());
         menu.Items.Add("新建摘录     Alt + Q",null,(s,e)=>Open(false));
         menu.Items.Add("打开摘录目录",null,(s,e)=>{
             try {Directory.CreateDirectory(folder); Process.Start("explorer.exe","\""+folder+"\"");}
@@ -179,6 +186,7 @@ class Clip : ApplicationContext {
             return reader.ReadToEnd();
     }
     async void Open(bool capture) {
+        if(settingsWindow!=null){settingsWindow.Activate();return;}
         if(current!=null){current.WindowState=FormWindowState.Normal;current.Activate();return;}
         if(opening) return;
         opening=true;
@@ -190,11 +198,13 @@ class Clip : ApplicationContext {
                 if(await Task.WhenAny(read,Task.Delay(1300))==read) d=await read;
             }
             d.folder=folder;
+            try {d.automatic=ClipAi.Load(config).auto;} catch {d.automatic=false;}
             var form=new Form { Text="拾趣 · 快捷摘录", Icon=tray.Icon, StartPosition=FormStartPosition.CenterScreen,
                 TopMost=true,AutoScaleMode=AutoScaleMode.Dpi,AutoScaleDimensions=new SizeF(96,96),
                 ClientSize=new Size(530,640), MinimumSize=new Size(380,440) };
             current=form;
-            form.FormClosed+=(s,e)=>current=null;
+            var stop=new System.Threading.CancellationTokenSource();
+            form.FormClosed+=(s,e)=>{stop.Cancel();stop.Dispose();current=null;};
             var view=new WebView2 {Dock=DockStyle.Fill,CreationProperties=new CoreWebView2CreationProperties {UserDataFolder=Path.Combine(config,"WebView")}};
             form.Controls.Add(view);
             form.Show(); form.Activate();
@@ -203,21 +213,49 @@ class Clip : ApplicationContext {
             var web=view.CoreWebView2;
             web.Settings.AreDevToolsEnabled=false;
             web.Settings.AreHostObjectsAllowed=false;
-            web.NavigationStarting+=(s,e)=>{if(e.Uri!="about:blank" && !e.Uri.StartsWith("data:text/html")) e.Cancel=true;};
+            bool firstNavigation=true;
+            web.NavigationStarting+=(s,e)=>{
+                e.Cancel=!firstNavigation || !(e.Uri=="about:blank" || e.Uri.StartsWith("data:text/html"));
+                firstNavigation=false;
+            };
             web.NewWindowRequested+=(s,e)=>e.Handled=true;
             bool saved=false;
-            web.WebMessageReceived+=(s,e)=>{
+            bool generating=false;
+            web.WebMessageReceived+=async(s,e)=>{
+                int id=0;
+                Action<object,string> reply=(value,error)=>{
+                    if(!form.IsDisposed && !view.IsDisposed)
+                        web.PostWebMessageAsJson(json.Serialize(new {id=id,value=value,error=error}));
+                };
                 try {
                     var request=json.Deserialize<Command>(e.WebMessageAsJson);
+                    id=request.id;
                     if(request.cmd=="close") {form.BeginInvoke(new Action(form.Close));return;}
-                    if(request.cmd=="clip_draft") web.PostWebMessageAsJson(json.Serialize(new {value=d}));
+                    if(request.cmd=="clip_draft") reply(d,null);
+                    if(request.cmd=="ai_settings") {
+                        // 退出 WebView2 的事件回调后再打开原生模态窗口。
+                        form.BeginInvoke(new Action(()=>{
+                            try {ConfigureAi();reply(true,null);}
+                            catch {reply(null,"无法打开设置，请从托盘重试。");}
+                        }));
+                    }
+                    if(request.cmd=="suggest") {
+                        if(generating) {reply(null,"正在生成，请稍候。");return;}
+                        generating=true;
+                        try {
+                            var result=await ClipAi.Generate(ClipAi.Load(config),request.content,stop.Token);
+                            if(!saved) reply(result,null);
+                        } catch(ClipAi.AiError err) {reply(null,err.Message);}
+                          catch {reply(null,"请检查 AI 设置和本机网络。");}
+                        finally {generating=false;}
+                    }
                     if(request.cmd=="save_clip" && !saved) {
                         WriteNote(d.folder,request.content);
                         saved=true;
-                        web.PostWebMessageAsJson("{\"value\":true}");
+                        reply(true,null);
                         Tip("已保存到 "+d.folder);
                     }
-                } catch(Exception ex) {web.PostWebMessageAsJson(json.Serialize(new {error=ex.Message}));}
+                } catch(Exception) {reply(null,"操作失败，请检查设置或保存目录。");}
             };
             web.NavigateToString(Page());
             view.Focus();
@@ -233,6 +271,7 @@ class Clip : ApplicationContext {
             var file=WriteNote(dir,"# 测试\n\n**Quick Clip**");
             return File.ReadAllText(file)=="# 测试\n\n**Quick Clip**" ? 0 : 3;
         }
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         bool fresh;
         using(var single=new System.Threading.Mutex(true,@"Local\MagpieQuickClip",out fresh)) {
             if(!fresh){MessageBox.Show("拾趣已在运行，按 Alt + Q 摘录。");return 0;}

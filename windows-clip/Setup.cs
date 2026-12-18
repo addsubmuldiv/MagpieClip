@@ -9,6 +9,7 @@ class Setup {
     static readonly string[] Files = { "Microsoft.Web.WebView2.Core.dll",
         "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "LICENSE.txt", "MagpieClip.exe" };
     const string Previous = "7F17294102B1154B6D8C76F19564F0C5E80E8DABE5E8874D78C9C0A7A0DA4AC4";
+    const string BrowserVersion = "5E1B2F7D2126420AB72892D22DA9578A0305D21AD943F9D24CA096720D8B1157";
     static string Hash(Stream s) {
         using(var sha=System.Security.Cryptography.SHA256.Create())
             return BitConverter.ToString(sha.ComputeHash(s)).Replace("-","");
@@ -24,7 +25,7 @@ class Setup {
                     string old;
                     using (var prev = File.OpenRead(file)) old=Hash(prev);
                     if(old==Hash(stream)) continue;
-                    if(name!="MagpieClip.exe" || old!=Previous) throw new IOException("发现未知版本，已保留原文件 " + file);
+                    if(name!="MagpieClip.exe" || (old!=Previous && old!=BrowserVersion)) throw new IOException("发现未知版本，已保留原文件 " + file);
                     stream.Position=0;
                     string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
                     try {
@@ -46,7 +47,7 @@ class Setup {
                 return 0;
             }
             Application.EnableVisualStyles();
-            if (MessageBox.Show("安装或更新快捷摘录到 " + Home + "，保留笔记与设置。\n\n请先保存草稿，右键托盘里的拾趣图标并选择退出。","拾趣 · 浏览器来源更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
+            if (MessageBox.Show("安装或更新快捷摘录到 " + Home + "，保留笔记与设置。\n\n请先保存草稿，右键托盘里的拾趣图标并选择退出。","拾趣 · AI 标题和标签更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
             System.Threading.Mutex active;
             while(System.Threading.Mutex.TryOpenExisting(@"Local\MagpieQuickClip",out active)) {
                 active.Dispose();

@@ -4,14 +4,17 @@ const read = p => fs.readFileSync(p, "utf8");
 const src = read("src/clip/main.ts").replace(/^import .*"@tauri-apps\/api\/.*";$/gm, "");
 const bridge = `
 const host = window.chrome.webview;
+let nextId = 0;
 function invoke(cmd, payload = {}) {
+  const id = ++nextId;
   return new Promise((resolve, reject) => {
     const receive = ({data}) => {
+      if (data.id !== id) return;
       host.removeEventListener("message", receive);
       data.error ? reject(data.error) : resolve(data.value);
     };
     host.addEventListener("message", receive);
-    host.postMessage({cmd,...payload});
+    host.postMessage({cmd,id,...payload});
   });
 }
 function getCurrentWindow() {return {close: () => host.postMessage({cmd:"close"})}}
