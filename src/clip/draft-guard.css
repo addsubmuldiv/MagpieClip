@@ -1,0 +1,8 @@
+.draftConfirm{width:min(94vw,450px);padding:21px;color:inherit;background:var(--card,var(--surface,#fff));border:1px solid var(--line,#8884);border-radius:14px}
+.draftConfirm::backdrop{background:#0005}
+.draftConfirm h2{font-size:17px;margin:0}
+.draftConfirm p{font-size:14px;color:inherit;margin:12px 0;overflow-wrap:anywhere}
+.draftConfirm>div{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
+.draftConfirm button{font-size:13px;padding:7px 9px}
+.draftConfirm .giveUp{margin-right:auto;color:var(--danger,light-dark(#be2832,#ff9187))}
+.draftConfirm :is(.keep,.save){background:var(--accent);color:white}

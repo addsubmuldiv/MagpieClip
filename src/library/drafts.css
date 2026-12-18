@@ -1,0 +1,10 @@
+#draftBox{width:min(640px,95vw)}
+#draftBox label{display:flex;align-items:center;gap:8px}
+#draftBox input{width:auto;accent-color:var(--accent)}
+#draftBox section{color:var(--danger)}
+#draftBox>div{max-height:56vh;overflow:auto}
+.draftLine{display:flex;align-items:center;gap:12px;padding:14px 2px;border-top:1px solid var(--line)}
+.draftLine div{flex:1;min-width:0}
+.draftLine b,.draftLine small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.draftBody pre{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#draftState{overflow-wrap:anywhere;line-height:1.5}

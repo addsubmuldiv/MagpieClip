@@ -1,145 +1,911 @@
-use super::locations::{check,current,Locations};
-use tauri::{AppHandle,WebviewWindow,Manager,WebviewUrl,WebviewWindowBuilder,Emitter};
-use std::{fs,io::Write,sync::atomic::{AtomicBool,Ordering}};
-use serde::{Serialize,Deserialize};
-use sha2::{Digest,Sha256};
-use futures_util::{stream,StreamExt};
+pub mod batch;
+pub(super) mod status;
+pub mod sync;
+use super::local;
+use super::locations::{check, current, Locations};
+use futures_util::{stream, StreamExt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use status::check_writable;
+use std::{
+    fs,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-pub fn show(app:&AppHandle){
-    static OPENING:AtomicBool=AtomicBool::new(false);
-    if OPENING.swap(true,Ordering::AcqRel){return}
-    let app=app.clone();
-    std::thread::spawn(move||{
-        if let Some(w)=app.get_webview_window("library"){
-            let _=w.show();let _=w.unminimize();let _=w.set_focus();let _=w.emit("clips-changed",());
-        }else if WebviewWindowBuilder::new(&app,"library",WebviewUrl::App("library.html".into()))
-            .title("MagpieClip · 知识库").inner_size(1120.,760.).min_inner_size(780.,500.).center().build().is_err(){
-            crate::toast::show_toast(&app,"无法打开知识库","err");
+pub fn show(app: &AppHandle) {
+    static OPENING: AtomicBool = AtomicBool::new(false);
+    if OPENING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(_opening) = super::drafts::opening(&app) else {
+            OPENING.store(false, Ordering::Release);
+            return;
+        };
+        if let Some(w) = app.get_webview_window("library") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            let _ = w.emit("clips-changed", ());
+        } else if WebviewWindowBuilder::new(&app, "library", WebviewUrl::App("library.html".into()))
+            .title("MagpieClip · 知识库")
+            .inner_size(1120., 760.)
+            .min_inner_size(780., 500.)
+            .center()
+            .build()
+            .is_err()
+        {
+            crate::toast::show_toast(&app, "无法打开知识库", "err");
         }
-        OPENING.store(false,Ordering::Release);
+        OPENING.store(false, Ordering::Release);
     });
 }
-pub(super) fn valid_name(s:&str)->bool{
-    s.len()>3 && s.to_ascii_lowercase().ends_with(".md") && !s.contains(['/', '\\', ':']) && !s.chars().any(char::is_control)
-}
-fn version(raw:&str)->String{format!("{:x}",Sha256::digest(raw.as_bytes()))}
-#[derive(Serialize)]
-pub struct Row{name:String,raw:String,version:String,date:String}
-#[derive(Serialize)]
-pub struct Listing{dir:String,rows:Vec<Row>,skipped:usize,errors:Vec<String>}
-#[derive(Deserialize)]
-pub struct Change{name:String,version:String,tags:Vec<String>}
+const TRASH: &str = ".magpieclip-trash";
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const RETENTION: i64 = 30 * 24 * 60 * 60 * 1000;
+static WRITES: std::sync::LazyLock<futures_util::lock::Mutex<()>> =
+    std::sync::LazyLock::new(Default::default);
 
-fn local_read(loc:&Locations,name:&str)->Result<(String,String),String>{
-    if !loc.local.is_absolute(){return Err("请先选择本地目录".into())}
-    let p=loc.local.join(name);
-    let m=fs::symlink_metadata(&p).map_err(|e|e.to_string())?;
-    if !m.is_file() || m.len()>4194304 || fs::symlink_metadata(&loc.local).map_err(|e|e.to_string())?.is_symlink(){return Err("不支持该文件".into())}
-    let date:chrono::DateTime<chrono::Utc>=m.created().or_else(|_|m.modified()).map_err(|e|e.to_string())?.into();
-    Ok((fs::read_to_string(p).map_err(|e|e.to_string())?,date.to_rfc3339()))
+fn component(s: &str) -> bool {
+    let stem = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    !s.is_empty()
+        && s.len() <= 255
+        && !s.ends_with([' ', '.'])
+        && !s.chars().any(char::is_control)
+        && !s.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        && !(stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
 }
-fn row(key:String,raw:String,date:String)->Row{
-    Row{name:key,version:version(&raw),raw:raw.trim_start_matches('\u{feff}').to_string(),date}
+pub(super) fn valid_path(s: &str) -> bool {
+    s.len() <= 4096 && s.split('/').count() <= 64 && s.split('/').all(component)
 }
-#[tauri::command]
-pub async fn load_library(app:AppHandle,window:WebviewWindow)->Result<Listing,String>{
-    check(&window)?;
-    let loc=current(&app)?;
-    let mut out=Listing{dir:loc.label(),rows:vec![],skipped:0,errors:vec![]};
-    for &nas in loc.order(){
-        if nas {
-            let dav=match loc.remote(){Ok(d)=>d,Err(e)=>{out.errors.push(e);continue}};
-            let names=match dav.list().await{Ok(n)=>n,Err(e)=>{out.errors.push(e);continue}};
-            let mut files=stream::iter(names).map(|name|async move{
-                dav.read(&name).await.map(|(raw,_,date)|row(format!("nas:{name}"),raw,date))
-            }).buffer_unordered(5);
-            while let Some(result)=files.next().await{
-                match result{Ok(r)=>out.rows.push(r),Err(_)=>out.skipped+=1}
+pub(super) fn valid_name(s: &str) -> bool {
+    component(s) && s.len() > 3 && s.to_ascii_lowercase().ends_with(".md")
+}
+fn join(dir: &str, name: &str) -> String {
+    if name.is_empty() {
+        return dir.to_owned();
+    }
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+fn key(nas: bool, path: &str) -> String {
+    format!("{}:{path}", if nas { "nas" } else { "local" })
+}
+fn version(raw: &str) -> String {
+    format!("{:x}", Sha256::digest(raw.as_bytes()))
+}
+fn visible(path: &str) -> bool {
+    path.split('/')
+        .all(|s| !s.starts_with('.') && !s.starts_with('@') && s != "#recycle")
+}
+fn place<'a>(loc: &Locations, id: &'a str) -> Result<(bool, &'a str), String> {
+    let (prefix, path) = id.split_once(':').ok_or("缺少存储位置")?;
+    let nas = match prefix {
+        "local" => false,
+        "nas" => true,
+        _ => return Err("存储位置无效".into()),
+    };
+    if !loc.order().contains(&nas) || (!path.is_empty() && !valid_path(path)) {
+        return Err("摘录路径无效或存储位置已停用".into());
+    }
+    Ok((nas, path))
+}
+pub(super) fn folder<'a>(loc: &Locations, id: &'a str) -> Result<(bool, &'a str), String> {
+    let (nas, path) = place(loc, id)?;
+    if !visible(path) || path.split('/').count() > 58 {
+        return Err("请选择有效的分类目录".into());
+    }
+    Ok((nas, path))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrashInfo {
+    original: String,
+    deleted_at: i64,
+}
+#[derive(Serialize, Deserialize)]
+pub struct Row {
+    name: String,
+    raw: String,
+    version: String,
+    date: String,
+    trash: Option<TrashInfo>,
+}
+#[derive(Serialize)]
+pub struct Listing {
+    status: serde_json::Value,
+    dir: String,
+    rows: Vec<Row>,
+    folders: Vec<String>,
+    skipped: usize,
+    errors: Vec<String>,
+}
+#[derive(Deserialize)]
+pub struct Change {
+    name: String,
+    version: String,
+    tags: Vec<String>,
+}
+#[derive(Deserialize)]
+pub struct Item {
+    name: String,
+    version: String,
+    raw: Option<String>,
+}
+
+fn trash_path(path: &str, raw: &str, now: i64) -> String {
+    let (parent, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let id = uuid::Uuid::new_v4().simple();
+    join(
+        &join(TRASH, parent),
+        &format!("{now}-{id}-{}-{file}", &version(raw)[..16]),
+    )
+}
+fn trash_info(nas: bool, path: &str) -> Option<(TrashInfo, &str)> {
+    let rest = path.strip_prefix(TRASH)?.strip_prefix('/')?;
+    let (dir, file) = rest.rsplit_once('/').unwrap_or(("", rest));
+    let mut parts = file.splitn(4, '-');
+    let deleted_at = parts.next()?.parse::<i64>().ok()?;
+    let nonce = parts.next()?;
+    let fingerprint = parts.next()?;
+    let original = parts.next()?;
+    if deleted_at <= 0
+        || nonce.len() != 32
+        || !nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        || fingerprint.len() != 16
+        || !valid_name(original)
+        || !visible(dir)
+        || !visible(original)
+    {
+        return None;
+    }
+    Some((
+        TrashInfo {
+            original: key(nas, &join(dir, original)),
+            deleted_at,
+        },
+        fingerprint,
+    ))
+}
+async fn entries(loc: &Locations, nas: bool, dir: &str) -> Result<Vec<(String, bool)>, String> {
+    if nas {
+        loc.remote()?.entries(dir).await
+    } else {
+        local::entries(&loc.local, dir)
+    }
+}
+async fn read(loc: &Locations, nas: bool, path: &str) -> Result<(String, String, String), String> {
+    if nas {
+        loc.remote()?.read(path).await
+    } else {
+        let (raw, date) = local::read(&loc.local, path)?;
+        Ok((raw, String::new(), date))
+    }
+}
+async fn remove(
+    loc: &Locations,
+    nas: bool,
+    path: &str,
+    raw: &str,
+    etag: &str,
+) -> Result<(), String> {
+    if nas {
+        loc.remote()?.delete(path, etag).await
+    } else {
+        local::delete(&loc.local, path, raw)
+    }
+}
+async fn replace(
+    loc: &Locations,
+    nas: bool,
+    path: &str,
+    raw: &str,
+    etag: &str,
+    next: &str,
+) -> Result<(), String> {
+    if raw == next {
+        return Ok(());
+    }
+    sync::archive(loc, nas, path, raw).await?;
+    if nas {
+        loc.remote()?.put(path, next, Some(etag)).await
+    } else {
+        local::put(&loc.local, path, next, Some(raw))
+    }
+}
+async fn ensure(loc: &Locations, nas: bool, dir: &str) -> Result<(), String> {
+    if !nas {
+        if !loc.local.is_absolute() {
+            return Err("本地目录不可用".into());
+        }
+        if loc.prefs.local.is_none() {
+            fs::create_dir_all(&loc.local).map_err(|e| e.to_string())?;
+        }
+        if dir.is_empty() {
+            return Ok(());
+        }
+        return local::mkdir(&loc.local, dir);
+    }
+    let mut parent = String::new();
+    for part in dir.split('/').filter(|p| !p.is_empty()) {
+        let path = join(&parent, part);
+        if !entries(loc, nas, &parent)
+            .await?
+            .iter()
+            .any(|(name, is_dir)| *is_dir && name == part)
+        {
+            loc.remote()?.mkdir(&path).await?;
+        }
+        parent = path;
+    }
+    Ok(())
+}
+pub(super) async fn create(
+    loc: &Locations,
+    nas: bool,
+    path: &str,
+    body: &str,
+) -> Result<(), String> {
+    if !valid_path(path) || !valid_name(path.rsplit('/').next().unwrap_or("")) {
+        return Err("文件名过长或无效".into());
+    }
+    if body.len() > MAX_BYTES {
+        return Err("单条摘录不能超过 4 MB".into());
+    }
+    if nas {
+        loc.remote()?.put(path, body, None).await
+    } else {
+        local::put(&loc.local, path, body, None)
+    }
+}
+
+async fn scan(loc: &Locations, nas: bool, out: &mut Listing) -> bool {
+    if !nas && loc.prefs.local.is_some() && !loc.local.is_dir() {
+        out.errors
+            .push("所选本地文件夹不可用，请检查磁盘或重新选择文件夹".into());
+        return false;
+    }
+    let mut pending = vec![String::new()];
+    let now = chrono::Utc::now().timestamp_millis();
+    while let Some(dir) = pending.pop() {
+        let trash = dir.split('/').next() == Some(TRASH);
+        let list = match entries(loc, nas, &dir).await {
+            Ok(v) => v,
+            Err(e) => {
+                out.errors.push(format!("{}：{e}", key(nas, &dir)));
+                if dir.is_empty() {
+                    return false;
+                }
+                continue;
             }
-        }else{
-            if !loc.local.is_absolute(){out.errors.push("请先选择本地目录".into());continue}
-            let files=match fs::read_dir(&loc.local){
-                Ok(f)=>f,
-                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,
-                Err(e)=>{out.errors.push(e.to_string());continue}
+        };
+        let mut files = Vec::new();
+        for (name, is_dir) in list {
+            let path = join(&dir, &name);
+            if !valid_path(&path) {
+                out.skipped += 1;
+                continue;
+            }
+            if is_dir {
+                if !visible(&name) && path != TRASH {
+                    continue;
+                }
+                if path.split('/').count() > if trash { 59 } else { 58 } {
+                    out.skipped += 1;
+                    continue;
+                }
+                if !trash && path != TRASH {
+                    out.folders.push(key(nas, &path));
+                }
+                pending.push(path);
+            } else if valid_name(&name)
+                && visible(&name)
+                && (!trash || trash_info(nas, &path).is_some())
+            {
+                files.push(path)
+            }
+        }
+        let mut loaded = stream::iter(files)
+            .map(|path| async move {
+                let result = read(loc, nas, &path).await;
+                (path, result)
+            })
+            .buffer_unordered(5);
+        while let Some((path, result)) = loaded.next().await {
+            let Ok((raw, etag, date)) = result else {
+                out.skipped += 1;
+                continue;
             };
-            for entry in files.flatten(){
-                let Some(name)=entry.file_name().to_str().map(str::to_owned) else {continue};
-                if !valid_name(&name){continue}
-                match local_read(&loc,&name){
-                    Ok((raw,date))=>out.rows.push(row(format!("local:{name}"),raw,date)),
-                    Err(_)=>out.skipped+=1
+            let hash = version(&raw);
+            let info = trash_info(nas, &path);
+            if let Some((ref meta, proof)) = info {
+                // 只清理本应用生成、内容未变且已过期的回收文件。
+                if meta.deleted_at <= now - RETENTION && hash.starts_with(proof) {
+                    let _guard = WRITES.lock().await;
+                    match remove(loc, nas, &path, &raw, &etag).await {
+                        Ok(()) => continue,
+                        Err(e) => out.errors.push(format!("过期摘录清理失败：{e}")),
+                    }
                 }
             }
+            out.rows.push(Row {
+                name: key(nas, &path),
+                version: hash,
+                raw,
+                date,
+                trash: info.map(|v| v.0),
+            });
         }
     }
-    Ok(out)
-}
-fn tagged(raw:&str,tags:&[String])->Result<String,String>{
-    if tags.len()>256 || tags.iter().any(|t|t.trim().is_empty()||t.len()>1024||t.chars().any(char::is_control)){return Err("标签无效".into())}
-    let mut seen=std::collections::HashSet::new();
-    let tags:Vec<_>=tags.iter().filter(|t|seen.insert(t.to_lowercase())).collect();
-    let line=format!("tags: {}",serde_json::to_string(&tags).map_err(|e|e.to_string())?);
-    let body=raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    let bom=&raw[..raw.len()-body.len()];
-    let nl=if body.starts_with("---\r\n") || body.lines().next().is_some_and(|l|body[l.len()..].starts_with("\r\n")){"\r\n"}else{"\n"};
-    if !body.starts_with(&format!("---{nl}")){return Ok(format!("{bom}---{nl}{line}{nl}---{nl}{body}"))}
-    let end=body.find(&format!("{nl}---{nl}")).ok_or("属性区不完整，已保留原文")?;
-    let head=&body[..end];
-    let Some(start)=head.find(&format!("{nl}tags:")).map(|p|p+nl.len()) else{return Ok(format!("{bom}{head}{nl}{line}{}",&body[end..]))};
-    let stop=start+head[start..].find(nl).unwrap_or(head.len()-start);
-    if head[stop..].strip_prefix(nl).is_some_and(|rest|rest.starts_with([' ','\t','-'])||rest.lines().any(|s|s.starts_with("tags:"))){return Err("暂不修改多行或重复标签".into())}
-    Ok(format!("{bom}{}{line}{}",&body[..start],&body[stop..]))
-}
-fn replace_local(loc:&Locations,name:&str,expected:&str,next:&str)->Result<(),String>{
-    let path=loc.local.join(name);
-    let mut tmp=tempfile::NamedTempFile::new_in(&loc.local).map_err(|e|e.to_string())?;
-    tmp.as_file().set_permissions(fs::metadata(&path).map_err(|e|e.to_string())?.permissions()).map_err(|e|e.to_string())?;
-    tmp.write_all(next.as_bytes()).and_then(|_|tmp.as_file().sync_all()).map_err(|e|e.to_string())?;
-    if local_read(loc,name)?.0!=expected{return Err("文件已变化，请刷新".into())}
-    tmp.persist(&path).map_err(|e|e.to_string())?;
-    Ok(())
+    true
 }
 #[tauri::command]
-pub async fn update_tags(app:AppHandle,window:WebviewWindow,dir:String,changes:Vec<Change>)->Result<(),String>{
+pub async fn load_library(app: AppHandle, window: WebviewWindow) -> Result<Listing, String> {
     check(&window)?;
-    let loc=current(&app)?;
-    if dir!=loc.label(){return Err("目录已变化，请刷新".into())}
-    let mut batch=vec![];
-    for c in &changes{
-        let (place,name)=c.name.split_once(':').ok_or("文件名无效")?;
-        let nas=place=="nas";
-        if !matches!(place,"local"|"nas") || !loc.order().contains(&nas) || !valid_name(name){return Err("摘录位置无效".into())}
-        let (raw,etag)=if nas{let (raw,etag,_)=loc.remote()?.read(name).await?;(raw,etag)}else{local_read(&loc,name)?};
-        if nas && (!etag.starts_with('"') || !etag.ends_with('"')) {return Err("NAS 未提供强 ETag，无法安全修改标签".into())}
-        if version(&raw)!=c.version{return Err("文件已变化，请刷新后重试".into())}
-        let next=tagged(&raw,&c.tags)?;
-        if next.len()>4194304{return Err("修改后摘录超过 4 MB，已保留原文件".into())}
-        batch.push((nas,name,raw,etag,next));
-    }
-    let mut done:Vec<(&str,String,String)>=vec![];
-    let mut remote_done=false;
-    for (nas,name,raw,etag,next) in batch{
-        let result=if nas {loc.remote()?.put(name,&next,Some(&etag)).await}else{replace_local(&loc,name,&raw,&next)};
-        if let Err(e)=result{
-            let mut partial=remote_done||nas;
-            for (file,before,after) in done.iter().rev(){
-                if replace_local(&loc,file,after,before).is_err(){partial=true}
-            }
-            return Err(if partial {format!("{e}，部分文件已更新，请刷新")}else{e})
+    let loc = current(&app)?;
+    let store = status::Store::new(&app, &loc)?;
+    let sequence = status::begin_read();
+    let mut out = Listing {
+        status: serde_json::Value::Null,
+        dir: loc.label(),
+        rows: vec![],
+        folders: vec![],
+        skipped: 0,
+        errors: vec![],
+    };
+    let mut nas_state = "disabled";
+    for &nas in loc.order() {
+        out.folders.push(key(nas, ""));
+        let before = (out.errors.len(), out.skipped);
+        let reachable = scan(&loc, nas, &mut out).await;
+        if nas {
+            let denied = out.errors[before.0..]
+                .iter()
+                .any(|message| message.ends_with(super::dav::ACCESS_DENIED));
+            nas_state = if !loc.connected() || (!reachable && denied) {
+                "login"
+            } else if !reachable {
+                "offline"
+            } else if before != (out.errors.len(), out.skipped) {
+                "partial"
+            } else {
+                "online"
+            };
         }
-        if nas{remote_done=true}else{done.push((name,raw,next));}
     }
-    Ok(())
+    out.folders.sort();
+    let _lock = super::locations::SETTINGS_WRITE.lock().unwrap();
+    let active = current(&app)?;
+    if sequence != status::read_sequence()
+        || active.identity() != loc.identity()
+        || active.prefs.offline_cache != loc.prefs.offline_cache
+    {
+        return Err("正在重新读取知识库".into());
+    }
+    store.finish_read(&loc, nas_state, &mut out);
+    Ok(out)
 }
+
+#[tauri::command]
+pub fn clear_offline_cache(
+    app: AppHandle,
+    window: WebviewWindow,
+    identity: String,
+) -> Result<(), String> {
+    check(&window)?;
+    super::locations::clear_cache(&app, &identity)
+}
+fn tagged(raw: &str, tags: &[String]) -> Result<String, String> {
+    if tags.len() > 256
+        || tags
+            .iter()
+            .any(|t| t.trim().is_empty() || t.len() > 1024 || t.chars().any(char::is_control))
+    {
+        return Err("标签无效".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let tags: Vec<_> = tags
+        .iter()
+        .filter(|t| seen.insert(t.to_lowercase()))
+        .collect();
+    let line = format!(
+        "tags: {}",
+        serde_json::to_string(&tags).map_err(|e| e.to_string())?
+    );
+    let body = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let bom = &raw[..raw.len() - body.len()];
+    let nl = if body.starts_with("---\r\n")
+        || body
+            .lines()
+            .next()
+            .is_some_and(|l| body[l.len()..].starts_with("\r\n"))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if !body.starts_with(&format!("---{nl}")) {
+        return Ok(format!("{bom}---{nl}{line}{nl}---{nl}{body}"));
+    }
+    let end = body
+        .find(&format!("{nl}---{nl}"))
+        .ok_or("属性区不完整，已保留原文")?;
+    let head = &body[..end];
+    let Some(start) = head.find(&format!("{nl}tags:")).map(|p| p + nl.len()) else {
+        return Ok(format!("{bom}{head}{nl}{line}{}", &body[end..]));
+    };
+    let stop = start + head[start..].find(nl).unwrap_or(head.len() - start);
+    if head[stop..].strip_prefix(nl).is_some_and(|rest| {
+        rest.starts_with([' ', '\t', '-']) || rest.lines().any(|s| s.starts_with("tags:"))
+    }) {
+        return Err("暂不修改多行或重复标签".into());
+    }
+    Ok(format!("{bom}{}{line}{}", &body[..start], &body[stop..]))
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+fn preserve(old: &str, body: &str) -> String {
+    let clean = body.trim_start_matches('\u{feff}').to_owned();
+    let mut next = if !clean.contains("\r\n")
+        && old
+            .split_once('\n')
+            .is_some_and(|(line, _)| line.ends_with('\r'))
+    {
+        clean.replace('\n', "\r\n")
+    } else {
+        clean
+    };
+    if old.starts_with('\u{feff}') {
+        next.insert(0, '\u{feff}')
+    }
+    next
+}
+
+async fn change_folder(
+    loc: &Locations,
+    action: &str,
+    items: &[Item],
+    target: &str,
+) -> Result<(), String> {
+    let (nas, path) = folder(loc, target)?;
+    let (parent, name) = split(path);
+    if name.is_empty() {
+        return Err("请输入文件夹名".into());
+    }
+    if action == "mkdir" && items.is_empty() {
+        if parent.is_empty() {
+            ensure(loc, nas, parent).await?;
+        }
+        if entries(loc, nas, parent)
+            .await?
+            .iter()
+            .any(|(n, _)| n == name)
+        {
+            return Err("同名文件夹或文件已存在".into());
+        }
+        return if nas {
+            loc.remote()?.mkdir(path).await
+        } else {
+            local::mkdir(&loc.local, path)
+        };
+    }
+    if action == "renameFolder" && items.len() == 1 {
+        let (src, old) = folder(loc, &items[0].name)?;
+        if nas == src && !old.is_empty() && split(old).0 == parent {
+            return if nas {
+                loc.remote()?.rename_dir(old, path).await
+            } else {
+                local::rename_dir(&loc.local, old, path)
+            };
+        }
+    }
+    Err("只能在原位置重命名分类文件夹".into())
+}
+
+struct Note {
+    nas: bool,
+    path: String,
+    raw: String,
+    etag: String,
+}
+async fn checked(loc: &Locations, item: &Item, action: &str) -> Result<Note, String> {
+    let (nas, path) = place(loc, &item.name)?;
+    let trash = matches!(action, "restore" | "purge") || (action == "export" && !visible(path));
+    if !valid_name(split(path).1)
+        || (if trash {
+            trash_info(nas, path).is_none()
+        } else {
+            !visible(path)
+        })
+    {
+        return Err("该文件不能执行此操作".into());
+    }
+    let (raw, etag, _) = read(loc, nas, path).await?;
+    if version(&raw) != item.version {
+        return Err(format!("{} 已变化，请刷新后重试", item.name));
+    }
+    if nas && action != "export" {
+        super::dav::strong_etag(&etag)?;
+    }
+    Ok(Note {
+        nas,
+        path: path.into(),
+        raw,
+        etag,
+    })
+}
+
+async fn transfer(loc: &Locations, n: &Note, to: &str) -> Result<(), String> {
+    let (nas, path) = place(loc, to)?;
+    if nas == n.nas && path == n.path {
+        return Ok(());
+    }
+    ensure(loc, nas, split(path).0).await?;
+    create(loc, nas, path, &n.raw).await?;
+    match read(loc, nas, path).await {
+        Ok((copy, _, _)) if copy == n.raw => (),
+        _ => return Err(format!("目标 {to} 校验失败，已保留原件")),
+    }
+    remove(loc, n.nas, &n.path, &n.raw, &n.etag)
+        .await
+        .map_err(|e| format!("已写入 {to}，原件移除未确认，请刷新核对：{e}"))
+}
+
+async fn apply(
+    loc: &Locations,
+    action: &str,
+    items: Vec<Item>,
+    target: &str,
+    export: Option<&std::path::Path>,
+) -> Result<Vec<String>, String> {
+    let _guard = WRITES.lock().await;
+    if matches!(action, "mkdir" | "renameFolder") {
+        change_folder(loc, action, &items, target).await?;
+        return Ok(vec![target.to_owned()]);
+    }
+    if items.is_empty() {
+        return Err("请选择摘录".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut destinations = std::collections::HashSet::new();
+    let mut batch = Vec::new();
+    for item in items {
+        if !seen.insert(item.name.clone()) {
+            return Err("重复选择了同一条摘录".into());
+        }
+        let n = checked(loc, &item, action).await?;
+        let original = trash_info(n.nas, &n.path).map(|(m, _)| m.original);
+        let file = split(
+            original
+                .as_deref()
+                .and_then(|s| s.split_once(':'))
+                .map_or(n.path.as_str(), |(_, p)| p),
+        )
+        .1;
+        let mut next = None;
+        let to = match action {
+            "edit" => {
+                let body = preserve(&n.raw, item.raw.as_deref().ok_or("缺少编辑内容")?);
+                if body.len() > MAX_BYTES {
+                    return Err("单条摘录不能超过 4 MB".into());
+                }
+                next = Some(body);
+                item.name
+            }
+            "move" => {
+                let (nas, parent) = folder(loc, target)?;
+                key(nas, &join(parent, file))
+            }
+            "trash" => key(
+                n.nas,
+                &trash_path(&n.path, &n.raw, chrono::Utc::now().timestamp_millis()),
+            ),
+            "restore" => trash_info(n.nas, &n.path).ok_or("回收记录无效")?.0.original,
+            "purge" => item.name,
+            "export" => {
+                if destinations.contains(file) {
+                    format!("{}-{file}", uuid::Uuid::new_v4())
+                } else {
+                    file.to_owned()
+                }
+            }
+            _ => return Err("未知操作".into()),
+        };
+        if !destinations.insert(to.clone()) {
+            return Err("多个文件目标重名，请分开操作".into());
+        }
+        batch.push((n, to, next))
+    }
+    let mut done = Vec::new();
+    for (n, to, next) in &batch {
+        let result = match action {
+            "edit" => {
+                replace(
+                    loc,
+                    n.nas,
+                    &n.path,
+                    &n.raw,
+                    &n.etag,
+                    next.as_deref().unwrap(),
+                )
+                .await
+            }
+            "purge" => remove(loc, n.nas, &n.path, &n.raw, &n.etag).await,
+            "export" => local::put(export.ok_or("请选择导出位置")?, to, &n.raw, None),
+            _ => transfer(loc, n, to).await,
+        };
+        if let Err(e) = result {
+            let mut rolled = 0;
+            if action == "edit" {
+                for (old, _, content) in &batch[..done.len()] {
+                    if !old.nas
+                        && local::put(&loc.local, &old.path, &old.raw, content.as_deref()).is_ok()
+                    {
+                        rolled += 1
+                    }
+                }
+            }
+            return Err(format!(
+                "{}：{e}（已完成 {}/{}，请刷新核对）",
+                n.path,
+                done.len() - rolled,
+                batch.len()
+            ));
+        }
+        done.push(to.clone());
+    }
+    Ok(done)
+}
+
+#[tauri::command]
+pub async fn manage_library(
+    app: AppHandle,
+    window: WebviewWindow,
+    dir: String,
+    identity: String,
+    action: String,
+    items: Vec<Item>,
+    target: String,
+) -> Result<Vec<String>, String> {
+    check(&window)?;
+    let export = if action == "export" {
+        let Some(file) = rfd::AsyncFileDialog::new()
+            .set_title("导出 Markdown 到文件夹")
+            .pick_folder()
+            .await
+        else {
+            return Ok(vec![]);
+        };
+        Some(file.path().to_owned())
+    } else {
+        None
+    };
+    let loc = current(&app)?;
+    if dir != loc.label() {
+        return Err("目录已变化，请刷新".into());
+    }
+    check_writable(&loc, &identity)?;
+    apply(&loc, &action, items, &target, export.as_deref()).await
+}
+#[tauri::command]
+pub async fn update_tags(
+    app: AppHandle,
+    window: WebviewWindow,
+    dir: String,
+    identity: String,
+    changes: Vec<Change>,
+) -> Result<(), String> {
+    check(&window)?;
+    let loc = current(&app)?;
+    if dir != loc.label() {
+        return Err("目录已变化，请刷新".into());
+    }
+    check_writable(&loc, &identity)?;
+    let mut items = Vec::new();
+    for c in changes {
+        let mut item = Item {
+            name: c.name,
+            version: c.version,
+            raw: None,
+        };
+        let n = checked(&loc, &item, "edit").await?;
+        item.raw = Some(tagged(&n.raw, &c.tags)?);
+        items.push(item)
+    }
+    apply(&loc, "edit", items, "", None).await.map(|_| ())
+}
+
+pub(super) async fn save_in(loc: &Locations, target: &str, body: &str) -> Result<String, String> {
+    let _guard = WRITES.lock().await;
+    let (nas, path) = folder(loc, target)?;
+    if path.is_empty() {
+        ensure(loc, nas, path).await?;
+    }
+    let name = format!(
+        "{}-{}.md",
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        uuid::Uuid::new_v4()
+    );
+    create(loc, nas, &join(path, &name), body).await?;
+    Ok(format!("已保存到 {target}"))
+}
+#[cfg(test)]
+mod dav_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn keep_markdown(){
-        let raw="\u{feff}---\r\ntags: []\r\n---\r\n正文\r\ntags: unchanged";
-        assert_eq!(tagged(raw,&["AI".into(),"ai".into()]).unwrap(),raw.replacen("[]",r#"["AI"]"#,1));
-        assert!(tagged("---\ntags:\n - a\n---\ntext",&[]).is_err());
+    fn keep_markdown() {
+        let raw = "\u{feff}---\r\ntags: []\r\n---\r\n正文\r\ntags: unchanged";
+        assert_eq!(
+            tagged(raw, &["AI".into(), "ai".into()]).unwrap(),
+            raw.replacen("[]", r#"["AI"]"#, 1)
+        );
+        assert!(tagged("---\ntags:\n - a\n---\ntext", &[]).is_err());
         assert!(!valid_name("../a.md"));
+    }
+
+    fn item(name: &str, raw: &str) -> Item {
+        Item {
+            name: name.into(),
+            version: version(raw),
+            raw: None,
+        }
+    }
+    fn listing() -> Listing {
+        Listing {
+            status: serde_json::Value::Null,
+            dir: String::new(),
+            rows: vec![],
+            folders: vec![],
+            skipped: 0,
+            errors: vec![],
+        }
+    }
+    #[test]
+    fn disconnected_local_folder_is_not_an_empty_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("unmounted");
+        let mut loc = Locations {
+            local: local.clone(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        loc.prefs.local = Some(local.clone());
+        let mut out = listing();
+        assert!(!tauri::async_runtime::block_on(scan(&loc, false, &mut out)));
+        assert!(!out.errors.is_empty() && !local.exists());
+    }
+    #[test]
+    fn nested_edit_move_trash_restore_and_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: tmp.path().to_owned(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        tauri::async_runtime::block_on(async {
+            for dir in ["local:研究", "local:研究/草稿"] {
+                apply(&loc, "mkdir", vec![], dir, None).await.unwrap();
+            }
+            apply(
+                &loc,
+                "renameFolder",
+                vec![item("local:研究/草稿", "")],
+                "local:研究/论文",
+                None,
+            )
+            .await
+            .unwrap();
+            let raw = "\u{feff}标题\r\n正文";
+            save_in(&loc, "local:研究/论文", raw).await.unwrap();
+            let mut out = listing();
+            scan(&loc, false, &mut out).await;
+            assert_eq!(out.rows.len(), 1);
+            assert_eq!(out.rows[0].raw, raw);
+            assert!(out.folders.contains(&"local:研究/论文".into()));
+            let id = &out.rows[0].name;
+            let edit = Item {
+                raw: Some("新标题\n正文".into()),
+                ..item(id, raw)
+            };
+            apply(&loc, "edit", vec![edit], "", None).await.unwrap();
+            assert!(apply(&loc, "trash", vec![item(id, raw)], "", None)
+                .await
+                .is_err());
+            let new = "\u{feff}新标题\r\n正文";
+            let moved = apply(&loc, "move", vec![item(id, new)], "local:研究", None)
+                .await
+                .unwrap()
+                .remove(0);
+            assert!(apply(&loc, "purge", vec![item(&moved, new)], "", None)
+                .await
+                .is_err());
+            let trash = apply(&loc, "trash", vec![item(&moved, new)], "", None)
+                .await
+                .unwrap()
+                .remove(0);
+            let export = tempfile::tempdir().unwrap();
+            let files = apply(
+                &loc,
+                "export",
+                vec![item(&trash, new)],
+                "",
+                Some(export.path()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(export.path().join(&files[0])).unwrap(),
+                new
+            );
+            let dest = loc.local.join(&moved[6..]);
+            fs::write(&dest, "another").unwrap();
+            assert!(apply(&loc, "restore", vec![item(&trash, new)], "", None)
+                .await
+                .is_err());
+            assert_eq!(fs::read_to_string(&dest).unwrap(), "another");
+            fs::remove_file(&dest).unwrap();
+            apply(&loc, "restore", vec![item(&trash, new)], "", None)
+                .await
+                .unwrap();
+            assert_eq!(fs::read_to_string(dest).unwrap(), new);
+        });
+    }
+    #[test]
+    fn cleanup_only_expired_unchanged_trash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: tmp.path().to_owned(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        tauri::async_runtime::block_on(async {
+            ensure(&loc, false, TRASH).await.unwrap();
+            for (name, raw) in [("old.md", "same"), ("changed.md", "changed")] {
+                let path = trash_path(
+                    name,
+                    "same",
+                    chrono::Utc::now().timestamp_millis() - RETENTION - 1,
+                );
+                create(&loc, false, &path, raw).await.unwrap();
+            }
+            let mut out = listing();
+            scan(&loc, false, &mut out).await;
+            assert_eq!(out.rows.len(), 1);
+            assert_eq!(
+                out.rows[0].trash.as_ref().unwrap().original,
+                "local:changed.md"
+            );
+            apply(
+                &loc,
+                "purge",
+                vec![item(&out.rows[0].name, "changed")],
+                "",
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(entries(&loc, false, TRASH).await.unwrap().is_empty());
+        });
     }
 }

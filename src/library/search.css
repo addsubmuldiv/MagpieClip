@@ -1,0 +1,16 @@
+#smart{min-width:0;flex:none}
+#smart section button{color:var(--accent);padding:4px}
+#smart select{font:inherit;font-size:13px;width:100%;padding:6px;border-radius:7px;color:var(--text);border:1px solid var(--line);background:var(--side)}
+.collections{max-height:17vh;overflow:auto;scrollbar-width:thin}
+.collections>div{display:flex;align-items:center;margin-top:3px}
+.collections button:first-child{display:block;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.smart-query{display:flex;gap:4px;align-items:center}
+.smart-query input{min-width:0}
+.smart-query button{color:var(--accent);font-size:13px;padding:5px 4px;flex:none}
+#visualFilters label{display:grid;grid-template-columns:60px minmax(0,1fr);align-items:center;margin-top:10px}
+#visualFilters select{border:1px solid var(--line);border-radius:7px;background:var(--side);color:var(--text);font:inherit;padding:8px}
+#searchHelp div button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:9px;flex-wrap:wrap}
+#collectionEditor label{display:block;margin:12px 0}
+#collectionEditor input{margin-top:6px}
+#collectionEditor .danger{margin-right:auto}
+#collectionEditor p{color:var(--danger)}

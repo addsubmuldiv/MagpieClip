@@ -282,11 +282,13 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             .filter(|u| is_newer(&u.version, &current))
             .ok_or("no pending update")?,
     };
+    // 发起下载前先拦截未处理的编辑窗口；下载结束后再次检查。
+    drop(crate::quick_clip::drafts::begin_install(&app)?);
     let emitter = app.clone();
     // on_chunk 给的是单块大小，累计后再播进度
     let mut transferred: usize = 0;
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             move |chunk, total| {
                 transferred = transferred.saturating_add(chunk);
                 let _ = emitter.emit_to(
@@ -302,6 +304,8 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             crate::user_log(&format!("update install failed: {e}"));
             e.to_string()
         })?;
+    let _guard = crate::quick_clip::drafts::begin_install(&app)?;
+    update.install(bytes).map_err(|e| e.to_string())?;
     // 安装完成即重启替换：macOS 重建 .app 后重拉进程，Windows 走 NSIS passive
     app.restart();
 }

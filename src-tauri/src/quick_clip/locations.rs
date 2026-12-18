@@ -1,4 +1,5 @@
-use super::dav::Dav;
+use super::{dav::Dav,library::status};
+use sha2::{Digest,Sha256};
 use serde::{Deserialize,Serialize};
 use std::{fs,path::PathBuf,sync::Mutex,io::Write};
 use tauri::{AppHandle,Manager,WebviewWindow};
@@ -12,6 +13,10 @@ pub struct Preferences {
     pub address:String,
     pub user:String,
     pub local:Option<PathBuf>,
+    #[serde(default)]
+    pub sync_minutes:u32,
+    #[serde(default)]
+    pub offline_cache:bool,
 }
 #[derive(Clone)]
 pub struct Locations {
@@ -19,6 +24,8 @@ pub struct Locations {
     pub local:PathBuf,
     pub(super) nas:Option<Dav>,
 }
+// 与快照提交共用一把短时锁，避免清理后被旧的读取请求写回。
+pub(super) static SETTINGS_WRITE:Mutex<()>=Mutex::new(());
 static ACTIVE:Mutex<Option<Locations>>=Mutex::new(None);
 fn config(app:&AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("clips.json"))
@@ -58,6 +65,22 @@ pub fn current(app:&AppHandle)->Result<Locations,String>{
     Ok(value)
 }
 impl Locations {
+    // 同一对目录调整保存顺序不换库。仅 NAS 的库不随本机默认路径变化。
+    pub fn identity(&self)->String {
+        let mut key = Sha256::new();
+        if self.prefs.mode != Mode::Nas {
+            key.update(b"local\0");
+            key.update(self.local.as_os_str().as_encoded_bytes());
+        }
+        if self.prefs.mode != Mode::Local {
+            key.update(b"\0nas\0");
+            key.update(self.prefs.address.as_bytes());
+            key.update(b"\0");
+            key.update(self.prefs.user.as_bytes());
+        }
+        format!("{:x}",key.finalize())
+    }
+    pub fn connected(&self)->bool { self.nas.is_some() }
     pub fn order(&self)->&'static [bool]{
         match self.prefs.mode{Mode::Local=>&[false],Mode::Nas=>&[true],Mode::LocalFirst=>&[false,true],Mode::NasFirst=>&[true,false]}
     }
@@ -93,7 +116,9 @@ pub fn check(w:&WebviewWindow)->Result<(),String>{
 pub fn storage_info(app:AppHandle,window:WebviewWindow)->Result<serde_json::Value,String>{
     check(&window)?;
     let loc=current(&app)?;
-    Ok(serde_json::json!({"prefs":loc.prefs,"local":loc.local,"connected":loc.nas.is_some()}))
+    let (bytes,time,estimate)=status::Store::new(&app,&loc)?.info();
+    Ok(serde_json::json!({"prefs":loc.prefs,"local":loc.local,"connected":loc.nas.is_some(),
+        "identity":loc.identity(),"cacheBytes":bytes,"cachedAt":time,"estimatedBytes":estimate}))
 }
 #[tauri::command]
 pub async fn choose_folder(window:WebviewWindow)->Result<Option<PathBuf>,String>{
@@ -118,8 +143,32 @@ pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Pref
         dav.list().await?;
         Some(dav)
     };
+    prefs.offline_cache &= prefs.mode == Mode::Nas;
     let loc=Locations{local:local_dir(&app,&prefs).unwrap_or_default(),prefs,nas};
-    let path=config(&app)?;
+    let _sync=super::library::sync::SYNC.try_lock().ok_or("同步进行中，请稍后更改存储位置")?;
+    let _lock = SETTINGS_WRITE.lock().unwrap();
+    let current_loc = current(&app)?;
+    if current_loc.identity() != prev.identity() || current_loc.prefs.offline_cache != prev.prefs.offline_cache {
+        return Err("存储设置已变化，请重新打开设置".into());
+    }
+    if prev.prefs.offline_cache && (!loc.prefs.offline_cache || prev.identity() != loc.identity()) {
+        status::Store::new(&app,&prev)?.clear()?;
+    }
+    persist(&app,loc)
+}
+
+// 断网也能停止本机缓存和删除已有副本，不要求重新登录。
+pub(super) fn clear_cache(app:&AppHandle,identity:&str)->Result<(),String>{
+    let _lock=SETTINGS_WRITE.lock().unwrap();
+    let mut loc=current(app)?;
+    if loc.identity()!=identity {return Err("存储位置已变化，请重新打开设置".into())}
+    status::Store::new(app,&loc)?.clear()?;
+    loc.prefs.offline_cache=false;
+    persist(app,loc)
+}
+
+fn persist(app:&AppHandle,loc:Locations)->Result<(),String>{
+    let path=config(app)?;
     let dir=path.parent().unwrap();
     fs::create_dir_all(dir).map_err(|e|e.to_string())?;
     let mut tmp=tempfile::NamedTempFile::new_in(dir).map_err(|e|e.to_string())?;

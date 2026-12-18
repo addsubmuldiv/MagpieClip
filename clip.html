@@ -8,7 +8,9 @@
 </head>
 <body>
   <form>
-    <header><strong>新摘录</strong><small id="origin"></small></header>
+    <header><strong>新摘录</strong><small id="origin"></small>
+      <select id="templates" aria-label="采集模板"></select>
+      <button type="button" id="customize">编辑模板</button></header>
     <div id="ai">
       <button type="button" id="suggest" title="将摘录正文发送至设置中的默认模型">✦ 生成标题和标签</button>
       <button type="button" id="settings">AI 设置</button>
@@ -17,16 +19,38 @@
     </div>
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
     <section>
-      <div><label for="body">摘录内容</label><button type="button" id="toggle" hidden>使用原文</button></div>
-      <textarea id="body" required placeholder="未读到选区，可在此粘贴文本、Markdown 或网页内容"></textarea>
+      <div><label for="body">摘录内容</label><input hidden type="file" id="image" accept="image/png,image/jpeg">
+        <button type="button" id="choose">添加图片</button><button type="button" id="toggle" hidden>使用原文</button></div>
+      <div id="attachment" hidden>
+        <img id="preview" alt="摘录原图"><small id="recognition" role="status"></small>
+        <button type="button" id="removeImage">移除原图</button>
+      </div>
+      <textarea id="body" placeholder="可粘贴图片、文本、Markdown 或网页内容"></textarea>
     </section>
     <label>来源<input id="source" placeholder="网页链接、论文或书名"></label>
     <label>标签<input id="tags" placeholder="用逗号分隔，例如 推理，vLLM"></label>
     <label>我的想法<textarea id="note" rows="2" placeholder="为什么值得收藏？"></textarea></label>
+    <small id="duplicate" role="status"></small>
     <small id="folder"></small>
     <small role="alert" id="error"></small>
-    <footer><button type="button" id="cancel">取消</button><button type="submit" disabled>保存　Ctrl + Enter</button></footer>
+    <footer><small id="draftState" role="status"></small><button type="button" id="cancel">关闭</button><button type="submit" disabled>保存　Ctrl + Enter</button></footer>
   </form>
+  <dialog id="editor">
+    <form method="dialog">
+      <strong>采集模板</strong>
+      <select id="editing" aria-label="选择要修改的模板"></select>
+      <label>模板名称<input id="templateName" maxlength="40" required></label>
+      <label>匹配网站（选填）<input id="domain" placeholder="例如 github.com"></label>
+      <label>默认标签<input id="defaults" placeholder="用逗号分隔，保留已有标签"></label>
+      <label>正文格式<textarea id="pattern" rows="5" required>{{正文}}</textarea></label>
+      <small>保存时替换 {{正文}}、{{标题}}、{{来源}}、{{日期}}，须保留 {{正文}}。</small>
+      <small id="templateError" role="alert"></small>
+      <footer>
+        <button id="deleteTemplate" type="button">删除</button>
+        <button formnovalidate value="cancel">取消</button><button type="submit" value="save">保存模板</button>
+      </footer>
+    </form>
+  </dialog>
   <script type="module" src="/src/clip/main.ts"></script>
 </body>
 </html>

@@ -48,17 +48,42 @@ export function convert(raw: string) {
 }
 
 export function formatNote(data: {
-  title: string; body: string; source: string; tags: string; note: string; app: string;
+  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string;
 }) {
-  if (!data.body.trim()) throw new Error("请填写摘录内容");
+  if (!data.body.trim() && !data.image) throw new Error("请填写摘录内容");
   const meta = {
-    title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80),
+    title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80) || "图片摘录",
+    image: data.image || undefined,
     source: data.source.trim(),
     app: data.app,
     created: new Date().toISOString(),
     tags: [...new Set(data.tags.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "")).filter(Boolean))],
   };
-  const yaml = Object.entries(meta).map(([k,v]) => k+": "+JSON.stringify(v)).join("\n");
+  const yaml = Object.entries(meta).filter(([,v]) => v !== undefined).map(([k,v]) => k+": "+JSON.stringify(v)).join("\n");
   const note = data.note.trim();
   return "---\n"+yaml+"\n---\n\n"+(note ? "## 我的想法\n\n"+note+"\n\n" : "")+"## 摘录\n\n"+data.body+"\n";
+}
+
+export interface ClipTemplate {
+  name: string; domain: string; tags: string; pattern: string;
+}
+
+export function selectTemplate(templates: ClipTemplate[], source: string) {
+  try {
+    const host = new URL(source).hostname.toLowerCase();
+    return templates.filter(t => t.domain && (host === t.domain || host.endsWith("." + t.domain)))
+      .sort((a,b) => b.domain.length - a.domain.length)[0];
+  } catch { return undefined; }
+}
+
+export function applyTemplate(t: ClipTemplate | undefined, data: Parameters<typeof formatNote>[0]) {
+  if (!t) return data;
+  if (!t.pattern.includes("{{正文}}")) throw Error("模板中需要保留 {{正文}}");
+  if (!data.body.trim() && !data.image) throw Error("请填写摘录内容");
+  const title = data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0,80) || "图片摘录";
+  const fields: Record<string, string> = {
+    正文: data.body, 标题: title, 来源: data.source.trim(), 日期: new Date().toLocaleDateString("zh-CN"),
+  };
+  return {...data, title, tags: data.tags + "," + t.tags,
+    body: t.pattern.replace(/\{\{(正文|标题|来源|日期)\}\}/g, (_, field) => fields[field])};
 }

@@ -119,12 +119,18 @@ jobs:
         shell: bash
         run: |
           pnpm tauri build --target universal-apple-darwin --bundles dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/MagpieClip.app
+          # 仅构建 DMG 时临时应用会被清理，直接验证交付镜像内的文件。
+          images=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          test "${#images[@]}" -eq 1
+          hdiutil verify "${images[0]}"
+          mount_dir="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/MagpieClip.app"
           for bin in MagpieClip ocr_helper; do
             lipo "$app/Contents/MacOS/$bin" -verify_arch arm64 x86_64
           done
           codesign --verify --deep --strict "$app"
-          hdiutil verify src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
       - name: 构建（Universal 2）
         if: github.event_name == 'push'
         uses: tauri-apps/tauri-action@v0

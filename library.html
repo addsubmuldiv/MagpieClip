@@ -4,20 +4,65 @@
 <body>
 <nav>
   <header><b><img class="logo" src="/src-tauri/icons/64x64.png" alt="">知识库</b><button id="reload" title="重新读取目录" aria-label="刷新">↻</button></header>
-  <button id="all">全部摘录 <small></small></button>
-  <button id="none">未分类 <small></small></button>
-  <section>标签 <button id="manage">管理</button></section>
-  <div id="filters"></div>
-  <button id="storage">存储设置</button>
-  <button id="new">＋ 新建摘录</button>
+  <button id="new">新建摘录</button>
+  <div id="navScroll">
+    <button id="all">全部摘录 <small></small></button>
+    <button id="drafts">草稿 <small></small></button>
+    <button id="favorites">我的收藏 <small></small></button>
+    <button id="later">稍后阅读 <small></small></button>
+    <button id="unread">未读 <small></small></button>
+    <button id="trash">回收站 <small></small></button>
+    <div id="smart"></div>
+    <section><button type="button" aria-controls="folders" aria-expanded="true">文件夹</button><button id="addFolder" title="新建文件夹">＋ 新建</button></section>
+    <div id="folders"></div>
+    <section><button type="button" aria-controls="labelGroup" aria-expanded="true">标签</button><button id="manage">管理</button></section>
+    <div id="labelGroup"><button id="none">未分类 <small></small></button><div id="filters"></div></div>
+  </div>
+  <div id="navBottom">
+    <button id="sync" hidden>立即同步</button>
+    <button id="report" hidden></button>
+    <button id="storage">存储设置</button>
+  </div>
 </nav>
 <main>
   <div class="search"><input id="query" type="search" placeholder="搜索正文、标题、来源、标签…" aria-label="搜索知识库"></div>
-  <section><span id="stats"></span><button id="order">最新优先 ↓</button></section>
-  <div id="list"></div>
+  <section><span id="stats"></span><select id="layout" aria-label="显示方式"><option value="list">列表</option><option value="cards">卡片</option><option value="table">表格</option></select><button id="order">最新优先 ↓</button></section>
+  <div id="selection" hidden><span></span><button id="selectAll">全选</button><button id="actions">批量操作 ▾</button><button id="clear">取消</button></div>
+  <div id="list" tabindex="0" aria-label="摘录列表"></div>
   <small id="location"></small>
 </main>
-<article id="view"></article>
+<div id="readerPane">
+  <div id="connection" hidden></div>
+  <article id="view" tabindex="0"></article>
+</div>
+<dialog id="failures">
+  <h2>部分操作未完成</h2><p></p><ul id="failureRows"></ul>
+  <footer><button id="dismissFailures" autofocus>关闭</button><button class="primary" id="retryFailures">仅重试失败项</button></footer>
+</dialog>
+<dialog id="suggestion">
+  <h2>AI 重新整理</h2><p id="aiNotice"></p>
+  <div id="aiResult" class="proposal" role="status"></div>
+  <footer><button class="link" id="openModel">模型设置</button><button id="cancelAI">取消</button><button class="primary" id="runAI">生成预览</button></footer>
+</dialog>
+<div id="actionsMenu" hidden role="menu" aria-label="操作"></div>
+<dialog id="command"><form>
+  <h2></h2><p></p><div id="params"></div>
+  <div id="commandError" role="alert"></div>
+  <footer><button type="button" id="commandBack" autofocus>取消</button><button class="primary" id="commandOK" type="submit">确定</button></footer>
+</form></dialog>
+<dialog id="write"><form>
+  <header><h2>编辑摘录</h2><button type="button" class="link" id="organize">✦ AI 重新整理</button></header>
+  <label>标题<input id="titleInput" maxlength="500" required></label>
+  <label>摘要<textarea id="summaryInput" rows="2"></textarea></label>
+  <label>标签<input id="tagsInput" placeholder="用逗号分隔"></label>
+  <label>来源<input id="sourceInput" placeholder="网页地址、论文或书名"></label>
+  <label>我的想法<textarea id="thoughtInput" rows="2"></textarea></label>
+  <button type="button" class="link" id="previewToggle">预览 Markdown</button>
+  <div id="preview" class="read" hidden></div>
+  <label id="bodyLabel">正文 · Markdown<textarea id="bodyInput" rows="9" required></textarea></label>
+  <div role="alert" id="writeError"></div>
+  <footer><small id="draftState" role="status"></small><button id="keepEdit" type="button">保留草稿</button><button id="writeBack" type="button">取消</button><button id="writeSave" class="primary" type="submit">保存</button></footer>
+</form></dialog>
 <dialog id="editor"><form>
   <h2 id="heading"></h2>
   <p id="hint"></p><input id="labels" list="choices" autocomplete="off" aria-label="编辑标签"><datalist id="choices"></datalist>
@@ -46,9 +91,16 @@
     <label>密码<input id="password" type="password" autocomplete="off"></label>
     <small>使用已有文件夹和受信任的 HTTPS 证书。密码仅用于本次运行，重启后需重新连接。</small>
   </div>
-  <p>每条摘录只保存一份。切换位置不会移动旧笔记，已打开的草稿保留原保存顺序。</p>
+  <div id="schedule">
+    <label>双向同步<select id="interval">
+      <option value="0">仅手动</option><option value="5">每 5 分钟</option><option value="15">每 15 分钟</option><option value="60">每小时</option><option value="360">每 6 小时</option>
+    </select></label>
+    <small>同步会把两个文件夹里的摘录互相复制。请使用专用目录。冲突时保留双方内容，等你选择。</small>
+  </div>
+  <p>新摘录先按优先级保存。已打开的草稿沿用原保存顺序。</p>
   <div id="storageError" role="alert"></div>
   <footer><button type="button" id="back">取消</button><button id="connect" type="submit">保存</button></footer>
 </form></dialog>
+<button id="undo" hidden></button>
 <div role="status" id="message" hidden></div>
 <script type="module" src="/src/library/library.js"></script></body></html>

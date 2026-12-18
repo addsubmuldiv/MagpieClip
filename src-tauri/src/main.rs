@@ -10,6 +10,8 @@ mod floating;
 mod i18n;
 mod obsidian;
 mod quick_clip;
+mod clip_scheduler;
+mod library_ai;
 mod ocr;
 mod pageurl;
 mod paths;
@@ -539,6 +541,7 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             settings::init(&handle);
+            clip_scheduler::start(handle.clone());
             // 界面语言现行值初始化（托盘等 Rust 侧文案取词用；切换经 set_ui_locale 更新）
             i18n::set_active(i18n::effective_from_pref(&settings::current(&handle).ui_locale));
             // 网页唤起（deep link）：magpieclip://feedback → 打开主窗口的
@@ -785,10 +788,15 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 quick_clip::forget(window.label());
+                if window.label() == "library" {
+                    library_ai::cancel(None);
+                }
             }
             // 主窗口关闭 = 隐藏（捕获与浮动条继续常驻）；macOS 点 Dock 图标可再次打开
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+                if quick_clip::drafts::guard_close(window) {
+                    api.prevent_close();
+                } else if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -812,6 +820,24 @@ fn main() {
             obsidian::obsidian_append,
             quick_clip::library::load_library,
             quick_clip::library::update_tags,
+            quick_clip::library::manage_library,
+            quick_clip::library::batch::library_batch,
+            quick_clip::library::clear_offline_cache,
+            quick_clip::drafts::draft_store,
+            quick_clip::drafts::draft_delete,
+            quick_clip::drafts::draft_list,
+            quick_clip::drafts::draft_resume,
+            quick_clip::drafts::draft_export,
+            quick_clip::drafts::draft_close,
+            quick_clip::drafts::draft_options,
+            library_ai::library_model,
+            library_ai::library_generate,
+            library_ai::library_cancel,
+            quick_clip::library::sync::sync_library,
+            quick_clip::library::sync::resolve_sync,
+            quick_clip::library::sync::library_history,
+            quick_clip::library::sync::restore_version,
+            quick_clip::clip_image_ocr,
             quick_clip::locations::storage_info,
             quick_clip::locations::choose_folder,
             quick_clip::locations::configure_storage,
@@ -907,6 +933,11 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if let RunEvent::ExitRequested { api, .. } = &event {
+                if quick_clip::drafts::guard_exit(app) {
+                    api.prevent_exit();
+                }
+            }
             // 启动即静默退出的排查插桩（debug 构建输出）
             if cfg!(debug_assertions) {
                 match &event {

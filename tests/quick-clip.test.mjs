@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatNote, render, splitHtml } from "../src/clip/format.ts";
+import { applyTemplate, selectTemplate, formatNote, render, splitHtml } from "../src/clip/format.ts";
 
 const base = { title: "", body: "  **原文**\n\n    code", source: "", tags: "", note: "", app: "" };
 test("Markdown keeps leading indentation and blank lines", () => {
@@ -30,4 +30,42 @@ test("formatting and links are preserved, active content is discarded", () => {
 test("code blocks with inner fences stay intact", () => {
   const code = {nodeName:"PRE",textContent:"a\n```\nb"};
   assert.equal(render(code,"").trim(),"````\na\n```\nb\n````");
+});
+
+test("image-only note includes the original and remains editable without OCR", () => {
+  const image = "data:image/png;base64,AA==";
+  const md = formatNote({...base, image, body:""});
+  assert.ok(md.includes('image: "' + image + '"'));
+  assert.ok(md.includes('title: "图片摘录"'));
+  assert.ok(!formatNote(base).includes("image:"));
+});
+test("specific host templates keep body and manual tags without expanding nested tokens", () => {
+  const template = {domain:"docs.example.org", pattern:"{{标题}}\n{{正文}}\n{{来源}}", tags:"文档"};
+  const entries = [{...template,domain:"example.org"}, template];
+  assert.equal(selectTemplate(entries, "https://docs.example.org/a"), template);
+  assert.equal(selectTemplate(entries, "https://notexample.org"), undefined);
+  const data = applyTemplate(template,{...base, title:"API", tags:"Web", body:"{{标题}}", source:"doc"});
+  assert.equal(data.body,"API\n{{标题}}\ndoc");
+  assert.ok(formatNote(data).includes('tags: ["Web","文档"]'));
+  assert.throws(() => applyTemplate({...template,pattern:"{{来源}}"},base));
+});
+
+test("capture compares digests only, with URL tracking and newline normalization", async () => {
+  const {cacheIdentities, checkIdentity} = await import("../src/clip/identity.js");
+  const cache = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {configurable:true, value:{
+    setItem:(k,v)=>cache.set(k,v), getItem:k=>cache.get(k),
+  }});
+  try {
+    await cacheIdentities([{source:"https://example.com/a?utm_source=test", body:"secret\r\ntext", image:"pic"}]);
+    assert.match(await checkIdentity({...base, source:"https://example.com/a#section"}), /同一来源/);
+    assert.match(await checkIdentity({...base, body:"secret\ntext"}), /相同正文/);
+    assert.match(await checkIdentity({...base, image:"pic"}), /相同图片/);
+    assert.equal(await checkIdentity(base), "");
+    assert.doesNotMatch([...cache.values()].join(""), /example\.com|secret/);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  }
 });
