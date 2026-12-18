@@ -26,7 +26,11 @@ const html = read("clip.html")
  .replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`);
 fs.writeFileSync(process.argv[3]+"/clip.html",html);
 const reader = esbuild.buildSync({entryPoints:["windows-clip/library.js"],bundle:true,write:false,format:"iife",target:"es2021",minify:true}).outputFiles[0].text;
+// Share the upstream main window palette (default + system dark mode) without its layout rules.
+const theme = read("src/main/main.css").split("/* ----")[0];
+if (!theme.includes("--accent:") || !theme.includes("prefers-color-scheme: dark")) throw Error("Missing Magpie theme");
 const library = read("windows-clip/library.html")
-  .replace("/*style*/",()=>read("windows-clip/library.css"))
+  .replace("LOGO_DATA",fs.readFileSync("src-tauri/icons/64x64.png").toString("base64"))
+  .replace("/*style*/",()=>theme+read("windows-clip/library.css"))
   .replace("/*script*/",()=>reader);
 fs.writeFileSync(process.argv[3]+"/library.html",library);
