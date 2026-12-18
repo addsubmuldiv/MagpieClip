@@ -136,8 +136,9 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "sc.assistResetTitle": "Reset to the default modifier (Alt / Option)",
 
   // Model services page
-  "model.hint":
-    "Pick a preset to add a service. You only need the API key and model name; the default service is used by all actions. Keys are stored on this device only. Save to apply.",
+  "model.hint": "Choose a service, enter its API key and save to use the suggested model. Keys are stored on this device only.",
+  "model.advanced": "Advanced settings",
+  "model.manual": "Enter a model name",
   "model.unnamedSvc": "Unnamed service",
   "model.noModel": "No model set",
   "model.fName": "Name",

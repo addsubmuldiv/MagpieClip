@@ -130,8 +130,9 @@ export const zhMain = {
   "sc.assistResetTitle": "恢复默认辅助键（Alt / Option）",
 
   // 模型服务页
-  "model.hint":
-    "添加服务选预设，只填密钥和模型名；设为默认的一项供所有动作使用。密钥仅保存在本机。需保存生效。",
+  "model.hint": "选择 AI 服务，填入 API 密钥并保存即可使用推荐模型。密钥仅保存在本机。",
+  "model.advanced": "高级设置",
+  "model.manual": "手动输入模型名",
   "model.unnamedSvc": "未命名服务",
   "model.noModel": "未配置模型",
   "model.fName": "名称",

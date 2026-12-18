@@ -421,6 +421,7 @@ h2.sec + .card {
   background: var(--accent-soft);
 }
 
+.model-choice,
 input {
   font: inherit;
   color: var(--text);
@@ -433,6 +434,23 @@ input {
   width: 100%;
 }
 
+.model-choice option {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.model-advanced {
+  margin-top: 12px;
+}
+
+.model-advanced summary {
+  cursor: pointer;
+  color: var(--sec);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
+.model-choice:focus,
 input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);

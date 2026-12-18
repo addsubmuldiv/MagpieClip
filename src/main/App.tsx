@@ -22,9 +22,6 @@ import {
   Volume2,
 } from "lucide-react";
 import { t, useLocale } from "../shared/i18n";
-import {
-  translateMissingReason,
-} from "../shared/translate";
 import type { Settings } from "../shared/types";
 import PromptsPage from "./pages/PromptsPage";
 import SearchPage from "./pages/SearchPage";
@@ -97,7 +94,7 @@ export default function App() {
   // 关键配置）；已配置 → 进「划词」页（产品核心）。用户点过导航后 userPage 落定，
   // 此后去哪页完全由用户掌控
   const [userPage, setUserPage] = useState<Page | null>(null);
-  const page = userPage ?? (settings && settings.providers.length > 0 ? "capture" : "model");
+  const page = userPage ?? "model";
   const setPage = (p: Page) => setUserPage(p);
   // 应用版本：运行时读取 tauri.conf.json 的权威值（不再手写，避免与配置漂移）
   const [appVersion, setAppVersion] = useState("");
@@ -269,6 +266,7 @@ export default function App() {
         invoke<Settings>("get_settings")
           .then((s) => {
             if (!stop) {
+              setUserPage(current => current ?? (s.providers.length ? "capture" : "model"));
               settingsRef.current = s;
               setSettings(s);
             }
@@ -337,26 +335,11 @@ export default function App() {
     settings?.translate,
   ]);
 
-  // 翻译凭据折叠态：TranslatePage 交互用，但保存闸（任意页的 save）也要能展开缺凭据行
+  // 保留切换页面前展开的翻译服务。
   const [svcOpen, setSvcOpen] = useState<Record<string, boolean>>({});
 
   const save = () => {
     if (!settings) return;
-    // 保存闸：启用中的服务必填凭据未填不许落盘（提示即注册表推导的同一句文案，
-    // 并当场展开该行）；停用的服务不拦——它不进菜单，用时另有兜底提醒
-    for (const id of settings.translate.enabled) {
-      const missing = translateMissingReason(
-        settings.translate,
-        settings.providers,
-        settings.defaultProviderId,
-        id,
-      );
-      if (missing) {
-        toast(missing, "err");
-        setSvcOpen((m) => ({ ...m, [id]: true }));
-        return;
-      }
-    }
     invoke("save_settings", { settings })
       .then(() => {
         setSaved(true);

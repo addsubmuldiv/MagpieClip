@@ -1,8 +1,4 @@
-// 模型服务预设注册表（与 translate.ts 同范式）：添加服务 = 选预设，名称/地址/形态
-// 自动带出，用户填密钥与模型名；「自定义」保留手填全项的兜底路径。
-// 刻意不预设模型名：厂商迭代太快，写死必过时——hint 只指引去哪查。
-// 形态（form）：不同形态的端点 URL 可能完全不同（智谱 chat=/api/paas/v4、
-// responses=/api/v1），因此每个形态各带各的 baseUrl；切形态时连同地址一起切换。
+// 服务地址和调用方式随预设带入。首个模型用于新配置，已有配置不自动换模型。
 export interface ProviderFormEntry {
   form: "chat" | "responses";
   baseUrl: string;
@@ -10,6 +6,7 @@ export interface ProviderFormEntry {
 
 export interface ProviderPreset {
   id: string;
+  models: readonly [string, ...string[]];
   /** 显示名（i18n 键，ppreset.<id>.label）；消费端经 t() 解析 */
   label: string;
   /** 支持的形态与对应端点前缀；首项 = 新建卡的默认形态。
@@ -25,13 +22,36 @@ const C = (baseUrl: string): ProviderFormEntry => ({ form: "chat", baseUrl });
 
 export const PRESET_PROVIDERS: ProviderPreset[] = [
   {
+    id: "openai",
+    models: ["gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4"],
+    label: "ppreset.openai.label",
+    forms: [R("https://api.openai.com/v1"), C("https://api.openai.com/v1")],
+    hint: "ppreset.openai.hint",
+  },
+  {
+    id: "claude",
+    models: ["claude-sonnet-4-6", "claude-haiku-4-5"],
+    label: "ppreset.claude.label",
+    forms: [C("https://api.anthropic.com/v1")],
+    hint: "ppreset.claude.hint",
+  },
+  {
+    id: "gemini",
+    models: ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+    label: "ppreset.gemini.label",
+    forms: [C("https://generativelanguage.googleapis.com/v1beta/openai")],
+    hint: "ppreset.gemini.hint",
+  },
+  {
     id: "deepseek",
+    models: ["deepseek-v4-flash", "deepseek-v4-pro"],
     label: "ppreset.deepseek.label",
     forms: [C("https://api.deepseek.com")],
     hint: "ppreset.deepseek.hint",
   },
   {
     id: "doubao",
+    models: ["doubao-seed-2-0-lite-260215"],
     label: "ppreset.doubao.label",
     forms: [
       C("https://ark.cn-beijing.volces.com/api/v3"),
@@ -41,6 +61,7 @@ export const PRESET_PROVIDERS: ProviderPreset[] = [
   },
   {
     id: "zhipu",
+    models: ["glm-4.7-flash", "glm-5.1"],
     label: "ppreset.zhipu.label",
     forms: [
       C("https://open.bigmodel.cn/api/paas/v4"),
@@ -50,12 +71,14 @@ export const PRESET_PROVIDERS: ProviderPreset[] = [
   },
   {
     id: "kimi",
+    models: ["kimi-k2.5"],
     label: "ppreset.kimi.label",
     forms: [C("https://api.moonshot.cn/v1")],
     hint: "ppreset.kimi.hint",
   },
   {
     id: "qwen",
+    models: ["qwen-plus", "qwen-flash", "qwen-max"],
     label: "ppreset.qwen.label",
     forms: [
       C("https://dashscope.aliyuncs.com/compatible-mode/v1"),
@@ -65,33 +88,28 @@ export const PRESET_PROVIDERS: ProviderPreset[] = [
   },
   {
     id: "mimo",
+    models: ["mimo-v2-flash"],
     label: "ppreset.mimo.label",
     forms: [C("https://api.xiaomimimo.com/v1")],
     hint: "ppreset.mimo.hint",
   },
   {
     id: "siliconflow",
+    models: ["Qwen/Qwen3.5-397B-A17B"],
     label: "ppreset.siliconflow.label",
     forms: [C("https://api.siliconflow.cn/v1")],
     hint: "ppreset.siliconflow.hint",
   },
   {
-    id: "openai",
-    label: "ppreset.openai.label",
-    forms: [
-      R("https://api.openai.com/v1"),
-      C("https://api.openai.com/v1"),
-    ],
-    hint: "ppreset.openai.hint",
-  },
-  {
     id: "xai",
+    models: ["grok-4.7", "grok-4.6"],
     label: "ppreset.xai.label",
     forms: [C("https://api.x.ai/v1")],
     hint: "ppreset.xai.hint",
   },
   {
     id: "openrouter",
+    models: ["openai/gpt-5.4-mini", "anthropic/claude-sonnet-4.6"],
     label: "ppreset.openrouter.label",
     forms: [
       C("https://openrouter.ai/api/v1"),
@@ -105,7 +123,7 @@ export const PRESET_PROVIDERS: ProviderPreset[] = [
 export function presetByBaseUrl(
   baseUrl: string,
 ): { preset: ProviderPreset; entry: ProviderFormEntry } | undefined {
-  const url = baseUrl.trim();
+  const url = baseUrl.trim().replace(/\/+$/, "");
   for (const preset of PRESET_PROVIDERS) {
     const entry = preset.forms.find((f) => f.baseUrl === url);
     if (entry) return { preset, entry };
@@ -118,3 +136,8 @@ export const formEntryOf = (
   preset: ProviderPreset,
   form: "chat" | "responses",
 ): ProviderFormEntry | undefined => preset.forms.find((f) => f.form === form);
+
+/** 切换服务时始终新建空密钥，避免把旧密钥送到另一家服务。 */
+export function presetConfig(preset: ProviderPreset) {
+  return { ...preset.forms[0], model: preset.models[0], apiKey: "" };
+}
