@@ -50,6 +50,19 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # CLI 打包签名时从配置读取公钥，客户端从同一环境变量读取。
+      - name: 配置更新验签公钥
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const file = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+          config.plugins.updater.pubkey = process.env.TAURI_SIGNING_PUBLIC_KEY.trim();
+          fs.writeFileSync(file, JSON.stringify(config));
+          NODE
+
       - name: 安装 Rust（stable + 双架构目标）
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -119,18 +132,6 @@ jobs:
         shell: bash
         run: |
           pnpm tauri build --target universal-apple-darwin --bundles dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          # 仅构建 DMG 时临时应用会被清理，直接验证交付镜像内的文件。
-          images=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
-          test "${#images[@]}" -eq 1
-          hdiutil verify "${images[0]}"
-          mount_dir="$(mktemp -d)"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
-          trap 'hdiutil detach "$mount_dir"' EXIT
-          app="$mount_dir/MagpieClip.app"
-          for bin in MagpieClip ocr_helper; do
-            lipo "$app/Contents/MacOS/$bin" -verify_arch arm64 x86_64
-          done
-          codesign --verify --deep --strict "$app"
       - name: 构建（Universal 2）
         if: github.event_name == 'push'
         uses: tauri-apps/tauri-action@v0
@@ -153,6 +154,21 @@ jobs:
           releaseBody: ${{ steps.relnotes.outputs.body || '' }}
           releaseDraft: false
           prerelease: false
+
+      - name: 验证交付镜像、双架构程序和签名
+        shell: bash
+        run: |
+          images=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          test "${#images[@]}" -eq 1
+          hdiutil verify "${images[0]}"
+          mount_dir="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/MagpieClip.app"
+          for bin in MagpieClip ocr_helper; do
+            lipo "$app/Contents/MacOS/$bin" -verify_arch arm64 x86_64
+          done
+          codesign --verify --deep --strict "$app"
 
       - name: 上传构建产物（手动触发时）
         if: github.event_name == 'workflow_dispatch'
@@ -185,6 +201,19 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      # CLI 打包签名时从配置读取公钥，客户端从同一环境变量读取。
+      - name: 配置更新验签公钥
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const file = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+          config.plugins.updater.pubkey = process.env.TAURI_SIGNING_PUBLIC_KEY.trim();
+          fs.writeFileSync(file, JSON.stringify(config));
+          NODE
 
       - name: 安装 Rust（stable）
         uses: dtolnay/rust-toolchain@stable
@@ -231,6 +260,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          updaterJsonPreferNsis: true
           # 标签推送时挂载到 macOS 任务创建的同一个 Release
           #（未传 args = 构建当前宿主目标 x86_64-pc-windows-msvc）
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}

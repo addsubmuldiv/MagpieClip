@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- 本文件仅在发版时依据 docs/release/release-vX.Y.Z.md 的已勾选条目生成版本节，开发阶段勿改 -->
 
+## [0.3.0] - 2026-12-18
+
+### Added
+
+- Open a separate clip window for each shortcut press. Recover unfinished clips and edits, including attached images, from Drafts after restarting.
+- Browse and edit Markdown notes from the tray or menu bar. Search across folders, filter by tags, save smart collections, and switch between three views.
+- Pin, favorite, or save notes for later. Group by source, find duplicates, and return to your reading position in long notes.
+- Organize folders, move notes, apply tags in bulk, and export Markdown. Undo deletions, restore notes from the 30-day trash, and retry failed items individually.
+- Keep original images alongside locally recognized text. Use site-specific templates or preview AI suggestions for titles, summaries, and tags before saving.
+- Save locally or to an HTTPS WebDAV folder. Set a fallback location, see where each clip landed, and sync manually or on a schedule.
+- Compare conflicting versions, keep both copies, and restore earlier versions. NAS-only libraries can opt into a read-only offline copy and local drafts.
+
+### Changed
+
+- Windows and macOS now share the MagpieClip desktop experience, including selection capture and OCR. Existing Markdown folders remain readable. Users migrating from the legacy app need to configure model credentials again.
+- New clip and storage controls stay visible as the sidebar scrolls. Context menus follow the selected notes, and Select All targets notes only when the list has focus.
+- AI organization shows the target model and supports cancellation and retry. Sending content automatically requires opting in.
+- In-app updates check for open library and clip windows before restarting.
+
 ## [0.2.2] - 2026-12-07
 
 ### Fixed
