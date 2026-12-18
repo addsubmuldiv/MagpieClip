@@ -94,7 +94,8 @@ footer{justify-content:flex-end;margin-top:20px}
 .cardRow.checked .card{border-color:var(--accent)}
 .tools{flex-wrap:wrap;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .tools button:last-child{margin-left:auto}
-.summary{color:var(--sec);font-size:15px;line-height:1.75;white-space:pre-wrap}
+mark.emphasis{background:rgba(251,191,36,.32);color:inherit}
+.summary{border-left:3px solid var(--accent);padding:8px 12px;background:var(--accent-soft);border-radius:0 6px 6px 0;color:var(--text);font-size:15px;line-height:1.75;white-space:pre-wrap}
 #actionsMenu{position:fixed;z-index:8;min-width:175px;max-height:calc(100vh - 12px);overflow:auto;padding:5px;border-radius:11px;border:1px solid var(--line);box-shadow:0 10px 38px #0002;background:var(--card)}
 #actionsMenu button{width:100%;display:block;padding:7px 12px}
 #actionsMenu button:focus{background:var(--hov);outline:0}

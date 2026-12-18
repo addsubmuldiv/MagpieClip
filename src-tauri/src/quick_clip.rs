@@ -194,6 +194,7 @@ pub async fn save_clip(
     window: tauri::WebviewWindow,
     content: String,
     destination: String,
+    research: Option<bool>,
 ) -> Result<(), String> {
     if content.trim().is_empty() {
         return Err("请填写摘录".into());
@@ -216,7 +217,11 @@ pub async fn save_clip(
         Some(path) => library::save_in(&dir, &path, &content).await?,
         None => dir.save(&content).await?,
     };
-    let _ = app.emit_to("library", "clips-changed", ());
+    if research.unwrap_or(false) {
+        library::show(&app);
+    } else {
+        let _ = app.emit_to("library", "clips-changed", ());
+    }
     crate::toast::show_toast(&app, &message, "ok");
     Ok(())
 }

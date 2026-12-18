@@ -1,0 +1,10 @@
+dialog.researchAnalysis{width:min(620px,92vw);max-height:88vh;overflow:auto;overflow-wrap:anywhere}
+.researchAnalysis details{border-top:1px solid var(--line);padding:8px 0}
+.researchAnalysis summary{cursor:pointer}
+.researchAnalysis p{white-space:pre-wrap;line-height:1.6}
+.researchAnalysis .analysisCard{padding:15px;margin:12px 0;border-radius:10px;background:var(--side)}
+.researchAnalysis .analysisCard b{color:var(--accent)}
+.researchAnalysis .analysisCard strong{display:block;font-size:13px}
+.researchAnalysis .analysisCard p{margin:4px 0 12px;color:var(--text)}
+.researchAnalysis footer{position:sticky;bottom:0;flex-wrap:wrap;background:var(--card);padding:8px 0}
+.researchAnalysis footer .link{margin-right:auto}

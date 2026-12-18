@@ -1,0 +1,9 @@
+dialog.researchClassify{width:min(660px,92vw);max-height:90vh;overflow-wrap:anywhere}
+.researchClassify>div{max-height:46vh;overflow:auto;scrollbar-width:thin;padding:4px}
+.researchClassify summary{color:var(--accent);cursor:pointer;font-size:13px}
+.researchClassify label{display:flex;align-items:center;gap:8px;cursor:pointer;border-top:1px solid var(--line);padding:10px 0 4px;margin-top:7px}
+.researchClassify input[type=checkbox]{flex:none;width:15px;height:15px;margin:0;padding:0;accent-color:var(--accent)}
+.researchClassify label+details,.researchClassify label+p{margin:0 0 5px 23px}
+.researchClassify p{white-space:pre-wrap}
+.researchClassify footer{flex-wrap:wrap}
+.researchClassify footer .link{margin-right:auto}

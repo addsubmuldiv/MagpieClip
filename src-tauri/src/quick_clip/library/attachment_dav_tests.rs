@@ -11,7 +11,7 @@ use std::{
 };
 
 // 独立临时目录模拟 NAS，测试端可以检查真实字节并模拟另一设备删除附件。
-fn serve(listener: TcpListener, root: &Path) {
+pub(super) fn serve(listener: TcpListener, root: &Path) {
     for socket in listener.incoming() {
         let mut stream = socket.unwrap();
         stream
@@ -64,7 +64,10 @@ fn serve(listener: TcpListener, root: &Path) {
             "HEAD" => (200, vec![]),
             "PUT" => {
                 if file.exists() {
-                    assert_eq!(relative, "old.md");
+                    assert!(matches!(
+                        relative,
+                        "old.md" | ".magpieclip-research/schema.md"
+                    ));
                     assert!(headers.contains("if-match: \"v1\""));
                 } else {
                     assert!(headers.contains("if-none-match: *"));

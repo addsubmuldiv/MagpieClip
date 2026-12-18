@@ -9,8 +9,9 @@ const $=id=>document.getElementById(id);
 import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 
+import {mountResearch} from "./research.js";
 import {mountDrafts} from "./drafts.js";
-import {organize} from "./organize.js";
+import {organize,organizeBatch} from "./organize.js";
 import {trackReading,moveBookmark} from "./reading.js";
 import {decorate,icon} from "./icons.js";
 import {key,split,parse,patchNote,groupReplicas} from "./notes.js";
@@ -46,10 +47,21 @@ async function post(cmd,data={}){
     folders=result.folders||[];
     if(!folders.includes(folder))folder="";
     incoming=result.rows.map(parse);
+    research.load(result,incoming,data.repair);
+    let focus;
+    try{focus=localStorage.getItem("research.focus");}catch{}
+    const target=focus&&incoming.find(n=>n.magpieId===focus&&!n.trash);
+    if(target){
+      try{localStorage.removeItem("research.focus");}catch{}
+      research.focus(focus);
+      scope="all";folder="";filters.clear();untagged=false;
+      $("query").value="";selected=target.name;
+    }
     finish(result);
   }catch(error){
     if(id!==revision)return;
     loading=false;
+    research.load({},[]);
     sync.failure(error);
     incoming=[];folders=[];finish({});
   }
@@ -95,7 +107,7 @@ dialog.querySelector("form").onsubmit=async e=>{
   try{
     Object.assign(prefs,sync.prefs());
     await invoke("configure_storage",{prefs,password:$("password").value});
-    ++revision;sync.reset(prefs.mode.endsWith("First"));dialog.close();loading=true;incoming=[];folders=[];finish({});await post("load");
+    ++revision;research.load({},[]);sync.reset(prefs.mode.endsWith("First"));dialog.close();loading=true;incoming=[];folders=[];finish({});await post("load");
   }catch(error){$("storageError").textContent=String(error);}
   finally{$("connect").disabled=$("back").disabled=false;}
 };
@@ -121,18 +133,29 @@ function link(raw){
   return "";
 }
 // 不挂载来自文件的 HTML，不自动请求远程图片。只复制可阅读的元素和网页链接。
-function markdown(parent,raw){
+function markdown(parent,raw,follow){
   const tmp=document.createElement("template");
   try {tmp.innerHTML=marked.parse(raw,{breaks:true});}catch{parent.append(el("pre",raw));return;}
   const allowed=new Set("p h1 h2 h3 h4 h5 h6 br hr em i strong b code pre ul ol li del blockquote table thead tbody tr td th a s sup sub".split(" "));
   function copy(node,target){
-    if(node.nodeType===3){target.append(node.data);return;}
+    if(node.nodeType===3){
+      if(target.closest("code,pre,a")){target.append(node.data);return;}
+      let at=0;
+      for(const match of node.data.matchAll(/==([^=\n]+)==/g)){
+        target.append(node.data.slice(at,match.index),el("mark",match[1],"emphasis"));
+        at=match.index+match[0].length;
+      }
+      target.append(node.data.slice(at));return;
+    }
     const name=node.localName;
     if(name==="img"){target.append(node.alt||"［图片］");return;}
     if(!allowed.has(name)){if(node.nodeType===1 && !["script","style"].includes(name))target.append(node.textContent);return;}
     const child=el(name);
     if(name==="a"){
-      const url=link(node.getAttribute("href"));
+      const href=node.getAttribute("href");
+      const handler=follow?.(href);
+      if(handler){child.href="#";child.onclick=e=>{e.preventDefault();handler();};}
+      const url=follow?null:link(href);
       if(url){child.href=url;child.onclick=e=>{e.preventDefault();post("link",{url});};}
     }
     target.append(child);
@@ -351,7 +374,8 @@ function read(){
   toolbar.append(more);
   const where=el("small",place(n.folder)+(n.replica?" · 两处相同，修改后需同步":"")+(n.trash?" · 删除于 "+new Date(n.trash.deletedAt).toLocaleString():""));
   root.append(toolbar,meta,where,title);
-  if(n.summary)root.append(el("p",n.summary,"summary"));
+  const summary=el("p",n.summary,"summary");
+  if(n.summary&&n.summaryPosition!=="bottom")root.append(summary);
   if(n.source){
     const url=link(n.source);
     const source=url?button("↗ "+n.source,()=>post("link",{url}),"link ellipsis"):el("small",n.source);
@@ -364,13 +388,16 @@ function read(){
   const controls=el("div",null,"reading");
   if(!n.trash&&!sync.readOnly)controls.append(button(n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")),button(n.read?"标为未读":"标为已读",()=>toggle(n,"read")));
   root.append(controls);
-  if(!n.trash)showRelated(root,n);
+  const researchPanel=el("div",null,"researchPanel");
+  if(!n.trash){root.append(researchPanel);showRelated(root,n);}
   for(const file of n.images){
     const img=attachmentImage(n,file);
     const zoom=button("",()=>{if(img.naturalWidth)showImage(n,img.src);},"zoom");
     zoom.append(img);root.append(zoom);
   }
-  root.append(content);view.append(root);
+  root.append(content);
+  if(n.summary&&n.summaryPosition==="bottom")root.append(summary);
+  view.append(root);
   function render(){
     content.replaceChildren();
     if(n.thought){
@@ -378,6 +405,7 @@ function read(){
     }
     markdown(content,n.body);highlight(content);
   }
+  if(!n.trash)research.attach(researchPanel,n);
   render();highlight(root.querySelector("h1"));
   if(!n.trash)stopReading=trackReading(identity,n,view,root,raw,controls);
 
@@ -647,6 +675,7 @@ async function manageNotes(action,items,target=""){
     notify(message+(multi?" "+done.length+" 条":""));
   }
   if(done.length!==results.length)showFailures(action,items,target,results);
+  return done;
 }
 function run(action,rows){manageNotes(action,rows.map(item)).catch(e=>notify(String(e)));}
 async function changeNotes(rows,changes){
@@ -692,6 +721,33 @@ function batchTags(rows){
     return changeNotes(rows,n=>({tags:mode.value==="add"?split([...n.tags,...values].join(",")):mode.value==="remove"?n.tags.filter(t=>!ids.has(key(t))):values}));
   });
 }
+function organizeSelected(rows){
+  const source=identity,dir=directory();
+  organizeBatch(rows,async proposals=>{
+    if(source!==identity||dir!==directory()||sync.readOnly)throw Error("知识库已更改，请重新选择。");
+    const edits=proposals.map(({note,changes})=>({note,raw:patchNote(note,changes)})).filter(e=>e.raw!==e.note.raw);
+    if(!edits.length)return notify("没有需要写入的修改。");
+    const done=await manageNotes("edit",edits.map(({note,raw})=>({...item(note),raw})));
+    if(!done?.length||source!==identity)return;
+    const undo=[];
+    for(const {note,raw} of edits){
+      const current=notes.find(n=>n.name===note.name&&n.raw===raw);
+      if(current&&done.some(r=>r.name===note.name))undo.push({...item(current),raw:note.raw});
+    }
+    if(!undo.length)return;
+    const bar=$("undo");
+    hideUndo();
+    bar.textContent="已整理 "+undo.length+" 条摘录　撤销";
+    bar.hidden=false;bar.disabled=false;
+    bar.onclick=async()=>{
+      if(identity!==source||sync.readOnly)return hideUndo();
+      bar.disabled=true;
+      try{await manageNotes("edit",undo);hideUndo();}
+      catch(e){notify(String(e));bar.disabled=false;}
+    };
+    undoTimer=setTimeout(hideUndo,30000);
+  });
+}
 function batchActions(rows){
   const common=[["导出 Markdown…",()=>run("export",rows)],[rows[0].trash?"彻底删除…":"移入回收站…",()=>removeNotes(rows),"danger"]];
   if(rows[0].trash)return [["恢复",()=>run("restore",rows)],...common];
@@ -702,7 +758,7 @@ function batchActions(rows){
       if(targets.length)actions.push([value?yes:no,()=>changeNotes(targets,()=>({[field]:value})).catch(e=>notify(String(e)))]);
     }
   }
-  return [...actions,["批量编辑标签…",()=>batchTags(rows)],["移动到…",()=>moveNotes(rows)],...common];
+  return [["批量 AI 整理…",()=>organizeSelected(rows)],...actions,["批量编辑标签…",()=>batchTags(rows)],["移动到…",()=>moveNotes(rows)],...common];
 }
 function noteMenu(n,e){
   if(!checked.has(n.name))checked.clear();
@@ -725,7 +781,7 @@ function noteMenu(n,e){
 }
 function singleMenu(n,e,rows){
   const options=[
-    ["编辑摘录",()=>write(n)],["AI 重新整理…",()=>write(n,"title",true)],
+    ["编辑摘录",()=>write(n)],["AI 智能整理…",()=>organizeSelected(rows)],
     [n.pinned?"取消置顶":"置顶",()=>toggle(n,"pinned")],[n.favorite?"取消收藏":"收藏",()=>toggle(n,"favorite")],
     [n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")],[n.read?"标为未读":"标为已读",()=>toggle(n,"read")],
     ["历史版本",()=>sync.history(n)],["编辑标签",()=>edit(n)],["移动到…",()=>moveNotes(rows)],
@@ -742,8 +798,10 @@ function write(n,focus="title",ai=false,entry=null){
   const d=$("write"),form=d.querySelector("form"),fields=["title","source","summary","tags","thought","body"];
   for(const name of fields)$(name+"Input").value=name==="tags"?n.tags.join("，"):n[name];
   $("bodyInput").required=!n.image;
-  const values=()=>Object.fromEntries(fields.map(name=>[name,$(name+"Input").value]));
+  let summaryPosition=n.summaryPosition;
+  const values=()=>({...Object.fromEntries(fields.map(name=>[name,$(name+"Input").value])),summaryPosition});
   const before=values(),initial=JSON.stringify(before),dir=directory();
+  if(entry?.values.summaryPosition)summaryPosition=entry.values.summaryPosition;
   if(entry)for(const name of fields)$(name+"Input").value=entry.values[name]??before[name];
   drafts.edit({...n,identity},values,entry?.id);
   const preview=$("preview");
@@ -757,7 +815,7 @@ function write(n,focus="title",ai=false,entry=null){
   };
   $("writeError").textContent="";
   $("keepEdit").disabled=false;
-  $("organize").onclick=()=>organize(values(),()=>drafts.changed());
+  $("organize").onclick=()=>organize(values(),position=>{if(position)summaryPosition=position;drafts.changed();});
   const close=async keep=>{
     if($("writeSave").disabled)return;
     form.inert=$("writeSave").disabled=$("keepEdit").disabled=true;
@@ -816,6 +874,11 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
+const research=mountResearch({notify,markdown,reload:(repair=false)=>post("load",{repair}),openNote:name=>{
+  const n=grouped.find(row=>row.name===name||row.replica===name);
+  if(!n)return notify("原文已移动，请刷新后重试。");
+  selected=n.name;reset();
+}});
 const drafts=mountDrafts({notify,resume:resumeEdit});
 const sync=mountSync({$,directory,command,notify,el,load:()=>post("load"),notes:()=>notes});
 const search=mountSearch(q=>{reset();$("query").value=q;refresh();},()=>({tags:[...filters],scope,folder,untagged}));

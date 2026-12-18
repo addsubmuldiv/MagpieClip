@@ -1,10 +1,11 @@
 import {chooseDocument, validLink, type DocumentLink} from "../shared/documentLinks";
 import "../shared/documentLinks.css";
-import { keyTags, metadataPrompt } from "../shared/clipMetadata";
+import {getOptions,showOptions,type OrganizeOptions} from "../shared/organizeOptions.js";
+import {parseMetadata,metadataPrompt} from "../shared/clipMetadata";
 import { aiChat } from "../shared/ai";
 import { invoke } from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
-import {autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type AutoDraft,type Entry} from "./draft-guard";
+import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type AutoDraft,type Entry} from "./draft-guard";
 import { applyTemplate, convert, formatNote, webSource } from "./format";
 import { currentTemplate, inferTemplate, restoreTemplate } from "./templates";
 import { checkIdentity } from "./identity";
@@ -36,6 +37,40 @@ const autoKey = "clip.auto";
 const title = field("title");
 const tags = field("tags");
 // 内容被编辑后，迟到的响应不能覆盖手写字段。再次生成仅刷新上次自动填写的值。
+const summary=field("summary");
+let summaryPosition:OrganizeOptions["position"]="top";
+let generatedSummary="";
+let unmarked="",beforeAI="";
+let polished=false;
+const polishButton=field("polish");
+const polishDialog=document.querySelector<HTMLDialogElement>("#polishPreview")!;
+function previewPolish(before:string,after:string):Promise<boolean>{
+  field("polishBefore").value=before;
+  field("polishAfter").value=after;
+  polishDialog.returnValue="";
+  polishDialog.showModal();
+  return new Promise(resolve=>{
+    polishDialog.onclose=()=>{
+      field("polishBefore").value=field("polishAfter").value="";
+      resolve(polishDialog.returnValue==="apply");
+    };
+  });
+}
+const revert=field("revertMarks");
+field("organizeOptions").onclick=showOptions;
+summary.oninput=()=>{generatedSummary="";};
+function resetMarks(){
+  polished=false;
+  unmarked="";
+  revert.hidden=true;
+}
+revert.onclick=()=>{
+  if(!unmarked)return;
+  body.value=unmarked;
+  resetMarks();
+  writer?.changed();
+  compare();
+};
 let generatedTitle = "";
 let generatedTags = "";
 title.oninput = () => { generatedTitle = ""; };
@@ -46,29 +81,53 @@ field("settings").onclick = async () => {
     feedback.textContent = "请在模型设置中配置默认服务。";
   } catch (e) { feedback.textContent = String(e); }
 };
-async function generate(automatic=false) {
-  const content = body.value;
+async function generate(automatic=false,polish=false) {
+  const beforeBody=body.value,content=polished?beforeBody:unmarked||beforeBody;
+  const prefs={...getOptions(),polish:!automatic&&polish};
   if (suggest.disabled || busy || saved) return;
   if (!content.trim()) { feedback.textContent = "请先填写摘录内容。"; return; }
-  const canTitle = !title.value.trim() || title.value === generatedTitle;
-  const canTags = !tags.value.trim() || tags.value === generatedTags;
-  if (!canTitle && !canTags) { feedback.textContent = "已保留手填内容。清空想重新生成的字段即可。"; return; }
+  const canTitle = prefs.title && (!title.value.trim() || title.value === generatedTitle);
+  const canTags = prefs.tags && (!tags.value.trim() || tags.value === generatedTags);
+  const canSummary=prefs.summary && (!summary.value.trim() || summary.value===generatedSummary);
+  const beforeSummary=summary.value;
+  if (!canTitle && !canTags && !canSummary && !prefs.bold && !prefs.highlight && !prefs.layout && !prefs.polish) { feedback.textContent = "已保留手填内容。清空想重新生成的字段即可。"; return; }
   const beforeTitle = title.value, beforeTags = tags.value;
-  suggest.disabled = true;
+  suggest.disabled = polishButton.disabled = true;
   feedback.textContent = "正在生成，可继续编辑或直接保存。";
   try {
-    const result = await suggestMetadata(content);
+    const result = await suggestMetadata(content,prefs);
     if (saved || busy || closing) return;
-    if (body.value !== content) { feedback.textContent = "正文已修改，请重新生成。"; return; }
+    if (body.value !== beforeBody) { feedback.textContent = "正文已修改，请重新生成。"; return; }
+    if(prefs.polish){
+      if(result.body===beforeBody){feedback.textContent="未生成新的润色建议。";return;}
+      if(!await previewPolish(beforeBody,result.body)){feedback.textContent="已保留原文。";return;}
+      if(busy||saved||closing||body.value!==beforeBody){feedback.textContent="内容已变化，请重新润色。";return;}
+    }
     if (canTitle && title.value === beforeTitle) title.value = generatedTitle = result.title;
     if (result.tags.length && canTags && tags.value === beforeTags) tags.value = generatedTags = result.tags.join("，");
+    if(canSummary && result.summary && summary.value===beforeSummary){
+      summary.value=generatedSummary=result.summary;
+      summaryPosition=prefs.position;
+      field("summaryRow").hidden=false;
+    }
+    if(prefs.bold || prefs.highlight || prefs.layout || prefs.polish){
+      if(!beforeAI&&result.body!==beforeBody)beforeAI=beforeBody;
+      body.value=result.body;
+      const original=prefs.polish?beforeBody:unmarked||content;
+      unmarked=result.body!==original?original:"";
+      polished=!!unmarked&&(prefs.polish||polished);
+      if(polished)toggle.hidden=true;
+      revert.hidden=!unmarked;
+    }
+    compare();
     if(!automatic||writer?.dirty)writer?.changed();
     suggest.textContent = "✦ 重新生成";
     feedback.textContent = !result.tags.length && canTags ? "未提取到具体标签，可以手填或重试。" : content.length > 16000 ? "仅使用前 16,000 个字符生成。" : "已生成，保留手填内容。";
   } catch (e) { feedback.textContent = String(e); }
-  finally { suggest.disabled = false; }
+  finally { suggest.disabled = polishButton.disabled = false; }
 }
 suggest.onclick = ()=>generate();
+polishButton.onclick=()=>generate(false,true);
 
 function fill(text: string, html: string) {
   const rich = html ? convert(html) : { markdown: "", source: "" };
@@ -82,6 +141,8 @@ function fill(text: string, html: string) {
   toggle.textContent = "使用原文";
   toggle.onclick = () => {
     // 只允许切换尚未手改的两个版本，避免程序回填或延迟点击覆盖手写正文。
+    if(polished){toggle.hidden=true;return;}
+    if(unmarked){body.value=unmarked;resetMarks();}
     if(body.value!==rich.markdown && body.value!==text){
       toggle.hidden=true;
       return;
@@ -120,7 +181,7 @@ let comparison = 0;
 let timer = 0;
 function draftFields() {
   return {
-    title: title.value, source: field("source").value, tags: tags.value,
+    summary:summary.value,summaryPosition,title: title.value, source: field("source").value, tags: tags.value,
     body: body.value, note: field("note").value, app: draft.app,
     image: images.length === 1 ? images[0] : "", images: images.length > 1 ? images : undefined,
   };
@@ -132,7 +193,7 @@ function draftContent() {
 
 function autosaveFields() {
   const fields=draftFields();
-  return {...fields,images:fields.images ? JSON.stringify(fields.images) : "",magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
+  return {...fields,unmarked,beforeAI,polished:String(polished),generatedSummary,images:fields.images ? JSON.stringify(fields.images) : "",magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
 }
 
 function compare() {
@@ -147,13 +208,13 @@ function compare() {
 }
 form.addEventListener("input", event=>{
   const id=(event.target as HTMLElement).id;
-  if(["title","body","tags","note","source","templates"].includes(id)){
+  if(["title","body","summary","tags","note","source","templates"].includes(id)){
     writer?.changed();
     compare();
   }
 });
 field("source").oninput = inferTemplate;
-body.oninput = () => { toggle.hidden = true; };
+body.oninput = () => { beforeAI=""; resetMarks(); toggle.hidden = true; };
 
 const preview = document.querySelector<HTMLImageElement>("#preview")!;
 const status = field("recognition");
@@ -240,6 +301,7 @@ field("recognize").onclick = async () => {
     const text = await invoke<string>("clip_image_ocr", {image});
     if (request !== sequence || closing || busy || saved) return;
     if (!text.trim()) throw Error();
+    resetMarks();
     body.value += (body.value ? "\n\n" : "") + text;
     recognized.add(image);
     writer?.changed();
@@ -267,10 +329,16 @@ form.addEventListener("paste", event => {
     return;
   }
   if (event.target !== body || !data || body.selectionEnd - body.selectionStart !== body.value.length) return;
+  if (!data.getData("text/plain") && !data.getData("text/html")) return;
   if (field("source").value === inferredSource) field("source").value = "";
   draft.app = "";
   field("origin").textContent = "手动粘贴";
   const html = data.getData("text/html");
+  resetMarks();
+  if(generatedSummary && summary.value===generatedSummary){
+    summary.value=generatedSummary="";
+    field("summaryRow").hidden=true;
+  }
   if (!html) return;
   event.preventDefault();
   fill(data.getData("text/plain"), html);
@@ -319,8 +387,11 @@ form.onsubmit = async event => {
   form.inert = true;
   try {
     const values = draftContent();
-    const content = formatNote(values);
-    await invoke("save_clip", { content, destination: draft.folder });
+    const magpieId=draftId();
+    const content=formatNote({...values,magpieId,magpieOriginal:beforeAI&&beforeAI!==values.body?beforeAI:undefined});
+    const research=event.submitter?.id==="saveResearch";
+    if(research){try{localStorage.setItem("research.focus",magpieId);}catch{/* 存储受限时仍允许保存 */}}
+    await invoke("save_clip", { content, destination: draft.folder, research });
     saved = true;
     try { await writer?.clear(); }
     catch(e){error.textContent="摘录已保存。"+String(e);return;}
@@ -351,6 +422,14 @@ invoke<Draft>("clip_draft").then(value => {
   if(recovered){
     const entry=recovered.values;
     for(const key of ["title","body","tags","source","note"])field(key).value=entry[key]||"";
+    summary.value=entry.summary||"";
+    summaryPosition=entry.summaryPosition==="bottom"?"bottom":"top";
+    generatedSummary=entry.generatedSummary||"";
+    field("summaryRow").hidden=!summary.value;
+    unmarked=entry.unmarked||"";
+    beforeAI=entry.beforeAI||unmarked;
+    polished=entry.polished==="true";
+    revert.hidden=!unmarked;
     draft.app=field("origin").textContent=entry.app||"";
     const restored = entry.images ? JSON.parse(entry.images) : entry.image ? [entry.image] : [];
     if (!Array.isArray(restored) || restored.length > 8 ||
@@ -386,21 +465,18 @@ invoke<Draft>("clip_draft").then(value => {
   error.textContent = String(e);
 });
 
-function suggestMetadata(text:string):Promise<{title:string;tags:string[]}> {
+function suggestMetadata(text:string,prefs:OrganizeOptions):Promise<ReturnType<typeof parseMetadata>> {
   return new Promise((resolve,reject)=>{
     let output="";
     aiChat([
-      {role:"system",content:metadataPrompt()},
+      {role:"system",content:metadataPrompt(prefs)},
       {role:"user",content:Array.from(text).slice(0,16000).join("")}
     ],null,{
       onDelta:s=>{output+=s;},
       onError:reject,
       onDone(){
-        try{
-          const obj=JSON.parse(output.trim().replace(/^`{3}(?:json)?|`{3}$/gi,""));
-          if(typeof obj.title !== "string" || !obj.title.trim()) throw Error();
-          resolve({title:obj.title.trim().slice(0,200),tags:keyTags(obj.tags)});
-        }catch{reject("未能识别模型返回的标题和标签，请重试。");}
+        try{resolve(parseMetadata(output,text,prefs));}
+        catch{reject("未能识别模型返回的整理结果，请重试。");}
       }
     });
   });

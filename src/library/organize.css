@@ -1,0 +1,17 @@
+#suggestion{width:min(620px,92vw);max-height:90vh}
+#suggestion .proposal{max-height:52vh;overflow:auto}
+#suggestion .proposal p{white-space:pre-wrap}
+#suggestion .aiChoices{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:10px 0}
+#suggestion label{display:flex;align-items:center;gap:6px;cursor:pointer}
+#suggestion input[type=checkbox]{flex:none;width:15px;height:15px;padding:0;margin:0;accent-color:var(--accent)}
+#suggestion .aiReview{padding:10px 0;border-top:1px solid var(--line)}
+#suggestion details{margin-left:21px}
+#suggestion summary{cursor:pointer;color:var(--accent);font-size:13px}
+#suggestion footer{margin-top:16px}
+
+#suggestion:has(.aiCompare){width:min(900px,92vw)}
+#suggestion .aiCompare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#suggestion .aiCompare>div{padding:12px;background:var(--side);border-radius:9px}
+#suggestion .aiCompare p{margin:6px 0 0}
+#suggestion .aiWarning{margin:0;color:var(--sec);font-size:13px}
+@media(max-width:640px){#suggestion .aiCompare{grid-template-columns:1fr}}

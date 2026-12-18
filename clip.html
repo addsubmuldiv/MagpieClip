@@ -12,12 +12,15 @@
       <select id="templates" aria-label="采集模板"></select>
       <button type="button" id="customize">编辑模板</button></header>
     <div id="ai">
-      <button type="button" id="suggest" title="将摘录正文发送至设置中的默认模型">✦ 生成标题和标签</button>
+      <button type="button" id="suggest" title="将摘录正文发送至设置中的默认模型">✦ AI 整理</button>
+      <button type="button" id="polish" title="仅本次请求润色正文，预览后再应用">润色</button>
+      <button type="button" id="organizeOptions">整理选项</button>
       <button type="button" id="settings">AI 设置</button>
-      <label class="auto" title="开启时将当前正文及后续快捷摘录的前 16,000 个字符发送给默认模型，生成标题和最多 3 个关键词。恢复草稿不会自动发送。"><input type="checkbox" id="automatic">自动发送正文生成</label>
+      <label class="auto" title="开启时将当前正文及后续快捷摘录的前 16,000 个字符发送给默认模型，按整理选项生成标题、标签、摘要和标注。恢复草稿不会自动发送。"><input type="checkbox" id="automatic">自动发送正文生成</label>
       <small id="feedback" role="status"></small>
     </div>
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
+    <label id="summaryRow" hidden>AI 摘要<textarea id="summary" rows="2" placeholder="可编辑，清空后不保存摘要"></textarea></label>
     <section>
       <div><label for="body">摘录内容</label><input hidden type="file" multiple id="image" accept="image/png,image/jpeg">
         <button type="button" id="choose">添加图片</button><button type="button" id="toggle" hidden>使用原文</button></div>
@@ -33,6 +36,7 @@
       <div id="linked" hidden>
         <small id="linkedTitle"></small><button type="button" id="unlink">解除关联</button>
       </div>
+      <button type="button" id="revertMarks" hidden>撤销正文整理</button>
       <textarea id="body" placeholder="可粘贴图片、文本、Markdown 或网页内容"></textarea>
     </section>
     <label>来源<input id="source" placeholder="网页链接、论文或书名"></label>
@@ -41,8 +45,16 @@
     <small id="duplicate" role="status"></small>
     <small id="folder"></small>
     <small role="alert" id="error"></small>
-    <footer><small id="draftState" role="status"></small><button type="button" id="cancel">关闭</button><button type="submit" disabled>保存　Ctrl + Enter</button></footer>
+    <footer><small id="draftState" role="status"></small><button type="button" id="cancel">关闭</button><button type="submit" disabled>保存　Ctrl + Enter</button><button type="submit" id="saveResearch" title="保存并查看归属课题、原文证据和跨课题启发">保存并研究</button></footer>
   </form>
+  <dialog id="polishPreview" aria-label="润色预览">
+    <form method="dialog">
+      <strong>润色预览</strong>
+      <label>当前正文<textarea id="polishBefore" readonly rows="6"></textarea></label>
+      <label>润色建议<textarea id="polishAfter" readonly rows="6"></textarea></label>
+      <footer><button type="submit" value="cancel" autofocus>保留原文</button><button type="submit" value="apply">应用润色</button></footer>
+    </form>
+  </dialog>
   <dialog id="editor">
     <form method="dialog">
       <strong>采集模板</strong>

@@ -1,3 +1,4 @@
+import {withSummary,withoutSummary} from "../shared/summary.js";
 export const key = s => s.normalize("NFKC").toLowerCase();
 export const split = s => [...new Map(s.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "")).filter(Boolean).map(x => [key(x), x])).values()];
 
@@ -8,7 +9,11 @@ function parts(raw) {
   const nl = text.match(/\r?\n/)?.[0] || "\n";
   const head = /^---\r?\n([\s\S]*?)^---(?:\r?\n|$)/m.exec(text);
   const header = head?.index === 0 ? head[0] : "";
-  const rest = text.slice(header.length);
+  const original = text.slice(header.length);
+  const position = /^summaryPosition: "bottom"\r?$/m.test(header)?"bottom":"top";
+  let summary="";
+  try { const value=JSON.parse(/^summary: (.+)$/m.exec(header)?.[1]||'""');if(typeof value==="string")summary=value; } catch {}
+  const rest = withoutSummary(original,summary,"top",nl);
   const sections = /^((?:\r?\n)*)(?:## 我的想法\r?\n(?:\r?\n)?([\s\S]*?)\r?\n(?:\r?\n)?)?## 摘录(?:\r?\n(?:\r?\n)?|$)/.exec(rest);
   const textBody = rest.slice(sections?.[0].length || 0);
   // 只识别末尾连续的托管附件。路径永远不传给后端，编辑时逐字保留整个后缀。
@@ -24,14 +29,16 @@ function parts(raw) {
   }
   let body = textBody;
   if (files.length) body = lines.slice(0,end).join("\n").replace(/\r$/, "");
-  return {bom, nl, header, rest, sections, body, files:files.reverse(), suffix:textBody.slice(body.length)};
+  const suffix=textBody.slice(body.length);
+  const clean=position==="bottom"?withoutSummary(body,summary,position,nl):body;
+  return {bom,nl,header,rest,sections,body:clean,files:files.reverse(),suffix,position,managed:rest!==original||body!==clean};
 }
 const normalize = text => text.replace(/\r\n/g, "\n");
 export function parse(row) {
-  const {header, body, sections, files} = parts(row.raw);
+  const {header, body, sections, files,position} = parts(row.raw);
   const meta = {};
   for (const line of header.split(/\r?\n/)) {
-    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieDocument):\s*(.*)$/.exec(line);
+    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieId|magpieOriginal|magpieDocument):\s*(.*)$/.exec(line);
     if (m) try { meta[m[1]] = JSON.parse(m[2]); } catch { meta[m[1]] = m[2]; }
   }
   const title = String(meta.title || body.trim().split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 90) || row.name.slice(row.name.indexOf(":") + 1));
@@ -44,16 +51,17 @@ export function parse(row) {
   const search = key([title, body, thought, source, app, summary, folder, ...tags].join("\n"));
   const images = files;
   if(typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)) images.unshift(meta.image);
-  return {...row, created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
-    images, image:images[0] || "",
+  return {...row, magpieId:typeof meta.magpieId==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/.test(meta.magpieId)?meta.magpieId:"",
+    magpieOriginal:typeof meta.magpieOriginal==="string"?meta.magpieOriginal:"", created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
+    summaryPosition:position, images, image:images[0] || "",
     later:meta.later === true, read:meta.read === true,
     favorite:meta.favorite === true, pinned:meta.pinned === true};
 }
 
 export function patchNote(note, changes) {
-  const {bom, nl, header, rest, sections, body, suffix} = parts(note.raw);
+  const {bom, nl, header, rest, sections, body, suffix,managed} = parts(note.raw);
   let head = header;
-  for (const field of ["title", "source", "summary", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument"]) {
+  for (const field of ["title", "source", "summary", "summaryPosition", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument"]) {
     if (!(field in changes) || JSON.stringify(changes[field]) === JSON.stringify(note[field])) continue;
     if (!head && /^---\r?\n/.test(rest)) throw Error("属性区未闭合，请先检查原文。");
     if (!head) head = "---" + nl + "---" + nl;
@@ -76,7 +84,10 @@ export function patchNote(note, changes) {
     if (/^## 摘录\s*$/m.test(changes.thought)) throw Error("想法中不能单独使用“## 摘录”作为标题。");
     prefix = (sections?.[1] || "") + (changes.thought ? "## 我的想法" + nl + nl + format(changes.thought) + nl + nl : "") + "## 摘录" + nl + nl;
   }
-  return bom + head + prefix + next + (next && suffix.startsWith("!") ? nl + nl : "") + suffix;
+  const content=bom+head+prefix+next;
+  const marked=managed||"summary" in changes||"summaryPosition" in changes
+    ?withSummary(content,changes.summary??note.summary,changes.summaryPosition??note.summaryPosition):content;
+  return marked+(next && suffix.startsWith("!") ? nl + nl : "")+suffix;
 }
 
 // 仅折叠两个位置中路径和版本均一致的副本。文件夹视图仍可访问每一份文件。

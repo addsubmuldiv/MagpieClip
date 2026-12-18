@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod batch;
+pub mod research;
 pub(super) mod status;
 pub mod sync;
 use super::local;
@@ -481,10 +482,14 @@ pub async fn load_library(app: AppHandle, window: WebviewWindow) -> Result<Listi
         errors: vec![],
     };
     let mut nas_state = "disabled";
+    let mut complete_roots = Vec::new();
     for &nas in loc.order() {
         out.folders.push(key(nas, ""));
         let before = (out.errors.len(), out.skipped);
         let reachable = scan(&loc, nas, &mut out).await;
+        if reachable && before == (out.errors.len(), out.skipped) {
+            complete_roots.push(if nas { "nas" } else { "local" });
+        }
         if nas {
             let denied = out.errors[before.0..]
                 .iter()
@@ -524,6 +529,7 @@ pub async fn load_library(app: AppHandle, window: WebviewWindow) -> Result<Listi
         return Err("正在重新读取知识库".into());
     }
     store.finish_read(&loc, nas_state, &mut out);
+    out.status["completeRoots"] = serde_json::json!(complete_roots);
     Ok(out)
 }
 

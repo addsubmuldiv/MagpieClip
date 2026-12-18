@@ -1,3 +1,4 @@
+import {withSummary} from "../shared/summary.js";
 // 不挂载外部 HTML。只读惰性模板里的文本、结构和 HTTP(S) 链接。
 export function webSource(raw?: string | null): string {
   const value = raw?.trim();
@@ -57,11 +58,15 @@ export function convert(raw: string) {
 }
 
 export function formatNote(data: {
-  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string; images?: string[]; magpieDocument?: {name:string;title:string;created:string};
+  title: string; body: string; source: string; tags: string; note: string; app: string; magpieId?:string; magpieOriginal?:string; summary?: string; summaryPosition?: "top"|"bottom"; image?: string; images?: string[]; magpieDocument?: {name:string;title:string;created:string};
 }) {
   if (!data.body.trim() && !data.image && !data.images?.length) throw new Error("请填写摘录内容");
   const meta = {
+    magpieId:data.magpieId,
+    magpieOriginal:data.magpieOriginal,
     title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80) || "图片摘录",
+    summary: data.summary?.trim() || undefined,
+    summaryPosition: data.summary?.trim() ? data.summaryPosition || "top" : undefined,
     image: data.images?.length ? undefined : data.image || undefined,
     images: data.images?.length ? data.images : undefined,
     magpieDocument: data.image || data.images?.length ? data.magpieDocument : undefined,
@@ -72,7 +77,8 @@ export function formatNote(data: {
   };
   const yaml = Object.entries(meta).filter(([,v]) => v !== undefined).map(([k,v]) => k+": "+JSON.stringify(v)).join("\n");
   const note = data.note.trim();
-  return "---\n"+yaml+"\n---\n\n"+(note ? "## 我的想法\n\n"+note+"\n\n" : "")+"## 摘录\n\n"+data.body+"\n";
+  const raw="---\n"+yaml+"\n---\n\n"+(note ? "## 我的想法\n\n"+note+"\n\n" : "")+"## 摘录\n\n"+data.body+"\n";
+  return meta.summary ? withSummary(raw,meta.summary,data.summaryPosition || "top") : raw;
 }
 
 export interface ClipTemplate {

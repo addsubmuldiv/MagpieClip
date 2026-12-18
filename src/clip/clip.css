@@ -57,3 +57,7 @@ dialog form { min-height:auto; }
 #deleteTemplate, #templateError { color:light-dark(#bd323b,#ff8585); }
 #draftState{margin-right:auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
 footer button{flex-shrink:0}
+#saveResearch{background:var(--soft);color:var(--strong);border:1px solid var(--accent)}
+@media(max-width:460px){form>footer{gap:5px;flex-wrap:wrap}form>footer button{padding:6px 8px}}
+#revertMarks { align-self:flex-start; padding:2px 0; font-size:12px; }
+#summary { font-size:13px; }

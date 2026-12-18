@@ -1,0 +1,28 @@
+#researchTopics:empty,.researchPanel:empty{display:none}
+#researchTopics button{width:100%;padding:4px 9px 4px 32px;font-size:12px;color:var(--sec);text-align:left;overflow-wrap:anywhere}
+#researchTopics button small{padding-left:5px}
+.researchDialog{width:min(680px,94vw);max-height:90vh;padding:20px;overflow:hidden}
+.researchDialog header{margin:0 0 10px}
+.researchDialog h2{font-size:18px;margin:0}
+.researchContent{max-height:calc(88vh - 90px);overflow:auto;padding:0 6px;overflow-wrap:anywhere}
+.researchBar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:6px 0}
+.researchBar .active,.researchChip{background:var(--accent-soft);color:var(--accent)}
+.researchContent button,.researchPanel button{font-size:13px}
+.researchContent label{display:block;margin:12px 0}
+.researchContent input:not([type=checkbox]),.researchContent textarea{display:block;width:100%;margin-top:4px}
+.researchContent input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--accent)}
+.researchContent footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.researchContent pre{white-space:pre-wrap;word-break:break-word;font:inherit}
+.topicCard{padding:12px 14px;margin:12px 0;background:var(--side);border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.topicCard .researchBar{margin:0}
+.topicCard .topicName{font-weight:600;font-size:15px;color:var(--accent);padding:3px 0;margin-right:auto;display:block}
+.topicCard p{margin:5px 0}
+.researchPanel{font-size:13px;line-height:1.65;margin:12px 0}
+.researchPanel button{padding:3px 8px}
+.researchPanel summary{cursor:pointer;color:var(--accent);padding:4px 0}
+.researchPanel blockquote{padding:6px 12px;border-left:2px solid var(--accent);margin:7px 0;white-space:pre-wrap}
+.wikiPage{line-height:1.8}
+.wikiPage a{color:var(--accent);cursor:pointer}
+.wikiPage h1{font-size:22px}
+.wikiPage h2{font-size:16px;margin-top:18px}
+.wikiPage li{margin-bottom:5px}
