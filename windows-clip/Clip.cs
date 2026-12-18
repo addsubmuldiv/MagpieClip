@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 
-class Clip : ApplicationContext {
+partial class Clip : ApplicationContext {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -151,8 +151,9 @@ class Clip : ApplicationContext {
         Directory.CreateDirectory(config);
         if(File.Exists(location)) folder=File.ReadAllText(location);
         tray.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        tray.Text="拾趣 · 快捷摘录 (Alt + Q)";
+        tray.Text="拾趣 · 双击打开知识库 | Alt + Q 摘录";
         var menu=new ContextMenuStrip();
+        menu.Items.Add("打开知识库",null,(s,e)=>Browse());
         menu.Items.Add("AI 设置…",null,(s,e)=>ConfigureAi());
         menu.Items.Add("新建摘录     Alt + Q",null,(s,e)=>Open(false));
         menu.Items.Add("打开摘录目录",null,(s,e)=>{
@@ -163,17 +164,17 @@ class Clip : ApplicationContext {
             if(current!=null){current.Activate();return;}
             using(var dialog=new FolderBrowserDialog {Description="选择存放 Markdown 摘录的文件夹", SelectedPath=folder}) {
                 if(dialog.ShowDialog()!=DialogResult.OK) return;
-                try { File.WriteAllText(location,dialog.SelectedPath); folder=dialog.SelectedPath; }
+                try { File.WriteAllText(location,dialog.SelectedPath); folder=dialog.SelectedPath; RefreshLibrary(); }
                 catch(Exception ex){MessageBox.Show(ex.Message);}
             }
         });
         menu.Items.Add("退出",null,(s,e)=>ExitThread());
         tray.ContextMenuStrip=menu;
-        tray.DoubleClick+=(s,e)=>Open(false);
+        tray.DoubleClick+=(s,e)=>Browse();
         tray.Visible=true;
         key.Press=()=>Open(true);
         if(!RegisterHotKey(key.Handle,1,0x4001,0x51)) MessageBox.Show("Alt + Q 已被占用。可双击托盘图标新建摘录。","拾趣");
-        else Tip("选中文字后按 Alt + Q。右键托盘图标可选择保存目录。");
+        else Tip("双击托盘图标打开知识库，按 Alt + Q 摘录。");
     }
     protected override void ExitThreadCore() {
         UnregisterHotKey(key.Handle,1);
@@ -253,6 +254,7 @@ class Clip : ApplicationContext {
                         WriteNote(d.folder,request.content);
                         saved=true;
                         reply(true,null);
+                        RefreshLibrary();
                         Tip("已保存到 "+d.folder);
                     }
                 } catch(Exception) {reply(null,"操作失败，请检查设置或保存目录。");}
@@ -274,11 +276,13 @@ class Clip : ApplicationContext {
         System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         bool fresh;
         using(var single=new System.Threading.Mutex(true,@"Local\MagpieQuickClip",out fresh)) {
-            if(!fresh){MessageBox.Show("拾趣已在运行，按 Alt + Q 摘录。");return 0;}
+            if(!fresh){MessageBox.Show("拾趣已在运行，双击托盘图标打开知识库。");return 0;}
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             SynchronizationContextInit();
-            Application.Run(new Clip());
+            var clip=new Clip();
+            if(Array.IndexOf(args,"--library")>=0) clip.Browse();
+            Application.Run(clip);
         }
         return 0;
     }

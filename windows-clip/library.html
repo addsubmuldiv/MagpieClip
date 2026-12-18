@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>拾趣 · 知识库</title><style>/*style*/</style></head>
+<body>
+<nav>
+  <header><b><span class="logo">拾</span>知识库</b><button id="reload" title="重新读取目录" aria-label="刷新">↻</button></header>
+  <button id="all">全部摘录 <small></small></button>
+  <button id="none">未分类 <small></small></button>
+  <section>标签 <button id="manage">管理</button></section>
+  <div id="filters"></div>
+  <button id="new">＋ 新建摘录</button>
+</nav>
+<main>
+  <div class="search"><input id="query" type="search" placeholder="搜索正文、标题、来源、标签…" aria-label="搜索知识库"></div>
+  <section><span id="stats"></span><button id="order">最新优先 ↓</button></section>
+  <div id="list"></div>
+  <small id="location"></small>
+</main>
+<article id="view"></article>
+<dialog id="editor"><form>
+  <h2 id="heading"></h2>
+  <p id="hint"></p><input id="labels" list="choices" autocomplete="off" aria-label="编辑标签"><datalist id="choices"></datalist>
+  <div id="existing"></div>
+  <footer><button type="button" id="remove">移除标签</button><button type="button" id="cancel">取消</button><button id="apply" type="submit">保存</button></footer>
+</form></dialog>
+<div role="status" id="message" hidden></div>
+<script>/*script*/</script></body></html>

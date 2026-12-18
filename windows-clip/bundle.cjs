@@ -25,3 +25,8 @@ const html = read("clip.html")
  .replace(/<script .*?<\/script>/,()=>"<script>"+js+"</script>")
  .replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`);
 fs.writeFileSync(process.argv[3]+"/clip.html",html);
+const reader = esbuild.buildSync({entryPoints:["windows-clip/library.js"],bundle:true,write:false,format:"iife",target:"es2021",minify:true}).outputFiles[0].text;
+const library = read("windows-clip/library.html")
+  .replace("/*style*/",()=>read("windows-clip/library.css"))
+  .replace("/*script*/",()=>reader);
+fs.writeFileSync(process.argv[3]+"/library.html",library);
