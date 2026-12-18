@@ -10,6 +10,8 @@ default-run = "magpieclip"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# 摘录文件名、知识库时间戳和本地日期运算。
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 quick-xml = "0.41"
 percent-encoding = "2"
 tempfile = "3"
@@ -58,9 +60,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 rqrr = "0.10.1"
 
 # 非 macOS 日期实体：本地规则层（正则 + 本地时区日历运算）。
-# macOS 走 NSDataDetector，零日期依赖；两端同一 DateHit 契约
+# macOS 日期识别走 NSDataDetector；两端同一 DateHit 契约
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 regex = "1"
 
 # macOS 专属 FFI：objc2 系与 CF 桥接（使用点全部 cfg(target_os = "macos") 门控，
