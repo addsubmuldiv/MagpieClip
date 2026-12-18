@@ -53,6 +53,7 @@ a:hover{text-decoration:underline}
 .read{border-top:1px solid var(--line);padding-top:16px;font-size:16px;line-height:1.95}
 .read h2{font-size:18px;margin:22px 0 7px}
 .read p{margin:8px 0 18px}
+#view .read:empty{display:none}
 blockquote,.thought{margin:12px 0;padding:12px 18px;border-left:3px solid var(--accent);background:var(--side)}
 .thought{border-radius:0 8px 8px 0;font-size:15px}
 .thought>:last-child{margin-bottom:0}

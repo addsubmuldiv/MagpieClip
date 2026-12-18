@@ -25,6 +25,58 @@ type StorageInfo = {
 const size = (n: number) => n < 1024 ? n + " B" :
   n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : (n / 1048576).toFixed(1) + " MiB";
 
+function paired(user: string) { return /^mc1_[\w-]{32}$/.test(user); }
+function pairingAddress(value: string) {
+  try {
+    if (!value.startsWith("mc1.") || value.length > 4096) return "";
+    const ticket = JSON.parse(atob(value.slice(4).replaceAll("-", "+").replaceAll("_", "/")));
+    const url = new URL(ticket.address);
+    return url.protocol === "https:" && !url.username && !url.password && url.pathname === "/library/" &&
+      !url.search && !url.hash ? url.href : "";
+  } catch { return ""; }
+}
+const taskText = { pending:"排队中", running:"分析中", budget:"已达每日限额", failed:"请求失败",
+  uncertain:"费用待核对，重试可能再次计费", cancelled:"已取消", done:"已完成" };
+type TaskReport = { paused: boolean; model: boolean; index: string;
+  jobs:{id:string;path:string;status:keyof typeof taskText}[] };
+
+function ServerTasks({identity}: {identity:string}) {
+  const [report,setReport]=useState<TaskReport>();
+  const [message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [retry,setRetry]=useState("");
+  async function run(action="list",id?:string) {
+    setBusy(true);
+    setMessage("");
+    try { setReport(await invoke<TaskReport>("service_tasks",{identity,action,id})); }
+    catch (e) { setMessage(String(e)); }
+    finally { setBusy(false); }
+  }
+  useEffect(()=>{void run();},[identity]);
+  return <div className="card">
+    <div className="row-between">
+      <span className="row-title">共享库后台任务</span>
+      <button type="button" className="btn sm" disabled={busy} onClick={()=>void run()}>刷新</button>
+    </div>
+    {message && <p role="alert" className="row-sub bad">{message}</p>}
+    {report && <>
+      <div className="row-between sep">
+        <span className="row-sub">{report.paused?"已暂停接收新任务":report.index==="ready"?"知识索引已就绪":report.index==="failed"?"索引更新失败，请检查服务":"正在更新索引"}
+          {report.model?" · 已配置研究模型":" · 仅使用本地规则"}</span>
+        <button className="btn sm" type="button" disabled={busy} onClick={()=>void run(report.paused?"resume":"pause")}>{report.paused?"继续整理":"暂停整理"}</button>
+      </div>
+      {report.jobs.slice().reverse().map(j=><div key={j.id} className="row-between sep">
+        <span className="row-sub" style={{overflowWrap:"anywhere"}}>{j.path} · {taskText[j.status]}</span>
+        {j.status!=="done" && (["running","pending"].includes(j.status)?
+          <button type="button" className="btn sm" disabled={busy} onClick={()=>void run("cancel",j.id)}>取消</button>:
+          <button type="button" className="btn sm" disabled={busy} onClick={()=>j.status==="uncertain"?setRetry(j.id):void run("retry",j.id)}>重试</button>)}
+      </div>)}
+    </>}
+    {retry && <Confirm title="再次请求分析？" text="上次请求可能已计费。核对用量后再决定是否重试。" confirmLabel="继续重试"
+      onCancel={()=>setRetry("")} onConfirm={()=>{void run("retry",retry);setRetry("");}} />}
+  </div>;
+}
+
 export default function StoragePage() {
   const [saved, setSaved] = useState<StorageInfo>();
   const [prefs, setPrefs] = useState<Preferences>();
@@ -33,6 +85,7 @@ export default function StoragePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [service, setService] = useState(false);
 
   async function reload() {
     setError("");
@@ -40,6 +93,7 @@ export default function StoragePage() {
       const info = await invoke<StorageInfo>("storage_info");
       setSaved(info);
       setPrefs(info.prefs);
+      setService(paired(info.prefs.user));
       setPassword("");
     } catch (e) {
       setError(String(e));
@@ -56,6 +110,7 @@ export default function StoragePage() {
 
   const dual = prefs.mode.endsWith("First");
   const remote = prefs.mode !== "local";
+  const pairing = remote && service && !paired(prefs.user);
   const same = saved.prefs.address === prefs.address.trim() && saved.prefs.user === prefs.user.trim();
   const cached = !!saved.cachedAt || saved.prefs.offline_cache;
   const patch = (changes: Partial<Preferences>) => {
@@ -81,9 +136,11 @@ export default function StoragePage() {
       if (clear) {
         await invoke("clear_offline_cache", { identity: saved.identity });
       } else {
+        if (pairing && !pairingAddress(password)) throw Error("请粘贴 NAS 生成的完整配对码。");
         await invoke("configure_storage", {
           prefs: {
-            ...prefs, address: prefs.address.trim(), user: prefs.user.trim(),
+            ...prefs, address: pairing ? pairingAddress(password) : prefs.address.trim(),
+            user: pairing ? "@pair" : prefs.user.trim(),
             offline_cache: prefs.mode === "nas" && prefs.offline_cache,
             sync_minutes: dual ? prefs.sync_minutes : 0,
           },
@@ -120,7 +177,32 @@ export default function StoragePage() {
           </div>}
           <div className="row-sub">新摘录按此顺序保存。已打开的摘录窗口沿用原来的位置。</div>
         </div>
-        {remote && <div className="card nas-fields">
+        {remote && <div className="card">
+          <label className="row-between"><span className="row-title">连接方式</span>
+            <select className="model-choice" value={service?"service":"webdav"} onChange={e=>{
+              const useService=e.target.value==="service";
+              setPassword("");setService(useService);
+              patch(useService===paired(saved.prefs.user)?{address:saved.prefs.address,user:saved.prefs.user}:
+                {address:"",user:"",offline_cache:false,sync_minutes:0});
+            }}>
+              <option value="webdav">WebDAV 文件夹</option>
+              <option value="service">MagpieClip 知识服务</option>
+            </select>
+          </label>
+          {service && (pairing ? <>
+            <label className="field wide"><span>一次性配对码</span>
+              <input type="password" autoComplete="off" required value={password} placeholder="粘贴你在 NAS 上生成的配对码"
+                onChange={e=>{setPassword(e.target.value.trim());setError("");}} />
+            </label>
+            <div className="row-sub">{pairingAddress(password)||"配对码 5 分钟内有效。请核对地址，只使用自己 NAS 上生成的配对码。"}</div>
+          </> : <div className="row-between sep">
+            <div className="row-sub">{prefs.address} · 已配对</div>
+            <button type="button" className="btn sm" onClick={()=>{setPassword("");patch({address:"",user:"",offline_cache:false,sync_minutes:0});}}>重新配对</button>
+          </div>)}
+          {service && <div className="row-sub">共享库由 NAS 整理，设备凭据保存在系统凭据库中。配对不会自动迁移已有本地资料。</div>}
+        </div>}
+        {remote && service && same && !pairing && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
+        {remote && !service && <div className="card nas-fields">
           <label className="field wide"><span>NAS 文件夹地址</span>
             <input type="url" required placeholder="https://nas.example.com:5006/Notes/Clips/" value={prefs.address}
               onChange={e => { setPassword(""); patch({ address: e.target.value, offline_cache: false }); }} />

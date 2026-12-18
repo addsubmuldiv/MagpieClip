@@ -1,5 +1,6 @@
 // 导航采用同一套线宽和当前文字颜色，按钮文字保留给辅助功能。
 const paths={
+  feed:"M3 12h4l3-8 4 16 3-8h4",
   all:"M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3Z M12 6v15",
   drafts:"M13 4H4v16h16v-8 M11 11l8-8 2 2-8 8-3 1z",
   pin:"M15 3l6 6-3 1-4 5v4l-9-9h4l5-4z M9 15l-6 6",
@@ -22,7 +23,7 @@ export function icon(name,size=16){
   path.setAttribute("d",paths[name]);svg.append(path);return svg;
 }
 export function decorate(){
-  for(const id of ["all","pictures","drafts","favorites","later","trash","settings","new","reload"]){
+  for(const id of ["all","feed","pictures","drafts","favorites","later","trash","settings","new","reload"]){
     const b=document.getElementById(id);
     if(id==="reload")b.replaceChildren();
     b.prepend(icon(id));

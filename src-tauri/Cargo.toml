@@ -24,7 +24,7 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", features = ["stream", "json"] }
+reqwest = { version = "0.12", features = ["stream", "json", "rustls-tls-manual-roots"] }
 futures-util = "0.3"
 base64 = "0.22"
 # 朗读音色包（tar.bz2）解压：Rust 侧实现，不依赖用户系统的解压命令
@@ -67,6 +67,7 @@ regex = "1"
 # macOS 专属 FFI：objc2 系与 CF 桥接（使用点全部 cfg(target_os = "macos") 门控，
 # 非 macOS 构建不编译这些 crate——误用面与编译体积双降）
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
 core-foundation = "0.10"
 objc2 = "0.6"
 block2 = "0.6"
@@ -94,6 +95,7 @@ objc2-vision = { version = "0.3", features = [
 # Windows 专属：划词捕获（WH_MOUSE_LL + UIA）、OCR 截屏（GDI BitBlt）、
 # Windows.Media.Ocr 识别、不抢焦点/圆角等窗口细节
 [target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
 # WinRT 异步对象（IAsyncOperation/CompletedHandler）0.62 起在 windows-future
 windows-future = "0.3"
 windows = { version = "0.62", features = [

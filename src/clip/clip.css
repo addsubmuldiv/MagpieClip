@@ -26,7 +26,7 @@ button[type=submit] { background: var(--accent); color: white; }
 button:disabled { opacity: .55; cursor: default; }
 #error { color: light-dark(#e5484d,#ff6b61); white-space: normal; }
 #error:empty { display: none; }
-#ai:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+#ai { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
 #ai button { font-size:13px; padding:5px 8px; }
 #suggest { background:var(--soft); font-weight:600; }
 #feedback:not(:empty) { flex-basis:100%; white-space:normal; }
@@ -59,3 +59,16 @@ footer button{flex-shrink:0}
 @media(max-width:460px){form>footer{gap:5px;flex-wrap:wrap}form>footer button{padding:6px 8px}}
 #revertMarks { align-self:flex-start; padding:2px 0; font-size:12px; }
 #summary { font-size:13px; }
+header { flex-wrap:wrap; }
+#heading { white-space:nowrap; }
+header button { padding:6px 8px; }
+#more { background:var(--soft); }
+.compact > label, .compact :is(#templates,#customize,#saveResearch,#ai) { display:none; }
+.compact #body { order:-1; font-size:16px; padding:14px; line-height:1.65; }
+.compact #bodyLabel { position:absolute; width:1px; height:1px; overflow:hidden; }
+.compact #choose { margin:0; padding-left:0; }
+#afterSave:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+#reviewPolicy { font-size:13px; padding:4px 0; }
+#afterSave label { margin-left:auto; font-weight:normal; }
+#skipAI { display:inline; width:auto; margin:0 5px 0 0; vertical-align:middle; accent-color:var(--accent); }
+#sendScope { flex-basis:100%; white-space:normal; }

@@ -10,6 +10,7 @@ mod floating;
 mod i18n;
 mod obsidian;
 mod quick_clip;
+mod online;
 mod clip_scheduler;
 mod library_ai;
 mod ocr;
@@ -845,6 +846,11 @@ fn main() {
             quick_clip::library::sync::restore_version,
             quick_clip::clip_image_ocr,
             quick_clip::locations::storage_info,
+            online::search_work,
+            online::cancel_search,
+            quick_clip::library::resume_research,
+            quick_clip::service::service_tasks,
+            quick_clip::service::service_analyze,
             quick_clip::locations::choose_folder,
             quick_clip::locations::configure_storage,
             quick_clip::new_clip,

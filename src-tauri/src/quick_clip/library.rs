@@ -9,29 +9,45 @@ use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use status::check_writable;
-use std::{
-    fs,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::fs;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub fn show(app: &AppHandle) {
-    static OPENING: AtomicBool = AtomicBool::new(false);
-    if OPENING.swap(true, Ordering::AcqRel) {
-        return;
+    open(app, true)
+}
+
+pub(super) fn background(app: &AppHandle) {
+    open(app, false)
+}
+
+#[tauri::command]
+pub fn resume_research(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    super::locations::check_settings(&window)?;
+    if app.get_webview_window("library").is_none() {
+        background(&app);
     }
+    Ok(())
+}
+
+// 后台建窗期间仍要接收用户主动打开的请求，不能让隐藏窗口吞掉前台操作。
+fn open(app: &AppHandle, visible: bool) {
+    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let app = app.clone();
     std::thread::spawn(move || {
+        let Ok(_lock) = OPENING.lock() else { return };
         let Some(_opening) = super::drafts::opening(&app) else {
-            OPENING.store(false, Ordering::Release);
             return;
         };
         if let Some(w) = app.get_webview_window("library") {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
+            if visible {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
             let _ = w.emit("clips-changed", ());
         } else if WebviewWindowBuilder::new(&app, "library", WebviewUrl::App("library.html".into()))
+            .visible(visible)
+            .focused(visible)
             .title("MagpieClip · 知识库")
             .inner_size(1120., 760.)
             .min_inner_size(780., 500.)
@@ -41,7 +57,6 @@ pub fn show(app: &AppHandle) {
         {
             crate::toast::show_toast(&app, "无法打开知识库", "err");
         }
-        OPENING.store(false, Ordering::Release);
     });
 }
 const TRASH: &str = ".magpieclip-trash";
@@ -874,7 +889,11 @@ pub async fn update_tags(
     apply(&loc, "edit", items, "", None).await.map(|_| ())
 }
 
-pub(super) async fn save_in(loc: &Locations, target: &str, body: &str) -> Result<String, String> {
+#[cfg(test)]
+async fn save_in(loc: &Locations, target: &str, body: &str) -> Result<String, String> {
+    save_at(loc, target, body, (false, false)).await
+}
+pub(super) async fn save_at(loc: &Locations, target: &str, body: &str, allow:(bool,bool)) -> Result<String, String> {
     let _guard = WRITES.lock().await;
     let (nas, path) = folder(loc, target)?;
     if path.is_empty() {
@@ -885,9 +904,15 @@ pub(super) async fn save_in(loc: &Locations, target: &str, body: &str) -> Result
         chrono::Local::now().format("%Y%m%d-%H%M%S"),
         uuid::Uuid::new_v4()
     );
+    let name = if nas { super::service::filename(loc.remote()?,body).unwrap_or(name) } else { name };
     let file = join(path, &name);
     let content = attachments::externalize(loc, nas, &file, body).await?;
-    create(loc, nas, &file, &content).await?;
+    if nas && loc.remote()?.is_service() {
+        if content.len()>MAX_BYTES{return Err("单条摘录不能超过 4 MB".into())}
+        loc.remote()?.put_clip(&file,&content,allow).await?;
+    } else {
+        create(loc, nas, &file, &content).await?;
+    }
     Ok(format!("已保存到 {target}"))
 }
 #[cfg(test)]

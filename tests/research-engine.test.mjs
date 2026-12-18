@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parse} from "../src/library/notes.js";
-import {classify,evidence,mergeTopics,related,suggestTopics,wikiPages} from "../src/library/research-engine.js";
+import {citationRows,experimentRecords,graphRows,makeReport,parseReport,reportMarkdown,reportStatus} from "../src/library/research-report.js";
+import {classify,eligibleTopics,evidence,mergeTopics,related,suggestTopics,topicMatcher,wikiPages} from "../src/library/research-engine.js";
 
 const topic=(id,title,terms=[],question="",exclude=[])=>({id,title,terms,question,exclude});
 const topics=[
@@ -64,6 +65,85 @@ test("classification accepts several topics, respects exclusions and token bound
   assert.deepEqual(classify(note("e","Seasonality affects sales growth"),topics),["c"]);
   assert.deepEqual(classify(note("n","Program design"),[topic("ram","RAM")]),[]);
   assert.deepEqual(classify({...n,trash:{}},topics),[]);
+});
+
+test("local research benchmark: spoken ideas, mixed languages, multiple topics and negative controls",t=>{
+  const defs=[
+    topic("a","多智能体协作研究",["任务可拆分性","团队扩展系数","智能体团队"],
+      "增加智能体数量能否稳定提升任务效率？任务可拆分性和协作成本如何影响团队的扩展能力？",["打折"]),
+    topic("b","流水线气泡研究",["流水并行"],"流水线的空闲时间如何影响利用率？"),
+    topic("c","显存不足",["KV 卸载"],"显存溢出怎么办？"),
+    topic("d","缓存复用",["前缀命中率"],"如何避免重复计算？")
+  ];
+  const cases=[
+    ["a","几个 Agent 都等最慢那个"],["a","多派几个 Agent 一起干，光是互相等消息就能把省下的时间吃掉吧？"],
+    ["a","把活拆成几份，让几个 Agent 各跑一份，最后等最慢的那个，会不会反而更慢？"],
+    ["a","智能体团队的分工"],["a","任务可拆分性与协作成本"],["a","多智能体自发协商"],
+    ["a","MULTI-AGENT coordination"],["a","两组 agents 之间如何分工"],["a","团队扩展系数怎么算"],
+    ["b","流水线气泡占比"],["b","流水并行会让设备闲着吗"],["b","pipeline idle time"],
+    ["c","显存不够咋办"],["c","为什么 GPU memory 又 OOM 了"],["c","VRAM 放不下"],
+    ["c","KV 卸载后怎么办"],["d","前缀命中率降了"],["d","cache reuse"],
+    ["d","已经有缓存了，怎么还在重复算"],["ab","多智能体分工和流水并行"],["cd","前缀命中率低还导致显存不足"],
+    ["","增加会议数量能否提升团队效率？"],["","今天买什么菜"],["","普通团队协作可以提高效率"],
+    ["","浏览器的 user agent 怎么看"],["","代理广告打折，智能体团队"],["","空闲时要不要多去运动"],
+    ["","教室不够大"],["","等待晚餐"],["","溢出的牛奶"],["","缓存是什么"],
+    ["","一条跟 AI 研究有关的新想法"],["","流水线"],["","GPU"],["","程序员能否提高工作效率"],["",""]
+  ];
+  const classifyOne=topicMatcher(defs);
+  let correct=0,wrong=0,missed=0,pending=0;
+  const start=performance.now();
+  for(const [expected,body] of cases){
+    const {topicIds,hints}=classifyOne(note("n",body));
+    if(hints.length)pending++;
+    if(topicIds.length){
+      if(topicIds.join("")===expected)correct++;
+      else wrong++;
+    }else if(expected)missed++;
+    if(!expected)assert.deepEqual(topicIds,[],body);
+  }
+  t.diagnostic(JSON.stringify({cases:cases.length,correct,wrong,missed,pending,requests:0,ms:performance.now()-start}));
+  assert.ok(correct>=19&&correct/(correct+wrong)>=0.9);
+  assert.deepEqual(classifyOne(note("n",cases[0][1])).topicIds,["a"]);
+  const uncertain=classifyOne(note("n","一条 AGENT 相关的线索"));
+  assert.equal(uncertain.hints[0].id,"a");
+  const n={...note("n","打折，前缀命中率"),rejected:["c"],hints:uncertain.hints};
+  assert.deepEqual(eligibleTopics(n,defs).map(t=>t.id),["b","d"]);
+});
+
+test("shared summaries, discarded links and duplicate copies cannot become cross-topic evidence",()=>{
+  const a=note("a","几个 Agent 都等最慢那个",[],["a"]);
+  const b=note("b","流水线导致设备空闲。",[],["b"]);
+  const text=note("c","任务分工。",[],["a"]);
+  const rows=related(a,[b,text,{...text,id:"copy",name:"nas:copy.md"},note("x",a.body,[],["a"])],topics);
+  assert.deepEqual(rows.map(r=>r.cross),[false,true]);
+  assert.equal(rows[1].quote,b.body);
+  assert.deepEqual(related({...a,dismissed:["b"]},[b],topics),[]);
+  assert.deepEqual(related(a,[{...b,summary:b.body,body:"一条无关信息"}],topics),[]);
+});
+
+test("report numbers bind to exact versions, hypothesis records and failed experiments",()=>{
+  const a={...note("aa","省略部分。流水线存在空闲。",[],["b"]),version:"v1"};
+  const b={...note("bb","调度产生开销。",[],["a","b"]),version:"v2"};
+  const defs=[{id:"h",text:"任务依赖会阻塞吗？",topics:["b"],sources:[{id:b.id,quote:b.body,version:b.version}],
+    experiments:[{id:"e",title:"测试",reason:"机器不同",metrics:"延迟",result:"超时",comparable:false}]}];
+  const refs=citationRows([a,b],"流水线");
+  assert.equal(refs[0].quote,"流水线存在空闲。");
+  const snapshots=experimentRecords(defs,"b");
+  const rows=parseReport(JSON.stringify([{heading:"局限与未知",text:"待验证",refs:[2,1]}]),refs.length);
+  assert.throws(()=>parseReport(JSON.stringify([{...rows[0],refs:[3]}]),refs.length));
+  assert.throws(()=>parseReport(JSON.stringify([{...rows[0],refs:[]}]),refs.length));
+  const report=makeReport(topics[1],"实验假设",rows,refs,snapshots,"report");
+  assert.deepEqual(report.sources.map(s=>s.id),["bb","aa"]);
+  assert.deepEqual(reportStatus(report,[a,b],snapshots),[]);
+  const stale=reportStatus(report,[a,{...b,version:"v3"}],[]);
+  assert.equal(stale.length,2);
+  const graph=graphRows(topics[1],[a,b],[report],defs);
+  for(const kind of ["共同引用","报告","实验","假设"])assert.ok(graph.some(row=>row.kind===kind));
+  const pages=wikiPages([a,b],topics,[report]);
+  assert.match(pages["topics/b.md"],/机器不同/);
+  assert.doesNotMatch(pages["topics/a.md"],/实验假设/);
+  assert.match(reportMarkdown(report,stale),/待复核/);
+  assert.match(reportMarkdown(report),/不可直接比较/);
 });
 
 test("evidence is a verbatim excerpt, not a summary or personal thought",()=>{

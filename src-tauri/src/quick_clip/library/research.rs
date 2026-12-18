@@ -7,7 +7,9 @@ const ROOT: &str = ".magpieclip-research";
 // 自定义协议 WebView 未提供 SubtleCrypto 时使用同一 SHA-256 算法。
 #[tauri::command]
 pub fn research_digest(window: WebviewWindow, text: String) -> Result<String, String> {
-    check(&window)?;
+    if !window.label().starts_with("quick-clip-") {
+        check(&window)?;
+    }
     Ok(version(&text))
 }
 
@@ -17,7 +19,7 @@ fn path_for(loc: &Locations, nas: bool, file: &str, write: bool) -> Result<Strin
     }
     let (dir, name) = split(file);
     let allowed = match dir {
-        "" => matches!(file, "state.md" | "schema.md" | "index.md" | "log.md"),
+        "" => matches!(file, "state.md" | "schema.md" | "index.md" | "log.md" | "feed.md"),
         "topics" | "concepts" | "originals" => {
             !(write && dir == "originals")
                 && name.strip_suffix(".md").is_some_and(|id| {

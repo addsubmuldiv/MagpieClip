@@ -64,6 +64,60 @@ test("empty library supports new rules and manual assignment survives move, tras
   assert.doesNotMatch(trashed.pages["topics/a.md"],/并行调度/);
   assert.equal((await loadResearch([n],io)).docs[0].id,id);
 });
+
+test("linked images inherit within a root, survive moves, unlink cleanly and keep explicit decisions",async()=>{
+  const io=storage(),empty=await loadResearch([],io);
+  const topic={id:"agent",title:"多智能体",question:"",terms:["Agent"],exclude:[]};
+  const article={...note(),magpieId:"a".repeat(32),created:"2026-01-01",version:"paper"};
+  const image={...note("local:chart.md","fig",""),title:"图",tags:[],images:["attachment"],image:"attachment",
+    magpieDocument:{name:article.name,title:article.title,created:article.created}};
+  await empty.saveRules({format:1,topics:[topic],assign:{}});
+  const first=await loadResearch([article,image],io);
+  await first.publish();
+  assert.deepEqual(first.docs.find(n=>n.image).topicIds,["agent"]);
+  assert.match(first.pages["topics/agent.md"],/1 份资料 · 1 张图/);
+  assert.match(first.pages["topics/agent.md"],/关联图片/);
+  io.writes.length=0;
+  await (await loadResearch([image,article],io)).publish();
+  assert.deepEqual(io.writes,[]);
+  const renamed={...article,name:"local:folder/renamed.md",version:"paper2"};
+  const next=await loadResearch([renamed,image],io);
+  assert.equal(next.docs.find(n=>n.image).sourceId,article.magpieId);
+  assert.deepEqual((await loadResearch([image],io)).docs[0].topicIds,[]);
+  const free={...image,magpieDocument:null,version:"fig2"};
+  assert.deepEqual((await loadResearch([renamed,free],io)).docs.find(n=>n.image).topicIds,[]);
+  await next.saveRules({...next.rules,assign:{fig:[]}});
+  const denied=await loadResearch([renamed,image],io);
+  assert.deepEqual(denied.docs.find(n=>n.image).topicIds,[]);
+  assert.doesNotMatch(denied.pages["topics/agent.md"],/关联图片/);
+  await denied.saveRules({...denied.rules,assign:{fig:["agent"]}});
+  assert.deepEqual((await loadResearch([renamed,free],io)).docs.find(n=>n.image).topicIds,["agent"]);
+});
+
+test("dismissals persist and reviewed versions only expire on changes to the document or topics",async()=>{
+  const io=storage(),n={...note(),title:"资料",tags:[]};
+  const empty=await loadResearch([],io);
+  await empty.saveRules({format:1,topics:[{id:"a",title:"智能体团队",question:"",terms:[],exclude:[]}],assign:{}});
+  const initial=await loadResearch([n],io);
+  assert.equal(initial.docs[0].hints[0].id,"a");
+  await initial.publish();
+  await initial.saveRules({...initial.rules,rejected:{abc:["a"]},dismissed:{abc:["z"]},classified:{abc:initial.docs[0].classificationKey}});
+  const reviewed=await loadResearch([n],io);
+  await reviewed.publish();
+  const cached=(await loadResearch([n],io)).docs[0];
+  assert.equal(cached.reviewed,true);
+  assert.deepEqual(cached.hints,[]);
+  assert.deepEqual(cached.dismissed,["z"]);
+  assert.equal((await loadResearch([{...n,version:"new"}],io)).docs[0].reviewed,false);
+});
+
+test("a generated Markdown export cannot become a second primary source on reimport",async()=>{
+  const imported=parse({name:"local:report.md",version:"report",raw:"<!-- magpieclip:research-report -->\n# 报告\nAgent 调度"});
+  const data=await loadResearch([note(),imported],storage());
+  assert.equal(data.docs.length,1);
+  assert.equal(data.docs[0].name,"local:old.md");
+  assert.doesNotMatch(data.pages["index.md"],/report.md/);
+});
 test("failed snapshots and modified generated pages never replace sources or advance the manifest",async()=>{
   const io=storage();
   const failed=await loadResearch([note()],{...io,snapshot:async()=>{throw Error("offline")}});

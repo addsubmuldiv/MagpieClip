@@ -22,7 +22,7 @@ function checkbox(label,checked,onChange){
 }
 
 // 每次请求只发送这一条正文。模型产生的标注只能由本地匹配原文后应用。
-function generate(note,options,model,signal){
+export function generate(note,options,model,signal){
   const request=draftId(),channel=new Channel();
   return new Promise((resolve,reject)=>{
     let output="",done=false;

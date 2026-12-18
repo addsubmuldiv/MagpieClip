@@ -48,8 +48,8 @@ pub fn begin_install(app: &AppHandle) -> Result<std::sync::RwLockWriteGuard<'sta
     let guard = INSTALL.try_write().map_err(|_| "请等待窗口打开后再试")?;
     if app
         .webview_windows()
-        .keys()
-        .any(|k| k == "library" || k.starts_with("quick-clip-"))
+        .iter()
+        .any(|(k, w)| (k == "library" && w.is_visible().unwrap_or(true)) || k.starts_with("quick-clip-"))
     {
         return Err("安装会重启应用，请先保存草稿并关闭摘录和知识库窗口。".into());
     }

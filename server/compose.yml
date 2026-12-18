@@ -1,0 +1,24 @@
+services:
+  magpieclip:
+    image: node:22-alpine
+    user: "${NAS_UID:?}:${NAS_GID:?}"
+    working_dir: /app
+    command: ["node", "server/admin.mjs", "serve"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MAGPIE_BIND: "0.0.0.0"
+    volumes:
+      - ../package.json:/app/package.json:ro
+      - ../src:/app/src:ro
+      - ./:/app/server:ro
+      - ${DATA_DIR:?}:/data
+    ports:
+      - "${LAN_IP:?}:${PORT_TCP:-17643}:17643"
+    healthcheck:
+      test: ["CMD","node","-e","const fs=require('fs'),addr=new URL(JSON.parse(fs.readFileSync('/data/private/info.json')).address);require('https').get({host:'127.0.0.1',port:17643,path:'/health',ca:fs.readFileSync('/data/private/ca.crt'),checkServerIdentity:(_,cert)=>require('tls').checkServerIdentity(addr.hostname,cert)},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 6s
+      retries: 3

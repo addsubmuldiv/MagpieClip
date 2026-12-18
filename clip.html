@@ -7,22 +7,23 @@
   <link rel="stylesheet" href="/src/clip/clip.css">
 </head>
 <body>
-  <form>
-    <header><strong>新摘录</strong><small id="origin"></small>
+  <form class="compact">
+    <header><strong id="heading">新想法</strong><small id="origin"></small>
       <select id="templates" aria-label="采集模板"></select>
-      <button type="button" id="customize">编辑模板</button></header>
+      <button type="button" id="customize">编辑模板</button>
+      <button type="button" id="more" aria-expanded="false">更多</button></header>
     <div id="ai">
       <button type="button" id="suggest" title="将摘录正文发送至设置中的默认模型">✦ AI 整理</button>
       <button type="button" id="polish" title="仅本次请求润色正文，预览后再应用">润色</button>
       <button type="button" id="organizeOptions">整理选项</button>
       <button type="button" id="settings">AI 设置</button>
-      <button type="button" id="automatic" title="打开摘录与草稿设置。自动发送仅用于新摘录，恢复草稿时不会发送。">自动发送设置</button>
+      <button type="button" id="automatic" title="打开摘录与草稿设置">自动处理设置</button>
       <small id="feedback" role="status"></small>
     </div>
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
     <label id="summaryRow" hidden>AI 摘要<textarea id="summary" rows="2" placeholder="可编辑，清空后不保存摘要"></textarea></label>
     <section>
-      <div><label for="body">摘录内容</label><input hidden type="file" multiple id="image" accept="image/png,image/jpeg">
+      <div><label for="body" id="bodyLabel">摘录内容</label><input hidden type="file" multiple id="image" accept="image/png,image/jpeg">
         <button type="button" id="choose">添加图片</button><button type="button" id="toggle" hidden>使用原文</button></div>
       <div id="attachment" hidden>
         <button type="button" id="prevImage" aria-label="上一张">‹</button>
@@ -44,6 +45,11 @@
     <label>我的想法<textarea id="note" rows="2" placeholder="为什么值得收藏？"></textarea></label>
     <small id="duplicate" role="status"></small>
     <small id="folder"></small>
+    <div id="afterSave" hidden>
+      <button type="button" id="reviewPolicy" aria-expanded="false" aria-controls="sendScope"></button>
+      <label><input type="checkbox" id="skipAI">本次跳过</label>
+      <small id="sendScope" hidden></small>
+    </div>
     <small role="alert" id="error"></small>
     <footer><small id="draftState" role="status"></small><button type="button" id="cancel">关闭</button><button type="submit" disabled>保存　Ctrl + Enter</button><button type="submit" id="saveResearch" title="保存并查看归属课题、原文证据和跨课题启发">保存并研究</button></footer>
   </form>

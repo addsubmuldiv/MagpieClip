@@ -58,7 +58,10 @@ pub fn current(app:&AppHandle)->Result<Locations,String>{
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Preferences::default(),
             Err(e)=>return Err(e.to_string())
         };
-        *state=Some(Locations{local:local_dir(app,&prefs).unwrap_or_default(),prefs,nas:None});
+        let nas=if prefs.mode!=Mode::Local && super::service::is_device(&prefs.user) {
+            super::service::restore(&prefs.address,&prefs.user).ok()
+        }else{None};
+        *state=Some(Locations{local:local_dir(app,&prefs).unwrap_or_default(),prefs,nas});
     }
     let mut value=state.as_ref().unwrap().clone();
     value.local=local_dir(app,&value.prefs).unwrap_or_default();
@@ -88,7 +91,9 @@ impl Locations {
         self.order().iter().map(|nas|if *nas{format!("NAS · {}",self.prefs.address)}else{if self.local.is_absolute(){format!("本地 · {}",self.local.display())}else{"本地目录不可用".into()}}).collect::<Vec<_>>().join(" → ")
     }
     pub(super) fn remote(&self)->Result<&Dav,String>{self.nas.as_ref().ok_or_else(||"请打开「设置」中的「存储与同步」连接 NAS".into())}
-    pub async fn save(&self,content:&str)->Result<String,String>{
+    #[cfg(test)]
+    pub async fn save(&self,content:&str)->Result<String,String>{self.save_clip(content,(false,false)).await}
+    pub async fn save_clip(&self,content:&str,allow:(bool,bool))->Result<String,String>{
         let id=format!("{}-{}",chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"),uuid::Uuid::new_v4().simple());
         let mut failures=vec![];
         for &nas in self.order(){
@@ -97,7 +102,9 @@ impl Locations {
                 let content=super::library::attachments::externalize(self,nas,"clip.md",content).await?;
                 if content.len()>4194304 {return Err("单条摘录不能超过 4 MB，请分段保存".into())}
                 if nas {
-                    self.remote()?.put(&format!("{id}-00.md"),&content,None).await
+                    let dav=self.remote()?;
+                    let file=super::service::filename(dav,&content).unwrap_or_else(||format!("{id}-00.md"));
+                    dav.put_clip(&file,&content,allow).await
                 }else{
                     if !self.local.is_absolute() || (self.prefs.local.is_some() && !self.local.is_dir()){
                         return Err("所选目录不可用".into())
@@ -145,8 +152,16 @@ pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Pref
         prefs.address=prev.prefs.address.clone(); prefs.user=prev.prefs.user.clone(); None
     }else{
         prefs.address=super::dav::endpoint(&prefs.address)?.to_string();
-        let dav=if password.is_empty() && prefs.address==prev.prefs.address && prefs.user==prev.prefs.user {
-            prev.remote()?.clone()
+        let dav=if prefs.user=="@pair" {
+            let (id,dav)=super::service::pair(&password,&prefs.address).await?;
+            prefs.user=id;
+            dav
+        }else if password.is_empty() && prefs.address==prev.prefs.address && prefs.user==prev.prefs.user {
+            match prev.nas.clone(){
+                Some(dav)=>dav,
+                None if super::service::is_device(&prefs.user)=>super::service::restore(&prefs.address,&prefs.user)?,
+                None=>return Err("请填写 NAS 账号和密码".into())
+            }
         } else {Dav::new(&prefs.address,&prefs.user,password)?};
         dav.list().await?;
         Some(dav)

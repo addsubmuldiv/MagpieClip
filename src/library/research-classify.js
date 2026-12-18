@@ -1,5 +1,6 @@
 import {Channel,invoke} from "@tauri-apps/api/core";
 import {draftId} from "../clip/draft-guard";
+import {eligibleTopics} from "./research-engine.js";
 import "./research-classify.css";
 
 const batchSize=20;
@@ -73,36 +74,59 @@ export function aiClassify(docs,topics,onApply){
     d.setAttribute("aria-label","AI 辅助归类");
     const info=el("p"),status=el("p"),list=el("div"),footer=el("footer");
     status.setAttribute("role","status");
-    const selected=new Set(),proposals=new Set();
+    const selected=new Set(),proposals=new Set(),reviewed=new Set();
+    const filters=el("div"),scope=el("select"),since=el("input"),fresh=el("input");
+    scope.setAttribute("aria-label","按现有课题筛选");
+    scope.add(new Option("全部资料",""));scope.add(new Option("待归类","?"));
+    for(const t of topics)scope.add(new Option(t.title,t.id));
+    since.type="date";since.setAttribute("aria-label","起始日期");
+    fresh.type="checkbox";fresh.checked=true;
+    const freshLabel=el("label");freshLabel.append(fresh,"跳过已核对且资料与规则都没变的记录");
+    filters.append(scope," 从 ",since," 起",freshLabel);
+    const retry=button("仅重试失败项",()=>run(true));
+    const pause=button("暂停",()=>{
+      paused=!paused;pause.textContent=paused?"继续":"暂停";
+      if(paused)status.textContent="完成当前资料后暂停。";
+      else proceed?.();
+    });
+    retry.hidden=pause.hidden=true;
+    let filtered=[],failed=[],paused=false,proceed;
+    const options=new Map();
+    for(const doc of docs)options.set(doc,eligibleTopics(doc,topics));
+    function filter(){
+      filtered=docs.filter(doc=>options.get(doc).length&&(!fresh.checked||!doc.reviewed)&&
+        (!scope.value||(scope.value==="?"?!doc.topicIds.length:doc.topicIds.includes(scope.value)))&&
+        (!since.value||+doc.date>=+new Date(since.value+"T00:00:00"))).sort((a,b)=>(+b.date||0)-(+a.date||0));
+      page(0);
+    }
+    scope.onchange=since.onchange=fresh.onchange=filter;
     const prev=button("上一批",()=>page(offset-batchSize));
     const next=button("下一批",()=>page(offset+batchSize));
     const back=button("关闭",close);
-    const ok=button("确认发送",run,"primary");
+    const ok=button("确认发送",()=>run(false),"primary");
     const settings=button("模型设置",()=>invoke("open_settings",{page:"model"}).catch(e=>{status.textContent=String(e);}),"link");
     let model,offset=0,phase="setup",controller,token=0;
     function update(){
       if(phase==="review"){
-        ok.textContent="应用所选 · "+proposals.size;
-        ok.disabled=!proposals.size;
+        ok.textContent="完成核对 · 应用 "+proposals.size+" 条";
+        ok.disabled=!reviewed.size;
       }else if(phase==="setup"){
-        ok.textContent=model?.ready?"确认发送 · "+selected.size:"重新检查";
+        ok.textContent=model?.ready?"确认发送 · "+selected.size+" 次请求":"重新检查";
         ok.disabled=!selected.size;
       }
     }
     function page(from){
       offset=from;
       prev.disabled=from===0;
-      next.disabled=from+batchSize>=docs.length;
+      next.disabled=from+batchSize>=filtered.length;
       selected.clear();list.replaceChildren();
-      status.textContent="资料 "+(from+1)+"–"+Math.min(from+batchSize,docs.length)+" / "+docs.length+"，展开核对本批内容。";
-      const rules=el("details");
-      rules.append(el("summary","课题定义 · "+topics.length));
-      for(const t of topics)rules.append(el("p",[t.title,t.question,"关键词 "+t.terms.join("、"),"排除 "+t.exclude.join("、")].join("\n")));
-      list.append(rules);
-      for(const doc of docs.slice(from,from+batchSize)){
+      status.textContent=filtered.length?"资料 "+(from+1)+"–"+Math.min(from+batchSize,filtered.length)+" / "+filtered.length+"，展开核对本批内容。":"没有符合条件的资料。可更改筛选或取消跳过已核对记录。";
+      for(const doc of filtered.slice(from,from+batchSize)){
         selected.add(doc);
         const details=el("details");
-        details.append(el("summary","查看发送内容"),el("p",[doc.summary,payload(doc).body].filter(Boolean).join("\n")));
+        const candidates=options.get(doc);
+        details.append(el("summary","查看发送内容 · "+candidates.length+" 个候选课题"),el("p",[doc.summary,payload(doc).body].filter(Boolean).join("\n")));
+        for(const t of candidates)details.append(el("p",[t.title,t.question,"关键词 "+t.terms.join("、"),"排除 "+t.exclude.join("、")].join("\n")));
         list.append(choice(doc.title,true,v=>{if(v)selected.add(doc);else selected.delete(doc);update();}),details);
       }
       update();
@@ -121,28 +145,34 @@ export function aiClassify(docs,topics,onApply){
     }
     function close(){
       if(phase==="saving")return;
-      if(phase==="running"){controller.abort();return;}
+      if(phase==="running"){controller.abort();proceed?.();return;}
       d.close();
     }
-    async function run(){
-      if(phase==="review"){
-        phase="saving";ok.disabled=back.disabled=true;list.inert=true;
-        try{await onApply([...proposals]);d.close();}
-        catch(e){status.textContent=String(e);phase="review";back.disabled=list.inert=false;update();}
+    async function run(retrying){
+      if(phase==="review"&&!retrying){
+        phase="saving";retry.disabled=ok.disabled=back.disabled=true;list.inert=true;
+        try{await onApply([...proposals],reviewed);d.close();}
+        catch(e){status.textContent=String(e);phase="review";retry.disabled=back.disabled=list.inert=false;update();}
         return;
       }
-      if(phase!=="setup")return;
+      if(phase!==(retrying?"review":"setup"))return;
       if(!model?.ready){inspect();return;}
       phase="running";controller=new AbortController();
-      ok.hidden=settings.hidden=prev.hidden=next.hidden=true;
-      list.replaceChildren();back.textContent="停止生成";
-      let failed=0,index=0;
-      for(const doc of selected){
+      ok.hidden=settings.hidden=prev.hidden=next.hidden=filters.hidden=retry.hidden=true;
+      pause.hidden=paused=false;pause.textContent="暂停";
+      const batch=retrying?failed:[...selected];
+      if(!retrying)list.replaceChildren();
+      else list.querySelectorAll(".failed").forEach(node=>node.remove());
+      failed=[];back.textContent="停止生成";
+      let index=0;
+      for(const doc of batch){
+        if(paused&&!controller.signal.aborted)await new Promise(done=>{proceed=done;});
         if(controller.signal.aborted)break;
-        status.textContent="正在归类 "+(++index)+" / "+selected.size+" · "+doc.title;
+        status.textContent="正在归类 "+(++index)+" / "+batch.length+" · "+doc.title;
         try{
-          const {matches,reason}=await recommend(model,topics,doc,controller.signal);
+          const {matches,reason}=await recommend(model,options.get(doc),doc,controller.signal);
           if(controller.signal.aborted)break;
+          reviewed.add(doc);
           if(!matches.length){list.append(el("p",doc.title+" · 暂不归类\n"+reason));continue;}
           const item={id:doc.id,topicIds:matches.map(t=>t.id)};
           const old=topics.filter(t=>doc.topicIds.includes(t.id)).map(t=>t.title).join("、")||"待归类";
@@ -150,20 +180,22 @@ export function aiClassify(docs,topics,onApply){
             el("p",old+" → "+matches.map(t=>t.title).join("、")+"\n"+reason));
         }catch(e){
           if(controller.signal.aborted)break;
-          failed++;list.append(el("p",doc.title+" · "+String(e)));
+          failed.push(doc);list.append(el("p",doc.title+" · "+String(e),"failed"));
         }
       }
       if(!d.open)return;
       phase="review";back.textContent="关闭";ok.hidden=false;
-      info.textContent="勾选后应用会替换对应资料的课题，并设为手动归类。未勾选的资料保持不变。";
-      status.textContent=(controller.signal.aborted?"已停止。":"")+"失败 "+failed+" 条，尚未保存更改。";
+      pause.hidden=true;retry.hidden=!failed.length;
+      retry.textContent="仅重试失败项 · "+failed.length+" 次";
+      info.textContent="完成核对会记住已成功检查的资料。勾选后替换对应课题并设为手动归类，未勾选的归属不变。";
+      status.textContent=(controller.signal.aborted?"已停止。":"")+"已检查 "+reviewed.size+" 条，失败 "+failed.length+" 条，尚未保存更改。";
       update();
     }
-    footer.append(settings,prev,next,back,ok);
-    d.append(el("h2","AI 辅助归类"),info,status,list,footer);
+    footer.append(settings,prev,next,pause,retry,back,ok);
+    d.append(el("h2","AI 辅助归类"),info,filters,status,list,footer);
     d.oncancel=e=>{e.preventDefault();close();};
-    d.onclose=()=>{controller?.abort();window.removeEventListener("focus",inspect);d.remove();};
+    d.onclose=()=>{controller?.abort();proceed?.();window.removeEventListener("focus",inspect);d.remove();};
     document.body.append(d);d.showModal();
-    page(0);window.addEventListener("focus",inspect);inspect();
+    filter();window.addEventListener("focus",inspect);inspect();
   }
 }

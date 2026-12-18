@@ -5,7 +5,7 @@ use crate::quick_clip::locations::Mode;
 use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{atomic::AtomicU64, Mutex},
+    sync::{atomic::{AtomicU64, Ordering}, Mutex},
 };
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -220,6 +220,7 @@ impl Store {
         *READ_ONLY.lock().unwrap() = readonly.then(|| self.identity.clone());
         let (bytes, cached_at, _) = self.info();
         out.status = serde_json::json!({
+            "service":loc.prefs.mode != Mode::Local && loc.nas.as_ref().is_some_and(|d|d.is_service()),
             "identity": self.identity, "mode":loc.prefs.mode, "nas":nas, "readonly":readonly,
             "cachedAt":cached_at,"cacheBytes":bytes,"lastRead":state.last_read,
             "lastSync":state.last_sync,"report":state.report

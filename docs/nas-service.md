@@ -1,0 +1,87 @@
+# MagpieClip 知识服务
+
+## 选择连接方式
+
+- 只在本机使用时无需安装服务。
+- 已有 WebDAV 的用户可以继续读写原文件夹。普通 WebDAV 的密码仍仅供本次运行。
+- 需要在桌面关闭时维护研究索引、跨设备共享课题和假设时，可以选择独立服务。服务接管一个专用库，使用受限的 WebDAV 文件操作和额外的任务接口。不要让两个服务同时管理同一目录。
+
+首次配对只选择保存位置。**如果本地和 NAS 有不同资料，先关闭定时同步。** 选择「仅 NAS」不会把原来的本地笔记上传。需要双位置时可选优先顺序，失败后会提示实际位置。主动开启双向同步将复制资料和图片，不能代替迁移课题与历史记录。仅 NAS 可选只读离线副本，关闭后不再保留该副本。
+
+## 在支持 Docker 的 NAS 上初始化
+
+先确认有 Docker Compose、OpenSSL 1.1.1 或更新版本和能够运行 Node 22 镜像的处理器。选定固定的局域网 IPv4 地址和空闲端口。以下示例用普通账号准备文件，容器以该账号的数字身份运行。将仓库放在 ~/MagpieClip/app，数据留在仓库外。只把服务部署到自己管理的可信设备。
+
+~~~sh
+cd ~/MagpieClip
+umask 077
+# 改为 NAS 实际局域网地址
+LAN_IP=192.168.1.20
+PORT_TCP=17643
+PORT_TCP="$PORT_TCP" sh app/server/init.sh data "$LAN_IP"
+printf 'NAS_UID=%s\nNAS_GID=%s\nDATA_DIR=%s/data\nLAN_IP=%s\nPORT_TCP=%s\n' \
+  "$(id -u)" "$(id -g)" "$PWD" "$LAN_IP" "$PORT_TCP" > deploy.env
+mc() { sudo docker compose --env-file "$HOME/MagpieClip/deploy.env" -p magpieclip -f "$HOME/MagpieClip/app/server/compose.yml" "$@"; }
+mc up -d
+mc ps
+curl --cacert data/private/ca.crt "https://$LAN_IP:$PORT_TCP/health"
+~~~
+
+容器只需仓库中的 package.json、src 和 server，挂载为只读。支持单独拷贝这些目录。服务依赖系统内置的 Node 模块。只有终端显示配对二维码才需要在 app 目录运行 `npm ci --prefix server --ignore-scripts`。容器按 unless-stopped 策略重启，健康检查访问库证书对应的 HTTPS 服务。请限制在可信局域网或自管的安全远程网络，不要将服务端口公开到互联网。
+
+## 配对和撤销
+
+使用上一节定义的 mc 函数，执行下列命令。无 Docker 管理权限但有数据目录权限时，也可在 NAS 的 ~/MagpieClip 下通过 `MAGPIE_DATA="$PWD/data" node app/server/admin.mjs pair Windows` 生成配对码，需要 Node 18.20 以上。
+
+~~~sh
+mc exec -T magpieclip node server/admin.mjs pair Windows
+mc exec -T magpieclip node server/admin.mjs pair Mac --qr
+mc exec -T magpieclip node server/admin.mjs devices
+mc exec -T magpieclip node server/admin.mjs revoke DEVICE_ID
+~~~
+
+1. 在 Windows 或 macOS 打开「设置 → 存储与同步」，选择包含 NAS 的保存顺序。
+2. 连接方式选「MagpieClip 知识服务」，粘贴整段以 mc1. 开头的配对码。核对地址再点「验证并保存」。不需要填写 NAS 的 SSH 密码。
+3. 服务为每台设备生成独立凭据。桌面把信任根和令牌放入 Windows 凭据管理器或 macOS 钥匙串。一次性配对码含临时授权与本库公开证书，5 分钟失效，重新生成会替换上一张未用的码。不要发给他人、写入日志或提交到 Git。
+4. 丢失设备时在服务端撤销对应 ID。撤销阻止后续请求，无法远程删除设备已保存的数据。需要换设备时生成新码。
+
+默认设备可以读写整个专用库。为检索工具加 `--readonly`，只允许检索、读取和查看任务。加 `--append` 可以读取和追加新笔记，不能覆盖文件、修改任务或发起研究。不要给外部工具分发桌面写入凭据。
+
+## 研究任务和隐私
+
+- 不配置模型也可以更新课题、原文快照、索引和 Wiki。服务在写入后调度，约每 30 秒检查外部文件变动。桌面刷新时读取共享结果。任务在「设置 → 存储与同步 → 共享库后台任务」查看。暂停会阻止下一批工作，已发出的请求应另行取消。
+- 如需服务端推断，由管理员在 data/private/model.json 手动配置专用的 HTTPS Chat Completions 服务。文件仅应允许服务账号访问。可用字段为 enabled（默认关闭）、endpoint（完整请求地址）、model、key、dailyRequests（每日最多请求次数，按 UTC 日期计算）和 allowReferences（默认关闭）。不配置正整数预算就不会发出请求。不要使用或复制桌面设置文件作为模型配置。
+- 只有用户开启自动研究且本次没有跳过时，客户端才请求服务分析这一版本。先整理正文时等待整理结束再提交。默认只用本篇正文，管理员单独开启 allowReferences 后才可使用同库候选。跨课题还需要桌面允许。合计最多 5 段，每段最多 1,500 个字符。用户手动选择的桌面 AI 功能仍使用本机模型。联网订阅在桌面运行。
+- 超时或重启时如果模型是否已经收费未知，任务保留为待核对。核对记录后再决定是否重试。失败或过期结果不会改写原文。关闭服务端模型不会撤回已发出的请求。
+
+## 备份、迁移和退出
+
+停服后对整个 data 目录做受控备份。private 含证书私钥、已授权设备的令牌摘要、操作收据、任务与可选的模型密钥，应单独加密保管。普通资料导出只复制 library 内的 Markdown、研究文件和图片，不导出服务凭据。
+
+~~~sh
+cd ~/MagpieClip
+mc stop
+export MAGPIE_DATA="$PWD/data"
+node app/server/admin.mjs export "$HOME/magpie-backup"
+node app/server/admin.mjs export "$HOME/magpie-backup" --apply
+mc start
+~~~
+
+先不带 --apply 预览资料、课题、手动归类、假设、附件、目标占用和冲突。预览含私人信息。确认后再写入新目录。恢复时先在**另一个全新数据目录**运行 init.sh，启动服务前切换 MAGPIE_DATA 到新目录，再执行同样的两条命令，把 export 换成 import 并指定备份目录。核对导出摘要、资料和附件，确认无误再切换。完整恢复服务身份需要恢复原 private 备份。外部目录含符号链接、未支持的文件、超限内容或缺失托管图片时会阻止导入。
+
+退出服务模式可以将导出的资料作为本地库打开。旧资料中的路径引用可能带原存储位置，切换位置后应复核图文链接和旧资料身份。升级时保留数据目录，替换只读代码，运行 `mc up -d --force-recreate` 并检查健康状态。证书绑定主机地址，有效期 730 天。更换地址或证书前先备份，使用新目录初始化证书并重新配对，不能忽略证书错误。
+
+## 命令行和 MCP
+
+命令行适合使用专用设备授权的本机脚本。凭据文件是私密文件，放在仓库和同步目录之外，在 Windows 上选择只有当前用户可读的目录。以下示例在 NAS 本机使用只读授权，普通账号需要能访问数据目录。
+
+~~~sh
+cd ~/MagpieClip/app
+umask 077
+MAGPIE_DATA="$HOME/MagpieClip/data" node server/admin.mjs pair tools --readonly | node server/client.mjs pair "$HOME/.magpie-reader"
+node server/client.mjs search "$HOME/.magpie-reader" "协作"
+node server/client.mjs read "$HOME/.magpie-reader" "example.md"
+node server/client.mjs mcp "$HOME/.magpie-reader"
+~~~
+
+MCP 采用 stdio，提供 search_notes 和 read_note，返回相对路径、版本及原文或片段。主机配置中使用 node 和脚本、凭据文件的绝对路径。工具不提供联网或改写能力。授权写入的 CLI 还支持 append 和 edit，依次传入凭据文件、共享库相对路径和本机 Markdown 文件。终端显示内容后必须手动输入 YES 确认。服务端保留最近 1,000 条写操作的时间、设备、方法和路径摘要。

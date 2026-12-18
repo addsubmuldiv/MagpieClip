@@ -35,6 +35,7 @@ pub fn forget(label: &str) {
 }
 
 mod dav;
+pub mod service;
 pub mod drafts;
 pub mod library;
 mod local;
@@ -201,6 +202,9 @@ pub async fn save_clip(
     content: String,
     destination: String,
     research: Option<bool>,
+    background: Option<bool>,
+    allow_research: Option<bool>,
+    allow_cross: Option<bool>,
 ) -> Result<(), String> {
     if content.trim().is_empty() {
         return Err("请填写摘录".into());
@@ -219,12 +223,15 @@ pub async fn save_clip(
             dir.nas = active.nas;
         }
     }
+    let allow = (allow_research.unwrap_or(false), allow_cross.unwrap_or(false));
     let message = match target {
-        Some(path) => library::save_in(&dir, &path, &content).await?,
-        None => dir.save(&content).await?,
+        Some(path) => library::save_at(&dir, &path, &content, allow).await?,
+        None => dir.save_clip(&content, allow).await?,
     };
     if research.unwrap_or(false) {
         library::show(&app);
+    } else if background.unwrap_or(false) {
+        library::background(&app);
     } else {
         let _ = app.emit_to("library", "clips-changed", ());
     }

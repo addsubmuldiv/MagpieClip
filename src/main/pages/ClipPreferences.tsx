@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { autoKey, getOptions, organizeFields, saveOptions, type OrganizeOptions } from "../../shared/organizeOptions.js";
+import { readPermissions, savePermissions, type ClipPermissions } from "../../clip/permissions.js";
 
 function Toggle({title, detail, checked, change, disabled}: {
   title: string; detail?: string; checked: boolean; change: (next:boolean)=>void; disabled?:boolean;
@@ -21,6 +22,7 @@ type DraftOptions = {enabled:boolean; identity:string};
 
 export function ClipPreferences() {
   const [auto, setAuto] = useState(()=>localStorage.getItem(autoKey)==="yes");
+  const [policy,setPolicy]=useState(readPermissions);
   const [drafts, setDrafts] = useState<DraftOptions>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -39,6 +41,14 @@ export function ClipPreferences() {
       setError("");
     } catch { setError("未能保存，请检查本机存储空间。"); }
   }
+  function update(changes:Partial<ClipPermissions>){
+    const next={...policy,...changes};
+    try {
+      savePermissions(next);
+      setPolicy(next);
+      setError("");
+    } catch { setError("未能保存，请检查本机存储空间。"); }
+  }
   async function changeDrafts(enabled:boolean){
     if(!drafts || pending)return;
     setPending(true);
@@ -50,10 +60,27 @@ export function ClipPreferences() {
   }
   return <div className="clip-prefs">
     <div className="card">
-      <Toggle title="自动整理新摘录" checked={auto} change={changeAuto}
-        detail="下次打开快捷摘录时，自动把选中正文的前 16,000 个字符发给默认 AI 模型。纯图片和恢复的草稿不会自动发送。" />
       <Toggle title="在本机自动暂存草稿" checked={!!drafts?.enabled} change={changeDrafts} disabled={!drafts || pending}
         detail="仅对当前知识库生效。编辑时会在本机保存正文和附图，关闭后已有草稿仍保留。" />
+    </div>
+    <p className="page-hint">自动整理与研究适用于本机新摘录。AI 处理可能产生费用，不会发送图片。恢复草稿时默认跳过。</p>
+    <div className="card">
+      <Toggle title="仅用本地规则自动处理" checked={policy.localOnly} change={localOnly=>update({localOnly})}
+        detail="暂停本机自动发送。仍可手动使用 AI，不影响保存位置和 NAS 同步。" />
+      <Toggle title="保存后自动整理" checked={policy.organize} disabled={policy.localOnly}
+        change={organize=>update({organize})}
+        detail="保存后发送正文前 16,000 字，包括手写内容，整理项目在「AI 整理」中选择。开启后暂停打开时的选区整理，避免重复发送。" />
+      <Toggle title="打开时自动整理选区" checked={auto && !policy.organize} disabled={policy.localOnly||policy.organize}
+        change={changeAuto} detail="打开快捷摘录时，立即发送选中文字的前 16,000 字，方便保存前查看结果。" />
+    </div>
+    <div className="card">
+      <Toggle title="保存后自动研究" checked={policy.research} disabled={policy.localOnly}
+        change={research=>update({research,cross:research&&policy.cross})}
+        detail="默认模型接收本篇标题和正文前 6,000 字，另附同库同课题的最多两篇标题和原文片段，每段不超过 800 字。共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。" />
+      <Toggle title="允许自动研究参考其他课题" checked={policy.cross} disabled={policy.localOnly||!policy.research}
+        change={cross=>update({cross})} detail="把以上候选范围扩大到同一知识库中允许跨课题联想的资料。" />
+      <Toggle title="允许联网检索" checked={policy.network} disabled={policy.localOnly}
+        change={network=>update({network})} detail="仅向选定来源发送你确认的检索词。未订阅时需每次确认。关闭后停止本机检索和订阅，不影响手动使用 AI。" />
     </div>
     {error && <div role="alert" className="row-sub bad">{error} <button className="btn sm" onClick={load}>重新读取</button></div>}
   </div>;

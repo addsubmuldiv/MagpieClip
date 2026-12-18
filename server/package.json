@@ -1,0 +1,7 @@
+{
+  "name": "magpieclip-server",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=18.20"},
+  "dependencies": {"qrcode-generator": "2.0.4"}
+}

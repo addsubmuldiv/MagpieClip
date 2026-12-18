@@ -87,6 +87,42 @@ pub(super) fn strong_etag(value: &str) -> Result<&str, String> {
 }
 
 impl Dav {
+    pub(super) fn paired(client: Client, address: &str, id:&str, token:&str)->Result<Self,String>{
+        Ok(Self{client,base:endpoint(address)?,user:id.into(),password:token.into()})
+    }
+
+    pub(super) fn is_service(&self)->bool {
+        super::service::is_device(&self.user) && self.base.path()=="/library/"
+    }
+
+    pub(super) async fn analyze(&self,path:&str,version:&str,cross:bool)->Result<bool,String>{
+        let req=self.request(Method::POST,self.base.join("/v1/analyze").unwrap())
+            .json(&serde_json::json!({"path":path,"version":version,"cross":cross}));
+        Ok(checked(req).await?.status().as_u16()==201)
+    }
+    pub(super) async fn tasks(&self, action:&str,id:Option<String>)->Result<serde_json::Value,String>{
+        let url=self.base.join("/v1/tasks").unwrap();
+        let req=if action=="list"{self.request(Method::GET,url)}
+            else{self.request(Method::POST,url).json(&serde_json::json!({"action":action,"id":id}))};
+        serde_json::from_str(&text(checked(req).await?).await?).map_err(|_|"无法读取后台任务".into())
+    }
+
+    pub(super) async fn put_clip(&self,name:&str,body:&str,allow:(bool,bool))->Result<(),String>{
+        if !self.is_service(){return self.put(name,body,None).await}
+        let Some(id)=super::service::clip_id(body) else{return self.put(name,body,None).await};
+        let req=self.request(Method::PUT,self.url(name,false)?)
+            .header("If-None-Match","*").header("X-Magpie-Operation",&id)
+            .header("X-Magpie-Research",if allow.0 {"yes"}else{"no"})
+            .header("X-Magpie-Cross",if allow.1 {"yes"}else{"no"})
+            .header("Content-Type","text/markdown; charset=utf-8").body(body.to_owned());
+        if let Err(error)=checked(req).await {
+            // 响应丢失时先核实提交记录及内容，再决定是否按用户设置回退。
+            let url=self.base.join(&format!("/v1/operations/{id}")).unwrap();
+            if checked(self.request(Method::GET,url)).await.is_err()
+                || !self.read(name).await.is_ok_and(|(raw,_,_)|raw==body) {return Err(error)}
+        }
+        Ok(())
+    }
     pub fn new(address: &str, user: &str, password: String) -> Result<Self, String> {
         if user.is_empty() || user.contains(':') || password.is_empty() {
             return Err("请填写 NAS 账号和密码".into());

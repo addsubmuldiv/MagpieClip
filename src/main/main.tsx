@@ -12,6 +12,24 @@ interceptExternalLinks();
 // 界面语言：拉取设置算生效语言并挂 locale://changed（不阻塞首帧，拉到后整体刷新）
 void initLocale();
 
+// 关闭知识库后只为待处理任务或到期的本机订阅恢复后台窗口。
+function resumeResearch() {
+  try {
+    const pending = Object.keys(localStorage).some(key => {
+      if (!key.startsWith("magpieclip.job.") && !key.startsWith("magpieclip.sub.")) return false;
+      try {
+        const row = JSON.parse(localStorage.getItem(key) || "null");
+        if (key.startsWith("magpieclip.job.")) return row && !row.problem;
+        const prefs = JSON.parse(localStorage.getItem("clip.permissions.v1") || "{}");
+        return prefs.network === true && !prefs.localOnly && !row.paused && row.next <= Date.now() && row.left > 0;
+      } catch { return false; }
+    });
+    if (pending) void invoke("resume_research").catch(() => { /* 下次打开知识库后继续 */ });
+  } catch { /* 存储不可用时仍可打开设置 */ }
+}
+resumeResearch();
+setInterval(resumeResearch, 60000);
+
 // 设置主窗没有导航兜底：渲染树崩溃 = 整页白屏。边界把异常显示出来并写进
 // 终端日志（ui_debug_log），崩溃原因第一眼可见，不用再对着白屏猜。
 class MainBoundary extends React.Component<

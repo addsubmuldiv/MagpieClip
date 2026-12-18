@@ -1,10 +1,12 @@
 import {invoke} from "@tauri-apps/api/core";
 import {loadResearch,uid} from "./research-store.js";
-import {classify,evidence,mergeTopics,related,suggestTopics} from "./research-engine.js";
+import {classify,evidence,mergeTopics,related,suggestTopics,sourceGroups,sourceCount} from "./research-engine.js";
 import {topicAdvisor,topicOverview} from "./topic-advisor.js";
 import {orderNav,arrangeNav} from "./nav-order.js";
-import {researchAI} from "./research-ai.js";
+import {researchAI,resetAnalyses} from "./research-ai.js";
 import {aiClassify} from "./research-classify.js";
+import {connections,reports} from "./research-workspace.js";
+import {openStudy} from "./online.js";
 import {attachmentImage} from "./attachments.js";
 import {parse,split,key} from "./notes.js";
 import "./research.css";
@@ -36,11 +38,11 @@ const msg=e=>String(e).replace(/^Error: /,"");
 const topicFile=t=>"topics/"+t.id+".md";
 const byDate=(a,b)=>(+b.date||0)-(+a.date||0);
 const dateLabel=n=>Number.isFinite(+n.date)?n.date.toLocaleDateString("zh-CN"):"时间未知";
-export function mountResearch({notify,openNote,markdown,reload}){
+export function mountResearch({notify,openNote,markdown,reload,onHypothesis}){
   const button=$("research"),list=$("researchTopics"),workspace=el("div",null,"researchWorkspace");
   workspace.hidden=true;workspace.setAttribute("role","main");
   document.body.append(workspace);
-  let roots=new Map(),epoch=0,queue=Promise.resolve(),targetName="",feedback=null,hub=null;
+  let roots=new Map(),epoch=0,queue=Promise.resolve(),targetName="",feedback=null,hub=null,libraryId="";
   function close(){
     if(!hub)return;
     hub=null;
@@ -48,9 +50,24 @@ export function mountResearch({notify,openNote,markdown,reload}){
     document.body.classList.remove("research-open");
     drawSide();
   }
-  function visit(n){
+  function visit(n,quote){
     if(!roots.get(rootOf(n.name))?.data?.docs.some(doc=>doc.name===n.name))return notify("资料已变化，请重新选择。");
     close();openNote(n.name);
+    if(!quote)return;
+    const content=document.querySelector("#view .read");
+    if(!content)return;
+    // 在渲染后的正文定位，跳过个人想法。复杂 Markdown 无法逐字定位时保留完整阅读页。
+    const walker=document.createTreeWalker(content,NodeFilter.SHOW_TEXT);
+    for(let text=walker.nextNode();text;text=walker.nextNode()){
+      if(text.parentElement.closest(".thought"))continue;
+      const at=text.data.indexOf(quote);
+      if(at<0)continue;
+      const range=document.createRange();
+      range.setStart(text,at);range.setEnd(text,at+quote.length);
+      const selection=document.getSelection();
+      selection.removeAllRanges();selection.addRange(range);
+      text.parentElement.scrollIntoView({block:"center"});break;
+    }
   }
   function entries(){
     const items=[];
@@ -58,22 +75,24 @@ export function mountResearch({notify,openNote,markdown,reload}){
       if(!r.data)continue;
       const byId=new Map();
       for(const t of r.data.rules.topics){
-        const item={id:r.key+":"+t.id,title:(roots.size>1?label(r.key)+" · ":"")+t.title,names:[],r,t};
+        const item={id:r.key+":"+t.id,title:(roots.size>1?label(r.key)+" · ":"")+t.title,names:[],rows:[],r,t};
         items.push(item);byId.set(t.id,item);
       }
-      for(const n of r.data.docs)for(const id of n.topicIds)byId.get(id)?.names.push(n.name);
+      for(const n of r.data.docs)for(const id of n.topicIds){
+        byId.get(id)?.names.push(n.name);byId.get(id)?.rows.push(n);
+      }
     }
     return orderNav(items,"topics");
   }
   function drawSide(){
     list.replaceChildren();
     const items=entries();
-    for(const {id,title,names,r,t} of items.slice(0,5)){
+    for(const {id,title,rows,r,t} of items.slice(0,5)){
       const row=el("div",null,"topicNavRow");
       const b=action("",()=>center(r,topicFile(t)));
       b.classList.toggle("active",hub?.root===r&&hub.page===topicFile(t));
       b.title=title;b.append(el("span",title,"ellipsis"));
-      if(names.length)b.append(el("small",names.length));
+      if(rows.length)b.append(el("small",sourceGroups(rows).length));
       row.append(b,arrangeNav(row,{id,key:"topics",redraw:drawSide,label:title}));
       list.append(row);
     }
@@ -93,9 +112,10 @@ export function mountResearch({notify,openNote,markdown,reload}){
   function load(result,notes,repair=false){
     const token=++epoch;
     const last=hub;
-    document.querySelectorAll("dialog.researchDialog").forEach(d=>d.close());
+    document.querySelectorAll("dialog.researchDialog,dialog.researchClassify").forEach(d=>d.close());
     roots=new Map();
     const {identity,nas:connection,readonly}=result.status||{};
+    if(libraryId!==identity){resetAnalyses();libraryId=identity;}
     if(!identity){close();drawSide();window.dispatchEvent(new Event("research-updated"));return;}
     for(const k of ["local","nas"]){
       if(!result.folders.includes(k+":"))continue;
@@ -115,8 +135,10 @@ export function mountResearch({notify,openNote,markdown,reload}){
           r.data=await loadResearch(rows,io);
           check();
           if(result.status.completeRoots?!result.status.completeRoots.includes(k):result.skipped||result.errors?.length)throw Error("有资料未读完整，暂停更新 Wiki。");
-          r.status="已归类，正在保存快照和 Wiki…";refresh(r);
-          await r.data.publish(repair);
+          if(!(nas&&result.status.service===true)){
+            r.status="已归类，正在保存快照和 Wiki…";refresh(r);
+            await r.data.publish(repair);
+          }
           r.status="已整理 "+rows.length+" 条资料";
         }catch(e){r.error=msg(e);}
         finally{r.busy=false;refresh(r);}
@@ -195,7 +217,7 @@ export function mountResearch({notify,openNote,markdown,reload}){
             if(!topic&&!history.checked)t.skipIds=r.data.docs.map(n=>n.id);
             if(!auto.checked){
               // 停止自动归类时保留已关联的资料。手动指定始终由 rules.assign 管理。
-              t.includeIds=r.data.docs.filter(n=>topic?n.topicIds.includes(t.id):
+              t.includeIds=r.data.docs.filter(n=>topic?n.directIds.includes(t.id):
                 history.checked&&classify(n,[{...t,auto:true}]).length).map(n=>n.id);
             }
             if(suggestion)(rules.ignored??=[]).push(suggestion.key);
@@ -253,7 +275,11 @@ export function mountResearch({notify,openNote,markdown,reload}){
     async function apply(auto){
       bar.inert=true;
       try{
-        await save(r,next=>{if(auto)delete next.assign[n.id];else next.assign[n.id]=[...chosen];});
+        await save(r,next=>{
+          if(auto)delete next.assign[n.id];else next.assign[n.id]=[...chosen];
+          if(next.rejected)delete next.rejected[n.id];
+          if(next.classified)delete next.classified[n.id];
+        });
         d.close();
       }catch(e){error.textContent=msg(e);}
       finally{bar.inert=false;}
@@ -313,26 +339,36 @@ export function mountResearch({notify,openNote,markdown,reload}){
   function topicView(r,t,tab){
     const {content}=hub;
     const editable=!r.busy&&!r.error;
-    const rows=r.data.docs.filter(n=>n.topicIds.includes(t.id)).sort(byDate);
+    const members=r.data.docs.filter(n=>n.topicIds.includes(t.id)).sort(byDate);
+    const rows=sourceGroups(members);
     const title=el("header");
     title.append(el("h1",t.title));
     if(editable){
       const tools=el("div",null,"researchBar");
       if(tab==="概览"&&rows.some(n=>evidence(n)))tools.append(topicOverview(t,rows,visit,
         (item,sources)=>recordClaim(r,sources[0].note,item,sources)));
-      tools.append(action("编辑课题",()=>editTopic(r,t),"link"));
+      tools.append(action("查找已有工作",()=>openStudy({query:t.question||t.title,topics:[t.title],root:r}),"link"),
+        action("编辑课题",()=>editTopic(r,t),"link"));
       title.append(tools);
     }
     content.append(title);
     if(r.busy||r.error)content.append(el("small",r.error||r.status,r.error?"danger":""));
     const tabs=el("div",null,"topicTabs");
-    for(const name of ["概览","相关资料","研究线索","时间线"]){
-      const b=action(name+(name==="相关资料"?" · "+rows.length:""),()=>center(r,topicFile(t),name));
+    for(const name of ["概览","相关资料","研究线索","关系图","问答与报告","时间线"]){
+      const b=action(name+(name==="相关资料"?" · "+sourceCount(members):""),()=>center(r,topicFile(t),name));
       b.setAttribute("aria-pressed",String(tab===name));
       tabs.append(b);
     }
     content.append(tabs);
     if(tab==="概览")return wiki(r,topicFile(t),true);
+    if(tab==="关系图"||tab==="问答与报告"){
+      if(!r.feed&&!r.feedError&&!r.error){
+        content.append(el("p","正在读取假设与实验…"));return;
+      }
+      if(r.feedError)content.append(el("p","假设与实验暂不可用，请刷新重试。","danger"));
+    }
+    if(tab==="关系图")return connections(content,r,t,visit,other=>center(r,topicFile(other),"关系图"));
+    if(tab==="问答与报告")return reports(content,r,t,rows,visit,editable?save:null);
     if(!rows.length){
       content.append(el("p","还没有相关资料。可在摘录中点「指定课题」，或编辑课题调整匹配条件。"));
       return;
@@ -361,6 +397,12 @@ export function mountResearch({notify,openNote,markdown,reload}){
         head.append(action(n.title,()=>visit(n),"topicName"),el("small",date));
         if(editable)head.append(action("指定课题",()=>assign(r,n),"link"));
         card.append(head);
+        for(const pic of [n,...n.attachments.filter(a=>a.topicIds.includes(t.id))]){
+          if(!pic.images.length)continue;
+          const jump=action("查看原图 · "+pic.images.length+" 张",()=>visit(pic),"link");
+          jump.prepend(attachmentImage(pic,pic.image,true));
+          card.append(jump);
+        }
         if(n.summary||n.body)card.append(el("p",(n.summary||n.body).slice(0,240)));
         if(n.tags.length)card.append(el("small",n.tags.join(" · ")));
         content.append(card);
@@ -380,15 +422,16 @@ export function mountResearch({notify,openNote,markdown,reload}){
     if(editable&&rules.topics.length>1)tools.append(action("合并课题",()=>merge(r)));
     tools.append(action("Wiki 索引",()=>center(r,"index.md")),action("更新日志",()=>center(r,"log.md")));
     if(editable)tools.append(action("检查并重建",()=>reload(true)));
-    const auto=docs.filter(n=>!Object.hasOwn(rules.assign,n.id));
-    if(editable&&rules.topics.length&&auto.length)tools.append(aiClassify(auto,rules.topics,items=>save(r,next=>{
+    const auto=docs.filter(n=>!Object.hasOwn(rules.assign,n.id)&&!n.sourceId&&n.body.trim());
+    if(editable&&rules.topics.length&&auto.length)tools.append(aiClassify(auto,rules.topics,(items,reviewed)=>save(r,next=>{
       for(const item of items)next.assign[item.id]=item.topicIds;
+      for(const doc of reviewed)(next.classified??={})[doc.id]=doc.classificationKey;
     })));
     content.append(tools,el("small","每个位置单独管理课题。归类只关联资料，不移动文件。"));
     if(!rules.topics.length)content.append(el("p","写下想持续研究的问题，系统会从现有摘录中寻找相关资料。"));
-    for(const {t,id,names} of entries().filter(item=>item.r===r)){
+    for(const {t,id,rows} of entries().filter(item=>item.r===r)){
       const card=el("div",null,"topicCard"),head=el("div",null,"researchBar");
-      head.append(action(t.title,()=>center(r,topicFile(t)),"topicName"),el("small",names.length+" 条"));
+      head.append(action(t.title,()=>center(r,topicFile(t)),"topicName"),el("small",sourceCount(rows)));
       if(editable)head.append(action("编辑规则",()=>editTopic(r,t),"link"));
       head.append(arrangeNav(card,{id,key:"topics",redraw:()=>center(r,"home","概览",true),label:t.title}));
       card.append(head);
@@ -483,7 +526,12 @@ export function mountResearch({notify,openNote,markdown,reload}){
     }
     const {rules}=r.data;
     const bar=el("div",null,"researchBar");
-    for(const t of rules.topics)if(n.topicIds.includes(t.id))bar.append(action(t.title,()=>center(r,topicFile(t)),"researchChip"));
+    for(const t of rules.topics)if(n.topicIds.includes(t.id)){
+      const chip=action(t.title,()=>center(r,topicFile(t)),"researchChip");
+      chip.title=n.reasons.find(reason=>reason.id===t.id)?.reason||
+        (n.directIds.includes(t.id)?"手动指定":"来自关联文档");
+      bar.append(chip);
+    }
     if(!r.error&&!r.busy)bar.append(action(rules.topics.length?"指定课题":"新建课题",()=>rules.topics.length?assign(r,n):editTopic(r),"link"));
     bar.append(action("原始资料",()=>original(r,n),"link"));
     feedback.append(bar);
@@ -499,20 +547,63 @@ export function mountResearch({notify,openNote,markdown,reload}){
       versions.add(other.version);return true;
     });
     const relations=related(n,candidates,topics);
-    const more=el("details"),lead=el("summary","研究线索 · "+relations.length+" 条关联"+(relations.some(s=>s.cross)?" · 含跨课题启发":""));
-    const quote=evidence(n);
+    const editable=!r.error&&!r.busy;
+    const apply=edit=>save(r,edit).catch(e=>notify(msg(e)));
+    const more=el("details"),lead=el("summary","研究线索 · "+relations.length+" 条参考"+(relations.some(s=>s.cross)?" · 含跨课题启发":""));
+    const parent=n.sourceId&&r.data.docs.find(doc=>doc.id===n.sourceId);
+    const siblings=n.attachments;
+    if(siblings.length)lead.textContent+=" · "+siblings.reduce((sum,p)=>sum+p.images.length,0)+" 张关联图";
+    if(parent)lead.textContent+=" · 已关联文档";
+    if(n.hints.length)lead.textContent+=" · 有待确认课题";
     more.append(lead);
-    if(quote)more.append(el("small","本篇观点候选 · 原文摘句"),el("blockquote",quote));
-    if(!relations.length)more.append(el("p","未发现有依据的关联。可添加课题词或补充正文。"));
+    if(parent)more.append(action("关联文档 · "+parent.title,()=>visit(parent),"link"));
+    for(const pic of siblings)more.append(action("查看配图 · "+pic.title,()=>visit(pic),"link"));
+    if(n.reasons.length)more.append(el("small",n.reasons.map(item=>item.reason).join("，")));
+    if(editable)for(const hint of n.hints){
+      const t=rules.topics.find(t=>t.id===hint.id);
+      if(!t)continue;
+      const line=el("div",null,"researchBar");
+      line.append(el("span","建议归入「"+t.title+"」 · "+hint.reason),
+        action("确认归入",()=>apply(next=>next.assign[n.id]=[...n.topicIds,hint.id]),"link"),
+        action("不相关",()=>apply(next=>((next.rejected??={})[n.id]??=[]).push(t.id)),"link"));
+      more.append(line);
+    }
+    if(editable&&n.rejected.length)more.append(action("恢复忽略的课题建议",()=>apply(next=>delete next.rejected[n.id]),"link"));
+    if(!relations.length&&!parent&&!siblings.length&&!n.hints.length){
+      more.append(el("p","还没有找到独立的参考资料。"));
+      if(editable&&rules.topics.length)more.append(action("检查课题归属",()=>assign(r,n),"link"));
+    }
     for(const row of relations){
       const card=el("div",null,"topicCard");
-      card.append(el("small",(row.cross?"跨课题启发":"相关资料")+" · "+label(rootOf(row.note.name))),action(row.note.title,()=>visit(row.note),"topicName"),
+      card.append(el("small",(row.cross?"跨课题启发":"相关资料")+" · "+label(rootOf(row.note.name))+" · "+dateLabel(row.note)+" · 版本 "+row.note.version.slice(0,8)),action(row.note.title,()=>visit(row.note,row.quote),"topicName"),
         el("p",row.reason));
       if(row.quote)card.append(el("blockquote",row.quote));
-      card.append(el("small","待验证 · "+row.prompt));more.append(card);
+      card.append(el("small","待验证 · "+row.prompt));
+      if(editable&&r.key===rootOf(row.note.name)){
+        if(onHypothesis&&n.body.trim())card.append(action("加入假设",()=>onHypothesis(n,
+          {reason:row.reason,hypothesis:"",experiment:row.prompt,kind:"待验证"},
+          [{note:n,text:evidence(n)},{note:row.note,text:row.quote}]),"link"));
+        card.append(action("忽略联系",()=>apply(next=>{
+          const ignored=next.dismissed??={};
+          (ignored[n.id]??=[]).push(row.note.id);
+          (ignored[row.note.id]??=[]).push(n.id);
+        }),"link"));
+      }
+      more.append(card);
     }
-    const editable=!r.error&&!r.busy;
-    const claims=(rules.claims||[]).filter(c=>c.sources.some(s=>s.id===n.id));
+    if(editable&&n.dismissed.length){
+      const hidden=el("details");
+      hidden.append(el("summary","已忽略的联系 · "+n.dismissed.length));
+      for(const id of n.dismissed){
+        const target=r.data.docs.find(doc=>doc.id===id);
+        hidden.append(action("恢复 · "+(target?.title||"已移出资料"),()=>apply(next=>{
+          next.dismissed[n.id]=next.dismissed[n.id].filter(i=>i!==id);
+          if(next.dismissed[id])next.dismissed[id]=next.dismissed[id].filter(i=>i!==n.id);
+        }),"link"));
+      }
+      more.append(hidden);
+    }
+    const claims=(rules.claims||[]).filter(c=>!c.report&&c.sources.some(s=>s.id===n.id));
     for(const c of claims){
       const card=el("div",null,"topicCard");
       card.append(el("b",c.kind),el("p",c.text));
@@ -530,9 +621,12 @@ export function mountResearch({notify,openNote,markdown,reload}){
       more.append(card);
     }
     if(n.body.trim()){
+      if(editable)more.append(action("查找已有工作",()=>openStudy({query:n.title,
+        topics:rules.topics.filter(t=>n.topicIds.includes(t.id)).map(t=>t.title),root:r}),"link"));
       if(editable)more.append(action("记录观点",()=>recordClaim(r,n),"link"));
       const sameRoot=relations.every(row=>rootOf(row.note.name)===r.key);
-      more.append(researchAI(n,relations,visit,editable&&sameRoot?(item,rows)=>recordClaim(r,n,item,rows):null));
+      if(editable&&onHypothesis)more.append(action("加入假设",()=>onHypothesis(n,{hypothesis:evidence(n)},[{note:n,text:evidence(n)}]),"link"));
+      more.append(researchAI(n,relations,visit,editable&&sameRoot?(item,rows)=>recordClaim(r,n,item,rows):null,editable&&sameRoot?onHypothesis:null));
     }
     more.open=expanded;
     panel.append(more);
@@ -542,6 +636,11 @@ export function mountResearch({notify,openNote,markdown,reload}){
   let focus="";
   return {
     load,close,
+    list:()=>[...roots.values()],
+    updateFeed(r){
+      if(hub?.root===r&&["关系图","问答与报告"].includes(hub.tab))center(r,hub.page,hub.tab,true);
+    },
+    activate:name=>visit({name}),
     filterTopics:()=>entries().map(({id,title,names})=>({id,title,names})),
     focus(id){close();focus=id;},
     attach(node,n){feedback=node;targetName=n.name;drawFeedback();}

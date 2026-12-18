@@ -1,0 +1,19 @@
+.studyTree{padding-top:12px;overflow-wrap:anywhere}
+.studyTree details{margin:0 0 0 12px;padding:6px 0 6px 28px;position:relative;border-left:1px solid var(--line)}
+.studyTree:not(.linear) details:before{content:"";position:absolute;left:0;top:24px;width:28px;border-top:1px solid var(--line)}
+.studyTree summary{display:flex;align-items:baseline;gap:10px;border:1px solid var(--line);background:var(--side);padding:8px 12px;border-radius:10px;margin:0}
+.studyTree summary small{flex:none;color:var(--accent)}
+.studyTree details[open] summary{background:var(--accent-soft)}
+.studyTree.linear details{border:none;padding:0;margin:0}
+.studyTree.linear summary{border:none;border-radius:0;background:transparent;border-bottom:1px solid var(--line)}
+.studyTree p,.researchWorkspace .topicCard p{white-space:pre-wrap}
+.studyTree blockquote,.researchWorkspace .topicCard blockquote{margin:8px 0;border-left:2px solid var(--accent);padding:5px 12px}
+.researchWorkspace .topicCard ins,.researchWorkspace .topicCard del{display:block;padding:7px 10px;margin:5px 0;border-left:3px solid currentColor}
+.researchWorkspace .topicCard ins{background:var(--accent-soft);text-decoration:none}
+.researchWorkspace .topicCard del{color:var(--muted)}
+.researchWorkspace .researchBar select{width:auto;margin:0}
+.researchWorkspace .topicTabs{flex-wrap:wrap}
+.researchWorkspace .topicCard img{max-width:120px;max-height:80px;vertical-align:middle;margin-right:8px}
+.studyTasks{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;flex-direction:column;gap:6px}
+.studyResume{padding:9px 15px}
+.researchClassify select,.researchClassify input[type=date]{width:auto;font:inherit;max-width:46%}

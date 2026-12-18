@@ -1,4 +1,4 @@
-import {classify,wikiPages} from "./research-engine.js";
+import {topicMatcher,wikiPages} from "./research-engine.js";
 
 const safeId=/^[a-zA-Z0-9_-]{1,100}$/;
 const cleanId=id=>typeof id==="string"&&safeId.test(id);
@@ -13,6 +13,11 @@ function decode(raw,initial){
 }
 export function validateRules(rules){
   const validList=a=>Array.isArray(a)&&a.every(v=>typeof v==="string");
+  for(const [key,valid] of [["dismissed",validList],["rejected",validList],["classified",v=>typeof v==="string"]]){
+    const map=rules[key];
+    if(map!==undefined&&(!map||typeof map!=="object"||Array.isArray(map)||
+      Object.entries(map).some(([id,value])=>!cleanId(id)||!valid(value))))throw Error("研究反馈格式错误，请检查 schema.md。");
+  }
   if(!Array.isArray(rules.topics)||rules.topics.some(t=>!cleanId(t.id)||typeof t.title!=="string"||!t.title.trim()||
     typeof t.question!=="string"||!validList(t.terms)||!validList(t.exclude)||
     [t.auto,t.cross].some(v=>v!==undefined&&typeof v!=="boolean")||
@@ -24,6 +29,12 @@ export function validateRules(rules){
   if(rules.claims!==undefined&&(!Array.isArray(rules.claims)||rules.claims.some(c=>
     !cleanId(c.id)||typeof c.text!=="string"||typeof c.kind!=="string"||!Array.isArray(c.sources)||!c.sources.length||
     c.sources.some(s=>!cleanId(s.id)||typeof s.quote!=="string"||typeof s.version!=="string"))))throw Error("观点记录格式错误，请检查 schema.md。");
+  for(const {report} of rules.claims||[]){
+    if(report!==undefined&&(!report||!cleanId(report.topic)||typeof report.title!=="string"||
+      typeof report.at!=="string"||!Array.isArray(report.experiments)||
+      report.experiments.some(e=>!e||!["id","hypothesis","title","text"].every(k=>typeof e[k]==="string"))))
+      throw Error("研究报告格式错误，请检查 schema.md。");
+  }
   return rules;
 }
 export const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
@@ -70,19 +81,73 @@ export async function loadResearch(notes,io){
   const [oldState,oldRules]=await Promise.all([io.read("state.md"),io.read("schema.md")]);
   if(oldState&&!oldRules)throw Error("找不到已有课题规则，请检查 schema.md。");
   const state=decode(oldState,{format:1,records:[],pages:{}});
-  const {records,docs}=mapDocuments(notes,state.records);
+  // 导出的报告即使被粘回资料库，也只能阅读，不能反向作为独立资料。
+  const {records,docs}=mapDocuments(notes.filter(n=>!n.raw.trimStart().startsWith("<!-- magpieclip:research-report -->")),state.records);
   const rules=validateRules(decode(oldRules,{format:1,topics:[],assign:{}}));
   const rulesRaw=file("课题规则",rules);
-  const ruleHash=await digest(rulesRaw);
+  const topicHash=await digest(JSON.stringify(rules.topics));
   const old=new Map(state.records.map(r=>[r.id,r]));
   const current=new Map(records.map(r=>[r.id,r]));
   const ids=new Set(rules.topics.map(t=>t.id));
+  const examples=new Map();
+  for(const n of docs){
+    if(!Object.hasOwn(rules.assign,n.id))continue;
+    for(const id of rules.assign[n.id]){
+      const tags=examples.get(id)||new Set();
+      for(const tag of n.tags)if(tag.length>=2&&tags.size<30)tags.add(tag.normalize("NFKC").toLowerCase());
+      examples.set(id,tags);
+    }
+  }
+  // 代表资料的标签变化也需要刷新其他资料的候选，不能只看当前笔记的版本。
+  const examplesList=[...examples].map(([id,tags])=>[id,[...tags]]);
+  const ruleHash=await digest(JSON.stringify(["research-v2",rulesRaw,examplesList]));
+  const match=topicMatcher(rules.topics,new Map(examplesList));
   for(const n of docs){
     const manual=Object.hasOwn(rules.assign,n.id)?rules.assign[n.id]:null;
     const prev=old.get(n.id);
-    const cached=state.ruleHash===ruleHash&&prev?.version===n.version&&prev.name===n.name&&Array.isArray(prev.topicIds);
-    n.topicIds=manual?manual.filter(id=>ids.has(id)):cached?prev.topicIds:classify(n,rules.topics);
-    current.get(n.id).topicIds=n.topicIds;
+    const cached=state.ruleHash===ruleHash&&prev?.version===n.version&&prev.name===n.name&&Array.isArray(prev.directIds);
+    const result=manual?{topicIds:manual.filter(id=>ids.has(id)),hints:[],reasons:[]}:
+      cached?{topicIds:prev.directIds,hints:prev.hints||[],reasons:prev.reasons||[]}:match(n);
+    n.rejected=Object.hasOwn(rules.rejected||{},n.id)?rules.rejected[n.id]:[];
+    n.directIds=n.topicIds=result.topicIds.filter(id=>manual||!n.rejected.includes(id));
+    n.hints=result.hints.filter(h=>!n.rejected.includes(h.id));
+    n.reasons=result.reasons.filter(h=>n.topicIds.includes(h.id));
+    n.dismissed=Object.hasOwn(rules.dismissed||{},n.id)?rules.dismissed[n.id]:[];
+    n.classificationKey=topicHash+":"+n.version;
+    n.reviewed=rules.classified?.[n.id]===n.classificationKey;
+    n.attachments=[];
+    Object.assign(current.get(n.id),{directIds:n.directIds,hints:n.hints,topicIds:n.topicIds,reasons:n.reasons});
+  }
+  // 链接只在同一个存储根内解析。每次从直接归属重新计算，避免解绑后保留继承的课题。
+  const byId=new Map(docs.map(n=>[n.id,n])),paths=new Map(docs.map(n=>[n.name,n])),moved=new Map();
+  const identity=n=>JSON.stringify([n.name.slice(Math.max(n.name.lastIndexOf("/"),n.name.indexOf(":"))+1),n.created]);
+  for(const doc of docs){
+    const k=identity(doc);
+    moved.set(k,moved.has(k)?null:doc);
+  }
+  for(const n of docs){
+    const rec=current.get(n.id),link=n.magpieDocument;
+    delete rec.targetId;delete rec.linkKey;
+    if(n.image&&typeof link?.name==="string"&&typeof link.created==="string"&&
+        link.name.split(":")[0]===n.name.split(":")[0]){
+      const prev=old.get(n.id);
+      rec.linkKey=JSON.stringify([link.name,link.created]);
+      const direct=paths.get(link.name);
+      // 一旦锁定身份，原路径出现同名文件也不能接管已建立的关系。
+      const previous=prev?.linkKey===rec.linkKey&&prev.targetId;
+      const target=previous?byId.get(previous):direct?.created===link.created?direct:link.created&&moved.get(identity(link));
+      if(previous)rec.targetId=previous;
+      if(target&&target!==n&&!target.magpieDocument){
+        n.sourceId=rec.targetId=target.id;
+        target.attachments.push(n);
+        if(!Object.hasOwn(rules.assign,n.id)){
+          const inherited=target.directIds.filter(id=>!n.rejected.includes(id)&&!rules.topics.find(t=>t.id===id)?.skipIds?.includes(n.id));
+          n.topicIds=[...new Set([...n.directIds,...inherited])];
+          n.hints=n.hints.filter(h=>!n.topicIds.includes(h.id));
+        }
+      }
+    }
+    rec.topicIds=n.topicIds;
   }
   const pages=wikiPages(docs,rules.topics,rules.claims);
   async function saveRules(next){

@@ -25,6 +25,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  service:
+    name: NAS 服务与恢复
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node --test tests/server.test.mjs
+
   check:
     name: 编译与测试（${{ matrix.os }}）
     strategy:
@@ -71,7 +82,7 @@ jobs:
         run: pnpm check
 
       - name: 摘录与知识库测试
-        run: node --experimental-strip-types --test tests/quick-clip.test.mjs tests/library.test.mjs tests/search.test.mjs tests/research-engine.test.mjs tests/research-store.test.mjs
+        run: node --experimental-strip-types --test tests/quick-clip.test.mjs tests/clip-metadata.test.mjs tests/clip-permissions.test.mjs tests/attachments.test.mjs tests/document-links.test.mjs tests/providers.test.mjs tests/library.test.mjs tests/search.test.mjs tests/research-engine.test.mjs tests/research-store.test.mjs tests/feed.test.mjs tests/online.test.mjs
 
       # cargo 编译期 generate_context! 要读 ../dist，必须先产出前端构建
       - name: 前端构建（产出 dist/）

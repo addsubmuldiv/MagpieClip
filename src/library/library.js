@@ -10,6 +10,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 
 import {mountResearch} from "./research.js";
+import {mountFeed} from "./feed.js";
 import {mountDrafts} from "./drafts.js";
 import {organize,organizeBatch} from "./organize.js";
 import {trackReading,moveBookmark} from "./reading.js";
@@ -34,6 +35,7 @@ async function post(cmd,data={}){
     if(id!==revision)return;
     loading=false;
     const next=result.status.identity;
+    feed.context(next,result.status.service===true);
     if(identity!==next){
       clearAttachments();
       identity=next;
@@ -258,14 +260,16 @@ function list(){
     more.setAttribute("aria-label","更多操作 "+n.title);
     row.oncontextmenu=e=>noteMenu(n,e);
     row.classList.toggle("checked",tick.checked);
-    const summary=(n.summary||n.body||n.thought).replace(/\s+/g," ");
+    const preview=[n.summary,n.body,n.thought].find(text=>text.trim()&&text.trim()!==n.title.trim());
+    const summary=(preview||"").replace(/\s+/g," ");
     const index=words.length?key(summary).indexOf(words[0]):-1;
     const start=Math.max(0,index-25);
     if(n.image&&$("layout").value==="cards"){
       card.append(attachmentImage(n,n.image,true));
     }
-    card.append(el("b",(n.later?"◷ ":"")+(n.read?"✓ ":"")+(n.pinned?"↑ ":"")+(n.favorite?"★ ":"")+n.title),el("p",(start?"…":"")+summary.slice(start,start+155)),
-      el("small",(n.replica?"本地 + NAS · ":n.name.startsWith("nas:")?"NAS · ":"本地 · ")+(isNaN(n.date)?"日期未知":n.date.toLocaleDateString("zh-CN"))+"  ·  "+(n.tags.map(t=>"#"+t).join(" ")||"未分类"),"ellipsis"));
+    card.append(el("b",(n.later?"◷ ":"")+(n.read?"✓ ":"")+(n.pinned?"↑ ":"")+(n.favorite?"★ ":"")+n.title));
+    if(summary)card.append(el("p",(start?"…":"")+summary.slice(start,start+155)));
+    card.append(el("small",(n.replica?"本地 + NAS · ":n.name.startsWith("nas:")?"NAS · ":"本地 · ")+(isNaN(n.date)?"日期未知":n.date.toLocaleDateString("zh-CN"))+"  ·  "+(n.tags.map(t=>"#"+t).join(" ")||"未分类"),"ellipsis"));
     if(table){
       const date=isNaN(n.date)?"未知":n.date.toLocaleDateString("zh-CN");
       card.querySelector("small").remove();
@@ -362,7 +366,8 @@ function read(){
   const where=el("small",place(n.folder)+(n.replica?" · 两处相同，修改后需同步":"")+(n.trash?" · 删除于 "+new Date(n.trash.deletedAt).toLocaleString():""));
   root.append(toolbar,meta,where,title);
   const summary=el("p",n.summary,"summary");
-  if(n.summary&&n.summaryPosition!=="bottom")root.append(summary);
+  const showSummary=n.summary.trim()&&![n.title.trim(),n.body.trim()].includes(n.summary.trim());
+  if(showSummary&&n.summaryPosition!=="bottom")root.append(summary);
   if(n.source){
     const url=link(n.source);
     const source=url?button("↗ "+n.source,()=>post("link",{url}),"link ellipsis"):el("small",n.source);
@@ -383,14 +388,19 @@ function read(){
     zoom.append(img);root.append(zoom);
   }
   root.append(content);
-  if(n.summary&&n.summaryPosition==="bottom")root.append(summary);
+  if(showSummary&&n.summaryPosition==="bottom")root.append(summary);
   view.append(root);
   function render(){
     content.replaceChildren();
     if(n.thought){
       const aside=el("div",null,"thought");aside.append(el("b","我的想法"));markdown(aside,n.thought);content.append(aside);
     }
-    markdown(content,n.body);highlight(content);
+    markdown(content,n.body);
+    // 只有单段纯文本与标题完全相同时才省去副本，保留链接、强调、代码等原始排版。
+    const paragraph=content.lastElementChild;
+    if(n.body.trim()===n.title.trim()&&paragraph?.matches("p")&&!paragraph.childElementCount&&
+      paragraph.textContent.trim()===n.title.trim())paragraph.remove();
+    highlight(content);
   }
   if(!n.trash)research.attach(researchPanel,n);
   render();highlight(root.querySelector("h1"));
@@ -875,11 +885,12 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
-const research=mountResearch({notify,markdown,reload:(repair=false)=>post("load",{repair}),openNote:name=>{
+const research=mountResearch({notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
   const n=grouped.find(row=>row.name===name||row.replica===name);
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();
 }});
+const feed=mountFeed({research,notify,directory,reload:()=>post("load"),openSettings});
 const drafts=mountDrafts({notify,resume:resumeEdit});
 const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),notes:()=>notes});
 const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{

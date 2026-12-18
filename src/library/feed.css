@@ -1,0 +1,18 @@
+#feed small:not(:empty){color:var(--accent);font-weight:600}
+.feedDialog{width:min(660px,94vw);max-height:90vh}
+.feedDialog .topicTabs{margin:4px 0 8px;flex-wrap:wrap;gap:6px 16px}
+.feedDialog .danger:empty{display:none}
+.feedBody{overflow:auto;max-height:60vh;scrollbar-width:thin}
+.feedCard{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.feedCard:last-child{border-bottom:none}
+.feedCard b{display:block;font-size:16px;margin-top:4px}
+.feedCard p{margin:7px 0;white-space:pre-wrap;color:var(--text)}
+.feedCard summary{cursor:pointer;color:var(--accent);padding:5px 0}
+.feedDialog .link{padding:5px 10px 5px 0}
+.feedDialog .feedQuote{margin:8px 0;padding:6px 12px;background:var(--side);border-radius:8px}
+.feedDialog .feedQuote p{margin:2px 0;color:var(--muted);white-space:pre-wrap}
+.feedDialog label{display:block;margin-bottom:9px}
+.feedDialog textarea,.feedDialog select,.feedDialog input:not([type=checkbox]){font:inherit;color:inherit;background:var(--side);border:1px solid var(--line);border-radius:8px;max-width:100%}
+.feedDialog label[hidden]{display:none}
+.feedDialog select{margin-bottom:10px}
+.feedDialog textarea{display:block;width:100%;resize:vertical}

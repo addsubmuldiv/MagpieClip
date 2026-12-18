@@ -77,7 +77,8 @@ export function formatNote(data: {
   };
   const yaml = Object.entries(meta).filter(([,v]) => v !== undefined).map(([k,v]) => k+": "+JSON.stringify(v)).join("\n");
   const note = data.note.trim();
-  const raw="---\n"+yaml+"\n---\n\n"+(note ? "## 我的想法\n\n"+note+"\n\n" : "")+"## 摘录\n\n"+data.body+"\n";
+  // HTML 选区和旧模板可能带 CRLF。保持整篇换行一致，避免读取时把摘要块解析为正文。
+  const raw=("---\n"+yaml+"\n---\n\n"+(note ? "## 我的想法\n\n"+note+"\n\n" : "")+"## 摘录\n\n"+data.body+"\n").replace(/\r\n/g,"\n");
   return meta.summary ? withSummary(raw,meta.summary,data.summaryPosition || "top") : raw;
 }
 

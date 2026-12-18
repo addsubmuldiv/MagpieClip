@@ -9,6 +9,7 @@ import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type A
 import { applyTemplate, convert, formatNote, webSource } from "./format";
 import { currentTemplate, inferTemplate, restoreTemplate } from "./templates";
 import { checkIdentity } from "./identity";
+import {permissions, permissionsKey, prepareJob} from "./permissions.js";
 
 interface Draft { text: string; html: string; app: string; folder: string; source?: string; recovery?:Entry }
 const form = document.querySelector("form")!;
@@ -35,6 +36,51 @@ const feedback = field("feedback");
 const autoSwitch = field("automatic");
 const title = field("title");
 const tags = field("tags");
+const more=field("more");
+const skipAI=field("skipAI");
+const scope=field("sendScope");
+const policy=field("reviewPolicy");
+let organizedBody="";
+
+// 只切换可见字段，避免重建表单时丢失模板、附件或用户正在编辑的草稿。
+function compactMode(compact:boolean){
+  form.classList.toggle("compact",compact);
+  more.textContent=compact?"更多":"收起";
+  more.setAttribute("aria-expanded",String(!compact));
+  field("heading").textContent=compact?"新想法":"新摘录";
+  body.placeholder=compact?"记下刚才的想法…":"可粘贴图片、文本、Markdown 或网页内容";
+  showOrigin();
+}
+function showOrigin(){
+  const compact=form.classList.contains("compact");
+  const source=field("source").value;
+  const description=[currentTemplate()?.name,source].filter(Boolean).join(" · ");
+  field("origin").textContent=compact?description:draft?.app||"";
+  field("origin").title=description;
+}
+more.onclick=()=>{
+  compactMode(!form.classList.contains("compact"));
+  body.focus();
+};
+field("templates").addEventListener("input",showOrigin);
+function displayAutomation(){
+  const {organize,research,cross,selection}=permissions();
+  autoSwitch.textContent=selection?"选区整理已开启":"自动处理设置";
+  const actions=[organize?"整理":"",research?"研究":""].filter(Boolean);
+  field("afterSave").hidden=!actions.length;
+  policy.textContent="保存后 AI "+actions.join("、")+(scope.hidden?" ▾":" ▴");
+  scope.textContent=[
+    organize?"整理会发送正文前 16,000 字。":"",
+    research?"研究会发送本篇标题和正文前 6,000 字，以及同库"+(cross?"允许联想的":"同课题的")+"最多两篇摘录标题和原文片段，每段不超过 800 字。":"",
+    research?"共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。":"",
+    "纯图片不发送。「本次跳过」仅影响保存后的处理。"
+  ].join("");
+}
+policy.onclick=()=>{
+  scope.hidden=!scope.hidden;
+  policy.setAttribute("aria-expanded",String(!scope.hidden));
+  displayAutomation();
+};
 // 内容被编辑后，迟到的响应不能覆盖手写字段。再次生成仅刷新上次自动填写的值。
 const summary=field("summary");
 let summaryPosition:OrganizeOptions["position"]="top";
@@ -118,6 +164,7 @@ async function generate(automatic=false,polish=false) {
       if(polished)toggle.hidden=true;
       revert.hidden=!unmarked;
     }
+    organizedBody=body.value;
     compare();
     if(!automatic||writer?.dirty)writer?.changed();
     suggest.textContent = "✦ 重新生成";
@@ -212,7 +259,7 @@ form.addEventListener("input", event=>{
     compare();
   }
 });
-field("source").oninput = inferTemplate;
+field("source").oninput = ()=>{inferTemplate();showOrigin();};
 body.oninput = () => { beforeAI=""; resetMarks(); toggle.hidden = true; };
 
 const preview = document.querySelector<HTMLImageElement>("#preview")!;
@@ -331,7 +378,7 @@ form.addEventListener("paste", event => {
   if (!data.getData("text/plain") && !data.getData("text/html")) return;
   if (field("source").value === inferredSource) field("source").value = "";
   draft.app = "";
-  field("origin").textContent = "手动粘贴";
+  showOrigin();
   const html = data.getData("text/html");
   resetMarks();
   if(generatedSummary && summary.value===generatedSummary){
@@ -343,6 +390,7 @@ form.addEventListener("paste", event => {
   fill(data.getData("text/plain"), html);
   writer?.changed();
   inferTemplate();
+  showOrigin();
   compare();
 });
 
@@ -384,24 +432,43 @@ form.onsubmit = async event => {
   busy = submit.disabled = cancel.disabled = true;
   error.textContent = "";
   form.inert = true;
+  let jobKey="";
   try {
+    const allowed=permissions();
     const values = draftContent();
     const magpieId=draftId();
     const content=formatNote({...values,magpieId,magpieOriginal:beforeAI&&beforeAI!==values.body?beforeAI:undefined});
     const research=event.submitter?.id==="saveResearch";
+    let queueFailed=false;
+    if(!skipAI.checked&&body.value.trim()){
+      try {jobKey=await prepareJob(magpieId,options,values,organizedBody===body.value);}
+      catch {queueFailed=true;}
+    }
     if(research){try{localStorage.setItem("research.focus",magpieId);}catch{/* 存储受限时仍允许保存 */}}
-    await invoke("save_clip", { content, destination: draft.folder, research });
+    const current=permissions();
+    // 若正文还要整理，等待最终版本再提交给共享库，避免同一次保存产生两笔分析请求。
+    const allowResearch=!!jobKey&&allowed.research&&current.research&&!(current.organize&&organizedBody!==body.value);
+    await invoke("save_clip", { content, destination: draft.folder, research, background:!!jobKey,
+      allowResearch, allowCross:allowResearch&&allowed.cross&&current.cross });
     saved = true;
     try { await writer?.clear(); }
     catch(e){error.textContent="摘录已保存。"+String(e);return;}
     await checkIdentity(values, true);
     submit.textContent = "已保存";
+    if(queueFailed){
+      error.textContent="已保存，无法安排自动处理。可在知识库中手动整理或研究。";
+      return;
+    }
     await closeWindow();
   } catch (e) {
+    if(!saved&&jobKey)localStorage.removeItem(jobKey);
     error.textContent = String(e);
   } finally {
     busy = cancel.disabled = false;
-    submit.disabled = form.inert = saved;
+    // 成功后若清理草稿或安排自动处理失败，仍然允许用户关闭窗口。
+    form.inert=false;
+    submit.disabled=saved;
+    if(saved)for(const el of form.querySelectorAll<HTMLInputElement>("input,button,textarea,select"))el.disabled=el!==cancel;
   }
 };
 
@@ -419,6 +486,7 @@ invoke<Draft>("clip_draft").then(value => {
     toggle.textContent = "使用富文本转换结果";
   }
   if(recovered){
+    skipAI.checked=true;
     const entry=recovered.values;
     for(const key of ["title","body","tags","source","note"])field(key).value=entry[key]||"";
     summary.value=entry.summary||"";
@@ -445,15 +513,15 @@ invoke<Draft>("clip_draft").then(value => {
     }
     restoreTemplate(entry.template);
   } else inferTemplate();
+  compactMode(!recovered&&!body.value.trim());
   writer=autoDraft(field("draftState"),autosaveFields,()=>options,"","",recovered?.id);
   compare();
   form.inert = submit.disabled = false;
   (body.value ? field("title") : body).focus();
   // 仅对新摘录的初始选区自动发送。恢复草稿、编辑和切换窗口都不会触发。
-  const displayAuto=()=>{autoSwitch.textContent=localStorage.getItem(autoKey)==="yes"?"自动发送已开启":"自动发送已关闭";};
-  displayAuto();
-  window.addEventListener("storage",event=>{if(event.key===autoKey)displayAuto();});
-  if (!recovered && localStorage.getItem(autoKey)==="yes" && body.value.trim()) void generate(true);
+  displayAutomation();
+  window.addEventListener("storage",event=>{if(!event.key||event.key===autoKey||event.key===permissionsKey)displayAutomation();});
+  if (!recovered && permissions().selection && body.value.trim()) void generate(true);
 }).catch(e => {
   form.inert = false;
   error.textContent = String(e);
