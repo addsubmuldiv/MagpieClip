@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>拾趣 · 快捷摘录</title>
+  <link rel="stylesheet" href="/src/clip/clip.css">
+</head>
+<body>
+  <form>
+    <header><strong>新摘录</strong><small id="origin"></small></header>
+    <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
+    <section>
+      <div><label for="body">摘录内容</label><button type="button" id="toggle" hidden>使用原文</button></div>
+      <textarea id="body" required placeholder="未读到选区，可在此粘贴文本、Markdown 或网页内容"></textarea>
+    </section>
+    <label>来源<input id="source" placeholder="网页链接、论文或书名"></label>
+    <label>标签<input id="tags" placeholder="用逗号分隔，例如 推理，vLLM"></label>
+    <label>我的想法<textarea id="note" rows="2" placeholder="为什么值得收藏？"></textarea></label>
+    <small id="folder"></small>
+    <small role="alert" id="error"></small>
+    <footer><button type="button" id="cancel">取消</button><button type="submit" disabled>保存　Ctrl + Enter</button></footer>
+  </form>
+  <script type="module" src="/src/clip/main.ts"></script>
+</body>
+</html>

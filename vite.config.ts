@@ -20,6 +20,7 @@ export default defineConfig({
         main: "index.html",
         floating: "floating.html",
         toast: "toast.html",
+        clip: "clip.html",
         snap: "snap.html",
       },
     },

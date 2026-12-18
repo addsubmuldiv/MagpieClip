@@ -59,6 +59,8 @@ use macos::{
 mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::start;
+#[cfg(windows)]
+pub(crate) use windows::clip_selection;
 #[cfg(target_os = "windows")]
 use windows::{
     ax_service_probe as platform_ax_service_probe,

@@ -437,6 +437,8 @@ pub struct Settings {
     /// 访达选图取字全局快捷键（选图片文件→识别）；空串 = 禁用
     #[serde(default = "default_file_ocr_shortcut")]
     pub file_ocr_shortcut: String,
+    #[serde(default = "default_clip_shortcut")]
+    pub clip_shortcut: String,
     pub app_blacklist: Vec<String>,
     /// 兼容取词允许清单（仅 Windows，ADR-05 对位）：用户逐应用授权的「读不到选区时
     /// 借用一次复制」名单。空 = 兼容模式绝不发按键。条目与应用标识同一套语义
@@ -519,6 +521,10 @@ fn default_file_ocr_shortcut() -> String {
     "Alt+F".into()
 }
 
+fn default_clip_shortcut() -> String {
+    "Alt+Shift+K".into()
+}
+
 fn default_appearance() -> String {
     "auto".into()
 }
@@ -568,6 +574,7 @@ impl Default for Settings {
             ocr_explain_shortcut: default_ocr_explain_shortcut(),
             ocr_summarize_shortcut: default_ocr_summarize_shortcut(),
             file_ocr_shortcut: default_file_ocr_shortcut(),
+            clip_shortcut: default_clip_shortcut(),
             app_blacklist: Vec::new(),
             compat_apps: Vec::new(),
             debounce_ms: 200,
@@ -720,6 +727,7 @@ pub fn save_settings(
             || prev.ocr_translate_shortcut != settings.ocr_translate_shortcut
             || prev.ocr_explain_shortcut != settings.ocr_explain_shortcut
             || prev.ocr_summarize_shortcut != settings.ocr_summarize_shortcut
+            || prev.clip_shortcut != settings.clip_shortcut
             || prev.file_ocr_shortcut != settings.file_ocr_shortcut
     };
     let path = app.state::<SettingsPath>().0.clone();

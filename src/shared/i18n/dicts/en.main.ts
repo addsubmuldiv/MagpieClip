@@ -109,6 +109,8 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "sc.ocrExplain.desc": "Frame a screenshot and AI explains what it captured.",
   "sc.ocrSummarize.label": "Capture and summarize",
   "sc.ocrSummarize.desc": "Frame a screenshot and AI boils it down to the key points.",
+  "sc.clip.label": "Quick clip",
+  "sc.clip.desc": "Add a source, tags and notes. On Windows, the current selection is filled in when available.",
   "sc.fileOcr.label": "Text from images in Finder",
   "sc.fileOcr.desc": "Read text from the selected image files; from there it works like screen capture.",
   "sc.pressKeys": "Press a shortcut…",

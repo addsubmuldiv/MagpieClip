@@ -741,6 +741,9 @@ fn post_chord(chord: Chord, ctrl_held_by_user: bool) -> bool {
     }
 }
 
+mod clip;
+pub(crate) use clip::clip_selection;
+
 fn clip_read_text() -> Option<String> {
     arboard::Clipboard::new()
         .ok()
@@ -794,10 +797,9 @@ fn copy_once(snapshot: &Option<String>, chord: Chord, ctrl_held_by_user: bool) -
     // 超时诊断：一眼区分「复制键没生效」与「写了但读不到/是空文本」
     let seq_end = unsafe { GetClipboardSequenceNumber() };
     debug_log(format!(
-        "capture/windows: 兼容取词 {} 未命中：序号 {seq0}→{seq_end}（{}），末文本={:?}",
+        "capture/windows: 兼容取词 {} 未命中：序号 {seq0}→{seq_end}（{}）",
         chord.label(),
         if seq_end == seq0 { "序号未变" } else { "序号变了但文本为空或读不到" },
-        clip_read_text().map(|t| t.chars().take(40).collect::<String>()),
     ));
     None
 }

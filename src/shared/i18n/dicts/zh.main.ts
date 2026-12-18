@@ -103,6 +103,8 @@ export const zhMain = {
   "sc.ocrExplain.desc": "框选截图，AI 解释识别出的内容。",
   "sc.ocrSummarize.label": "识图总结",
   "sc.ocrSummarize.desc": "框选截图，AI 提炼识别内容要点。",
+  "sc.clip.label": "摘录到知识库",
+  "sc.clip.desc": "打开摘录窗口，填写来源、标签和想法。Windows 会尝试读取当前选区。",
   "sc.fileOcr.label": "访达选图取字",
   "sc.fileOcr.desc": "识别所选图片文件的文字，后续与识图取字一致。",
   "sc.pressKeys": "按下组合键…",

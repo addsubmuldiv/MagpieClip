@@ -9,6 +9,7 @@ mod entities;
 mod floating;
 mod i18n;
 mod obsidian;
+mod quick_clip;
 mod ocr;
 mod pageurl;
 mod paths;
@@ -101,6 +102,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         s.capture_enabled,
         None::<&str>,
     )?;
+    let clips_item = MenuItem::with_id(app, "clips_folder", i18n::t("tray.clipsFolder"), true, None::<&str>)?;
+    let clip_item = MenuItem::with_id(app, "quick_clip", &label(i18n::t("tray.quickClip"), &s.clip_shortcut), true, None::<&str>)?;
     let ocr_item = MenuItem::with_id(app, "ocr", &label(i18n::t("tray.ocr"), &s.ocr_shortcut), true, None::<&str>)?;
     let tr_item = MenuItem::with_id(app, "ocr_translate", &label(i18n::t("tray.ocrTranslate"), &s.ocr_translate_shortcut), true, None::<&str>)?;
     let ex_item = MenuItem::with_id(app, "ocr_explain", &label(i18n::t("tray.ocrExplain"), &s.ocr_explain_shortcut), true, None::<&str>)?;
@@ -116,6 +119,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[
         &capture_toggle,
         &sep1,
+        &clip_item,
+        &clips_item,
         &ocr_item,
         &tr_item,
         &ex_item,
@@ -140,13 +145,15 @@ pub enum OcrSlot {
     Panel,
     Auto(&'static str),
     FilePick,
+    QuickClip,
 }
-const OCR_SHORTCUT_SLOTS: [(&str, OcrSlot); 5] = [
+const OCR_SHORTCUT_SLOTS: [(&str, OcrSlot); 6] = [
     ("ocr_shortcut", OcrSlot::Panel),
     ("ocr_translate_shortcut", OcrSlot::Auto("translate")),
     ("ocr_explain_shortcut", OcrSlot::Auto("explain")),
     ("ocr_summarize_shortcut", OcrSlot::Auto("summarize")),
     ("file_ocr_shortcut", OcrSlot::FilePick),
+    ("clip_shortcut", OcrSlot::QuickClip),
 ];
 
 /// 各槽位当前注册的全局快捷键（流程见 OcrSlot）；handler 据此比对触发
@@ -300,6 +307,7 @@ pub fn apply_ocr_shortcuts(app: &tauri::AppHandle) {
             "ocr_shortcut" => s.ocr_shortcut.clone(),
             "ocr_translate_shortcut" => s.ocr_translate_shortcut.clone(),
             "ocr_explain_shortcut" => s.ocr_explain_shortcut.clone(),
+            "clip_shortcut" => s.clip_shortcut.clone(),
             "file_ocr_shortcut" => s.file_ocr_shortcut.clone(),
             _ => s.ocr_summarize_shortcut.clone(),
         }
@@ -516,6 +524,7 @@ fn main() {
                             .map(|(_, slot)| *slot);
                         if let Some(slot) = hit {
                             match slot {
+                                OcrSlot::QuickClip => quick_clip::open(app.clone()),
                                 OcrSlot::FilePick => start_file_ocr_flow(app.clone()),
                                 OcrSlot::Panel => start_ocr_flow(app.clone(), None),
                                 OcrSlot::Auto(a) => start_ocr_flow(app.clone(), Some(a)),
@@ -716,6 +725,8 @@ fn main() {
                     "ocr_translate" => start_ocr_flow(app.clone(), Some("translate")),
                     "ocr_explain" => start_ocr_flow(app.clone(), Some("explain")),
                     "ocr_summarize" => start_ocr_flow(app.clone(), Some("summarize")),
+                    "clips_folder" => quick_clip::browse(app.clone()),
+                    "quick_clip" => quick_clip::open(app.clone()),
                     "file_ocr" => start_file_ocr_flow(app.clone()),
                     "github" => {
                         let _ = open_url("https://github.com/demo007x/Magpie".into());
@@ -795,6 +806,8 @@ fn main() {
             ai::ai_chat,
             entities::detect_dates,
             obsidian::obsidian_append,
+            quick_clip::clip_draft,
+            quick_clip::save_clip,
             anki::anki_version,
             anki::anki_installed,
             anki::anki_deck_names,

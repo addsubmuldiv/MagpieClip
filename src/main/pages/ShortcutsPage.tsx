@@ -13,6 +13,7 @@ const SHORTCUT_ITEMS: Array<{
     | "ocrTranslateShortcut"
     | "ocrExplainShortcut"
     | "ocrSummarizeShortcut"
+    | "clipShortcut"
     | "fileOcrShortcut";
   /** 名称/描述的 i18n 键（sc.*），渲染时 t() 解析 */
   label: string;
@@ -20,6 +21,12 @@ const SHORTCUT_ITEMS: Array<{
   /** 出厂默认键位：重置按钮的目标值 */
   default: string;
 }> = [
+  {
+    key: "clipShortcut",
+    label: "sc.clip.label",
+    default: "Alt+Shift+K",
+    desc: "sc.clip.desc",
+  },
   {
     key: "ocrShortcut",
     label: "sc.ocr.label",
