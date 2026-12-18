@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyTemplate, selectTemplate, formatNote, render, splitHtml } from "../src/clip/format.ts";
+import { applyTemplate, selectTemplate, formatNote, render, splitHtml, webSource } from "../src/clip/format.ts";
 
 const base = { title: "", body: "  **原文**\n\n    code", source: "", tags: "", note: "", app: "" };
 test("Markdown keeps leading indentation and blank lines", () => {
@@ -16,6 +16,14 @@ test("metadata cannot inject YAML fields", () => {
 test("CF_HTML source and selected fragment only", () => {
   const sample = "Version:1.0\r\nSourceURL:https://example.org/a\r\n<html>before<!--StartFragment-->摘录<!--EndFragment-->after</html>";
   assert.deepEqual(splitHtml(sample), {source:"https://example.org/a", html:"摘录"});
+});
+test("source keeps article query and anchor but rejects non-web and credential URLs", () => {
+  const url = "https://example.org/article?id=42#section";
+  assert.equal(webSource(url), url);
+  assert.ok(formatNote({...base,source:webSource(url)}).includes(url));
+  for (const invalid of ["file:///private", "javascript:alert(1)", "https://user:pass@example.org", "https://example.org\nfake"]) {
+    assert.equal(webSource(invalid), "");
+  }
 });
 const text = textContent => ({nodeType:3,textContent});
 const tag = (nodeName, ...childNodes) => ({nodeName,childNodes});

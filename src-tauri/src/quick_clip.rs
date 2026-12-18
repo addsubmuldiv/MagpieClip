@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, WebviewUrl, WebviewWindowBuilder};
 pub(crate) struct Draft {
     pub text: String,
     pub html: String,
+    pub source: Option<String>,
     pub app: String,
     folder: String,
     recovery: Option<drafts::Record>,

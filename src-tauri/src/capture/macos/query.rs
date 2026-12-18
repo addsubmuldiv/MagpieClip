@@ -856,6 +856,10 @@ pub(super) unsafe fn anchored_to_gesture(el: AXUIElementRef, x: f64, y: f64) -> 
 
 /// 聚焦元素的 AXSelectedText（容器级聚合应答用的轻量读取；失败 = None）
 pub(super) unsafe fn focused_element_selected_text() -> Option<String> {
+    selected_text_with_source(None)
+}
+
+pub(super) unsafe fn selected_text_with_source(source: Option<&mut Option<String>>) -> Option<String> {
     let sys = AXUIElementCreateSystemWide();
     if sys.is_null() {
         return None;
@@ -872,6 +876,11 @@ pub(super) unsafe fn focused_element_selected_text() -> Option<String> {
         );
         if rc_s == 0 {
             out = cf_type_to_string(val);
+            if let Some(target) = source {
+                if out.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+                    *target = crate::pageurl::selection_url(el as AXUIElementRef);
+                }
+            }
         }
     }
     if !el.is_null() {

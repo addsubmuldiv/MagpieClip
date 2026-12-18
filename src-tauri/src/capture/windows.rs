@@ -741,6 +741,7 @@ fn post_chord(chord: Chord, ctrl_held_by_user: bool) -> bool {
     }
 }
 
+mod page_source;
 mod clip;
 pub(crate) use clip::clip_selection;
 

@@ -21,6 +21,9 @@ pub async fn frontmost_web_url(pid: i32) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use imp::selection_url;
+
+#[cfg(target_os = "macos")]
 mod imp {
     use core_foundation::base::{TCFType, CFTypeID};
     use core_foundation::boolean::CFBoolean;
@@ -59,6 +62,7 @@ mod imp {
     }
 
     struct AxC {
+        parent: CFStringRef,
         focused_window: CFStringRef,
         children: CFStringRef,
         role: CFStringRef,
@@ -73,6 +77,7 @@ mod imp {
     fn consts() -> &'static AxC {
         static CACHE: std::sync::OnceLock<AxC> = std::sync::OnceLock::new();
         CACHE.get_or_init(|| AxC {
+            parent: ax_string("AXParent"),
             focused_window: ax_string("AXFocusedWindow"),
             children: ax_string("AXChildren"),
             role: ax_string("AXRole"),
@@ -111,6 +116,28 @@ mod imp {
             CFRelease(v);
             None
         }
+    }
+
+    // 仅沿当前选区祖先寻找网页，不从其他窗口或侧栏猜测来源。
+    // 调用方在整个查询中持有焦点元素。每次 Copy 的父节点单独释放。
+    pub(crate) unsafe fn selection_url(focus: *mut c_void) -> Option<String> {
+        let mut node = focus;
+        CFRetain(node);
+        for _ in 0..40 {
+            let role = copy_attr(node, consts().role).and_then(|v| cf_to_string(v));
+            if role.as_deref() == Some("AXWebArea") {
+                let url = copy_attr(node, consts().url).and_then(|v| cf_to_string(v));
+                if url.as_ref().is_some_and(|u| u.starts_with("https://") || u.starts_with("http://")) {
+                    CFRelease(node);
+                    return url;
+                }
+            }
+            let parent = copy_attr(node, consts().parent);
+            CFRelease(node);
+            node = parent? as AXUIElementRef;
+        }
+        CFRelease(node);
+        None
     }
 
     /// 深度优先找 AXWebArea → AXURL。层数/子节点数设上限：AX 树最坏可达

@@ -57,13 +57,24 @@ pub(crate) fn clip_selection(app: &AppHandle, draft: &mut crate::quick_clip::Dra
     let Some(path) = process_path(pid) else { return };
     if crate::settings::is_blacklisted(app, &path, None) { return; }
     let Ok(aut) = uiautomation::core::UIAutomation::new() else { return };
-    let Ok(el) = aut.get_focused_element() else { return };
+    draft.app = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let browser = matches!(draft.app.to_ascii_lowercase().as_str(),
+        "msedge.exe" | "chrome.exe" | "firefox.exe" | "brave.exe" | "vivaldi.exe" | "opera.exe" | "arc.exe");
+    let Some(el) = page_source::clip_focus(&aut, browser) else { return };
+    if unsafe { GetForegroundWindow() != window } { return; }
     if el.is_password().unwrap_or(true) { return; }
     let (text, _) = walk_text_selection(&aut, &el);
     let same_window = || unsafe { GetForegroundWindow() == window && foreground_pid() == pid };
     if !same_window() { return; }
-    draft.app = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
     draft.text = text.unwrap_or_default();
+    let page = browser.then(|| page_source::document_url(&aut, &el)).flatten();
+    if !same_window() {
+        draft.text.clear();
+        return;
+    }
+    if !draft.text.trim().is_empty() {
+        draft.source = page.clone();
+    }
 
     // 兼容模式只用 Ctrl+Insert，避免在终端发送中断。已有图片、文件、HTML 等不借用。
     if !crate::settings::compat_allows(&crate::settings::current(app), &path) { return; }
@@ -90,5 +101,6 @@ pub(crate) fn clip_selection(app: &AppHandle, draft: &mut crate::quick_clip::Dra
     if same_window() && (draft.text.is_empty() || draft.text.trim() == copied.trim()) {
         draft.text = copied;
         draft.html = html;
+        draft.source = page;
     }
 }

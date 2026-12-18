@@ -1,10 +1,19 @@
 // 不挂载外部 HTML。只读惰性模板里的文本、结构和 HTTP(S) 链接。
+export function webSource(raw?: string | null): string {
+  const value = raw?.trim();
+  if (!value || !/^https?:\/\//i.test(value) || /[\r\n]/.test(value)) return "";
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? "" : value;
+  } catch { return ""; }
+}
+
 export function splitHtml(raw: string) {
   const start = "<!--StartFragment-->";
   const i = raw.indexOf(start);
   const j = raw.lastIndexOf("<!--EndFragment-->");
   const header = raw.slice(0, Math.max(0, raw.indexOf("<")));
-  const source = /^SourceURL:[ \t]*(https?:\/\/[^\r\n]+)/im.exec(header)?.[1]?.trim() ?? "";
+  const source = webSource(/^SourceURL:[ \t]*(https?:\/\/[^\r\n]+)/im.exec(header)?.[1]);
   const html = i >= 0 && j > i ? raw.slice(i + start.length, j) : raw.slice(header.length);
   return { source, html };
 }

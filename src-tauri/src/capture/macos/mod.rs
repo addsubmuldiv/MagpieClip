@@ -39,9 +39,11 @@ pub(crate) fn clip_selection(app: &AppHandle, draft: &mut crate::quick_clip::Dra
     if pid == std::process::id() as i32 || Some(pid) != frontmost_pid() { return; }
     let Some(path) = proc_path(pid) else { return };
     if crate::settings::is_blacklisted(app, &path, running_bundle_id(pid).as_deref()) { return; }
-    let Some(text) = (unsafe { query::focused_element_selected_text() }) else { return };
+    let mut source = None;
+    let Some(text) = (unsafe { query::selected_text_with_source(Some(&mut source)) }) else { return };
     if focused_pid() == Some(pid) && frontmost_pid() == Some(pid) {
         draft.text = text;
+        draft.source = source;
         draft.app = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
     }
 }
