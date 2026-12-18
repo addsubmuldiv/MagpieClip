@@ -57,12 +57,13 @@ export function convert(raw: string) {
 }
 
 export function formatNote(data: {
-  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string;
+  title: string; body: string; source: string; tags: string; note: string; app: string; image?: string; magpieDocument?: {name:string;title:string;created:string};
 }) {
   if (!data.body.trim() && !data.image) throw new Error("请填写摘录内容");
   const meta = {
     title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80) || "图片摘录",
     image: data.image || undefined,
+    magpieDocument: data.image ? data.magpieDocument : undefined,
     source: data.source.trim(),
     app: data.app,
     created: new Date().toISOString(),

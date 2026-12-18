@@ -18,7 +18,7 @@ export function parse(row) {
   const {header, body, sections} = parts(row.raw);
   const meta = {};
   for (const line of header.split(/\r?\n/)) {
-    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image):\s*(.*)$/.exec(line);
+    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieDocument):\s*(.*)$/.exec(line);
     if (m) try { meta[m[1]] = JSON.parse(m[2]); } catch { meta[m[1]] = m[2]; }
   }
   const title = String(meta.title || body.trim().split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 90) || row.name.slice(row.name.indexOf(":") + 1));
@@ -29,7 +29,7 @@ export function parse(row) {
   const path = row.trash?.original || row.name;
   const folder = path.slice(0, Math.max(path.indexOf(":") + 1, path.lastIndexOf("/")));
   const search = key([title, body, thought, source, app, summary, folder, ...tags].join("\n"));
-  return {...row, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
+  return {...row, created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
     image:typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)?meta.image:"",
     later:meta.later === true, read:meta.read === true,
     favorite:meta.favorite === true, pinned:meta.pinned === true};
@@ -38,7 +38,7 @@ export function parse(row) {
 export function patchNote(note, changes) {
   const {bom, nl, header, rest, sections, body} = parts(note.raw);
   let head = header;
-  for (const field of ["title", "source", "summary", "tags", "folder", "favorite", "pinned", "later", "read"]) {
+  for (const field of ["title", "source", "summary", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument"]) {
     if (!(field in changes) || JSON.stringify(changes[field]) === JSON.stringify(note[field])) continue;
     if (!head && /^---\r?\n/.test(rest)) throw Error("属性区未闭合，请先检查原文。");
     if (!head) head = "---" + nl + "---" + nl;

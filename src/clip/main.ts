@@ -1,3 +1,5 @@
+import {chooseDocument, validLink, type DocumentLink} from "../shared/documentLinks";
+import "../shared/documentLinks.css";
 import { keyTags, metadataPrompt } from "../shared/clipMetadata";
 import { aiChat } from "../shared/ai";
 import { invoke } from "@tauri-apps/api/core";
@@ -93,7 +95,24 @@ function fill(text: string, html: string) {
 }
 
 let image = "";
+let related: DocumentLink | undefined;
+function setDocument(doc?: DocumentLink) {
+  related = doc;
+  field("linked").hidden = !doc;
+  field("linkedTitle").textContent = doc ? "关联文档 · " + doc.title : "";
+  field("linkedTitle").title = doc?.name || "";
+}
+field("associate").onclick = () => {
+  const current = sequence;
+  chooseDocument(() => invoke("clip_documents"), doc => {
+    if (!image || current !== sequence || busy || saved) return;
+    setDocument(doc);
+    writer?.changed();
+  });
+};
+field("unlink").onclick = () => { setDocument(); writer?.changed(); };
 let loading = false;
+let recognizing = false;
 let sequence = 0;
 let comparison = 0;
 let timer = 0;
@@ -105,11 +124,11 @@ function draftFields() {
 }
 
 function draftContent() {
-  return applyTemplate(currentTemplate(),draftFields());
+  return applyTemplate(currentTemplate(),{...draftFields(),magpieDocument:related});
 }
 
 function autosaveFields() {
-  return {...draftFields(),template:JSON.stringify(currentTemplate()||null)};
+  return {...draftFields(),magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
 }
 
 function compare() {
@@ -137,6 +156,9 @@ const status = field("recognition");
 function clearImage() {
   sequence++;
   image = "";
+  setDocument();
+  recognizing = false;
+  field("recognize").disabled = false;
   loading = false;
   field("attachment").hidden = true;
   preview.removeAttribute("src");
@@ -153,7 +175,7 @@ field("image").onchange = () => {
 };
 
 function attach(file: File) {
-  if (busy || saved) return;
+  if (busy || saved || closing) return;
   if (image || loading) { error.textContent = "请先移除已有图片。"; return; }
   if (!/^image\/(jpeg|png)$/.test(file.type) || file.size > 2_940_000) {
     error.textContent = "请选择不超过 2.8 MiB 的 PNG 或 JPEG 图片。";
@@ -168,36 +190,50 @@ function attach(file: File) {
     loading = false;
     error.textContent = "图片读取失败。";
   };
-  reader.onload = async () => {
+  reader.onload = () => {
     if (request !== sequence) return;
     image = String(reader.result);
     preview.src = image;
+    loading = false;
     field("attachment").hidden = false;
     field("choose").hidden = true;
-    status.textContent = "本机正在识别图片文字…";
+    status.textContent = "可直接保存原图";
     writer?.changed();
     compare();
-    try {
-      const text = await invoke<string>("clip_image_ocr", {image});
-      if (request !== sequence || closing || busy || saved) return;
-      if (!text.trim()) throw Error();
-      body.value += (body.value ? "\n\n" : "") + text;
-      writer?.changed();
-      toggle.hidden = true;
-      status.textContent = "原图将一起保存，识别文字可编辑。";
-      compare();
-    } catch {
-      if (request === sequence) status.textContent = "未能识别文字，可直接保存原图。";
-    } finally {
-      if (request === sequence) {
-        loading = false;
-        error.textContent = "";
-      }
-    }
   };
   reader.readAsDataURL(file);
 }
-body.onpaste = event => {
+
+field("recognize").onclick = async () => {
+  if (!image || loading || busy || saved) return;
+  const request = sequence;
+  recognizing = field("recognize").disabled = true;
+  status.textContent = "本机识别中…";
+  let added = false;
+  try {
+    const text = await invoke<string>("clip_image_ocr", {image});
+    if (request !== sequence || closing || busy || saved) return;
+    if (!text.trim()) throw Error();
+    body.value += (body.value ? "\n\n" : "") + text;
+    added = true;
+    writer?.changed();
+    toggle.hidden = true;
+    status.textContent = "已添加识别文字";
+    compare();
+  } catch {
+    if (request === sequence) status.textContent = "识别失败，可保存原图";
+  } finally {
+    if (request === sequence) {
+      recognizing = false;
+      field("recognize").disabled = added;
+      if (error.textContent === "正在识别文字，请稍后保存。") error.textContent = "";
+    }
+  }
+};
+
+// 图片可从任意输入框粘贴。普通文字仍由当前输入框处理。
+form.addEventListener("paste", event => {
+  if (event.defaultPrevented || !draft || busy || saved) return;
   const data = event.clipboardData;
   const picture = Array.from(data?.files || []).find(file => file.type.startsWith("image/"));
   if (picture && !data?.getData("text/plain")) {
@@ -205,7 +241,7 @@ body.onpaste = event => {
     attach(picture);
     return;
   }
-  if (!data || !draft || body.selectionEnd - body.selectionStart !== body.value.length) return;
+  if (event.target !== body || !data || body.selectionEnd - body.selectionStart !== body.value.length) return;
   if (field("source").value === inferredSource) field("source").value = "";
   draft.app = "";
   field("origin").textContent = "手动粘贴";
@@ -216,7 +252,7 @@ body.onpaste = event => {
   writer?.changed();
   inferTemplate();
   compare();
-};
+});
 
 async function close() {
   if(closing || busy || document.querySelector("dialog[open]")){
@@ -234,7 +270,7 @@ async function close() {
   try{
     await confirmClose(writer,()=>{
       const fields=draftFields();
-      return formatNote({...fields,body:fields.body||fields.title||fields.note||"未完成的摘录"});
+      return formatNote({...fields,magpieDocument:related,body:fields.body||fields.title||fields.note||"未完成的摘录"});
     },()=>form.requestSubmit());
   }finally{closing=false;}
 }
@@ -252,6 +288,7 @@ form.onsubmit = async event => {
   event.preventDefault();
   if (busy || saved || !draft) return;
   if (loading) { error.textContent = "图片处理中，请稍后保存。"; return; }
+  if (image && recognizing) { error.textContent = "正在识别文字，请稍后保存。"; return; }
   busy = submit.disabled = cancel.disabled = true;
   error.textContent = "";
   form.inert = true;
@@ -296,6 +333,10 @@ invoke<Draft>("clip_draft").then(value => {
       field("attachment").hidden=false;
       field("choose").hidden=true;
       status.textContent="已恢复原图";
+      try {
+        const link = JSON.parse(entry.magpieDocument || "null");
+        if (validLink(link)) setDocument(link);
+      } catch { /* 旧草稿没有关联字段 */ }
     }
     restoreTemplate(entry.template);
   } else inferTemplate();

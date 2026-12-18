@@ -819,6 +819,7 @@ fn main() {
             entities::detect_dates,
             obsidian::obsidian_append,
             quick_clip::library::load_library,
+            quick_clip::library::clip_documents,
             quick_clip::library::update_tags,
             quick_clip::library::manage_library,
             quick_clip::library::batch::library_batch,

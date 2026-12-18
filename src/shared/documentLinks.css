@@ -1,0 +1,19 @@
+dialog.document-picker {
+  width: min(440px, 92vw);
+  max-height: 85vh;
+  padding: 18px;
+  border: 1px solid #8884;
+  border-radius: 14px;
+  color: inherit;
+  background: light-dark(#fff, #242429);
+}
+dialog.document-picker[open] { display: flex; flex-direction: column; gap: 10px; }
+.document-picker > input { width: 100%; font: inherit; padding: 8px; }
+.document-picker > div { overflow-y: auto; max-height: 48vh; }
+.document-picker > div button {
+  width: 100%; display: block; text-align: left; color: inherit; padding: 9px; overflow-wrap: anywhere;
+  border-radius: 6px; height: auto; white-space: normal;
+}
+.document-picker > div button:hover { background: #8882; }
+.document-picker small { display: block; font-weight: normal; flex: none; overflow-wrap: anywhere; white-space: normal; }
+.document-picker > button { align-self: flex-end; }

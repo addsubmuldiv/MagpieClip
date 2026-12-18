@@ -213,3 +213,6 @@ body:is([data-layout=cards],[data-layout=table]){grid-template-columns:clamp(155
 [data-layout=table] .card b{font-size:13px;-webkit-line-clamp:1}
 [data-layout=table] .cardRow :is(input,.more){top:9px}
 @media(max-width:980px){[data-layout] article{padding:15px}}
+.related-docs { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.related-docs button { font-size:13px; overflow-wrap:anywhere; height:auto; white-space:normal; text-align:left; }
+.related-docs img { vertical-align:middle; width:46px; height:36px; object-fit:contain; margin-right:8px; border-radius:4px; }

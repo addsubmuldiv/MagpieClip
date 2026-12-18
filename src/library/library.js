@@ -1,3 +1,5 @@
+import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
+import "../shared/documentLinks.css";
 import {mountSync} from "./sync.js";
 import {mountSearch} from "./search.js";
 import "./search.css";
@@ -261,6 +263,43 @@ function list(){
   $("selectAll").hidden=checked.size===visible.length;
   $("selectAll").textContent="全选 "+visible.length+" 条";
 }
+function showRelated(root,n){
+  const open = doc => {
+    selected=doc.name;
+    reset();
+  };
+  const area=el("div",null,"related-docs");
+  if(n.image){
+    const original=identity;
+    const update=link=>{
+      if(identity!==original)return notify("知识库已变化，请重新选择。");
+      changeNotes([n],()=>({magpieDocument:link})).catch(e=>notify(String(e)));
+    };
+    const link=n.magpieDocument;
+    if(validLink(link)){
+      const doc=resolveDocument(link,grouped);
+      if(doc)area.append(button("关联文档 · "+doc.title,()=>open(doc),"link"));
+      else area.append(el("small","关联文档暂不可用 · "+link.title));
+    }
+    if(!sync.readOnly){
+      area.append(button(validLink(link)?"更换文档":"关联文档",()=>{
+        const docs=grouped.filter(row=>!row.trash&&row.name!==n.name&&row.replica!==n.name);
+        chooseDocument(async()=>({docs,partial:false}),update);
+      }));
+      if(validLink(link))area.append(button("解除关联",()=>update(null)));
+    }
+  }
+  for(const picture of grouped){
+    if(!picture.image||picture.trash||!validLink(picture.magpieDocument)||picture.magpieDocument.created!==n.created)continue;
+    const target=resolveDocument(picture.magpieDocument,grouped);
+    if(!target||(target.name!==n.name&&target.replica!==n.name))continue;
+    const jump=button("关联图片 · "+picture.title,()=>open(picture),"link");
+    const thumb=el("img");thumb.src=picture.image;thumb.alt="";jump.prepend(thumb);
+    area.append(jump);
+  }
+  if(area.childElementCount)root.append(area);
+}
+
 function read(){
   const n=visible.find(n=>n.name===selected);
   const view=$("view");stopReading();view.replaceChildren();view.scrollTop=0;
@@ -311,6 +350,7 @@ function read(){
   const controls=el("div",null,"reading");
   if(!n.trash&&!sync.readOnly)controls.append(button(n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")),button(n.read?"标为未读":"标为已读",()=>toggle(n,"read")));
   root.append(controls);
+  if(!n.trash)showRelated(root,n);
   if(n.image){
     const img=el("img");img.src=n.image;img.alt="摘录原图";img.className="original";
     const zoom=button("",()=>showImage(n),"zoom");zoom.append(img);root.append(zoom);

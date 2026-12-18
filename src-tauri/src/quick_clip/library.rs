@@ -276,7 +276,96 @@ pub(super) async fn create(
     }
 }
 
+#[derive(Serialize)]
+pub struct Document {
+    name: String,
+    title: String,
+    created: String,
+}
+
+fn document(name: String, raw: &str) -> Document {
+    let mut lines = raw.trim_start_matches('\u{feff}').lines();
+    let first = lines.next().unwrap_or("");
+    let mut title = String::new();
+    let mut created = String::new();
+    if first == "---" {
+        for line in lines.by_ref().take_while(|line| *line != "---") {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let field = match key {
+                "title" => &mut title,
+                "created" => &mut created,
+                _ => continue,
+            };
+            *field = serde_json::from_str::<String>(value.trim())
+                .unwrap_or_else(|_| value.trim().into());
+        }
+    } else {
+        title = first
+            .trim_start_matches('#')
+            .trim()
+            .chars()
+            .take(90)
+            .collect();
+    }
+    if title.trim().is_empty() {
+        title = split(name.split_once(':').unwrap().1).1.to_string();
+    }
+    Document {
+        name,
+        title: title.chars().take(200).collect(),
+        created,
+    }
+}
+
+// 快捷摘录的选择器只接收标题和定位信息，不返回正文、图片，也不刷新回收站或离线缓存。
+#[tauri::command]
+pub async fn clip_documents(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<serde_json::Value, String> {
+    let identity = {
+        let sessions = super::SESSIONS.lock().unwrap();
+        let session = sessions.get(window.label()).ok_or("请从摘录窗口操作")?;
+        session
+            .destination
+            .as_ref()
+            .map_err(Clone::clone)?
+            .identity()
+    };
+    let loc = current(&app)?;
+    if loc.identity() != identity {
+        return Err("知识库已切换，请重新打开摘录窗口".into());
+    }
+    let mut docs = vec![];
+    let mut out = Listing {
+        status: serde_json::Value::Null,
+        dir: loc.label(),
+        rows: vec![],
+        folders: vec![],
+        skipped: 0,
+        errors: vec![],
+    };
+    for &nas in loc.order() {
+        scan_entries(&loc, nas, &mut out, Some(&mut docs)).await;
+    }
+    if current(&app)?.identity() != identity {
+        return Err("知识库已切换，请重新打开摘录窗口".into());
+    }
+    Ok(serde_json::json!({"docs": docs, "partial": out.skipped > 0 || !out.errors.is_empty()}))
+}
+
 async fn scan(loc: &Locations, nas: bool, out: &mut Listing) -> bool {
+    scan_entries(loc, nas, out, None).await
+}
+
+async fn scan_entries(
+    loc: &Locations,
+    nas: bool,
+    out: &mut Listing,
+    mut docs: Option<&mut Vec<Document>>,
+) -> bool {
     if !nas && loc.prefs.local.is_some() && !loc.local.is_dir() {
         out.errors
             .push("所选本地文件夹不可用，请检查磁盘或重新选择文件夹".into());
@@ -304,7 +393,7 @@ async fn scan(loc: &Locations, nas: bool, out: &mut Listing) -> bool {
                 continue;
             }
             if is_dir {
-                if !visible(&name) && path != TRASH {
+                if !visible(&name) && (path != TRASH || docs.is_some()) {
                     continue;
                 }
                 if path.split('/').count() > if trash { 59 } else { 58 } {
@@ -333,6 +422,10 @@ async fn scan(loc: &Locations, nas: bool, out: &mut Listing) -> bool {
                 out.skipped += 1;
                 continue;
             };
+            if let Some(list) = docs.as_mut() {
+                list.push(document(key(nas, &path), &raw));
+                continue;
+            }
             let hash = version(&raw);
             let info = trash_info(nas, &path);
             if let Some((ref meta, proof)) = info {
@@ -781,6 +874,39 @@ mod tests {
             errors: vec![],
         }
     }
+    #[test]
+    fn picker_lists_nested_notes_without_exposing_body_or_trash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: tmp.path().to_owned(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        tauri::async_runtime::block_on(async {
+            ensure(&loc, false, "论文").await.unwrap();
+            create(
+                &loc,
+                false,
+                "论文/a.md",
+                "---\r\ntitle: \"标题\"\r\ncreated: \"today\"\r\n---\r\nprivate",
+            )
+            .await
+            .unwrap();
+            ensure(&loc, false, TRASH).await.unwrap();
+            let old = trash_path("gone.md", "expired", 1);
+            create(&loc, false, &old, "expired").await.unwrap();
+            let mut docs = vec![];
+            let mut out = listing();
+            assert!(scan_entries(&loc, false, &mut out, Some(&mut docs)).await);
+            assert_eq!(docs.len(), 1);
+            assert_eq!(docs[0].title, "标题");
+            assert_eq!(docs[0].name, "local:论文/a.md");
+            assert_eq!(docs[0].created, "today");
+            assert!(out.rows.is_empty());
+            assert!(loc.local.join(old).exists());
+        });
+    }
+
     #[test]
     fn disconnected_local_folder_is_not_an_empty_library() {
         let tmp = tempfile::tempdir().unwrap();
