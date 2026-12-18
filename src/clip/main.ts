@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convert, formatNote } from "./format";
 
-interface Draft { text: string; html: string; app: string; folder: string }
+interface Draft { text: string; html: string; app: string; folder: string; source?: string }
 const form = document.querySelector("form")!;
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const body = document.querySelector<HTMLTextAreaElement>("#body")!;
@@ -85,6 +85,9 @@ invoke<Draft>("clip_draft").then(value => {
   draft = value;
   field("folder").textContent = field("folder").title = value.folder;
   field("origin").textContent = value.app;
+  if (value.source) {
+    field("source").value = inferredSource = value.source;
+  }
   fill(value.text, value.html);
   // 编辑器复制时往往同时给出着色 HTML 和 Markdown 源码，优先保留缩进与标记。
   if (/^(code|cursor|notepad\+\+|typora|obsidian|windsurf)\.exe$/i.test(value.app) && !toggle.hidden) {

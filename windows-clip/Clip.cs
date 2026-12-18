@@ -26,7 +26,7 @@ class Clip : ApplicationContext {
             base.WndProc(ref m);
         }
     }
-    class Draft { public string text="", html="", app="", folder=""; }
+    class Draft { public string text="", html="", app="", folder="", source=""; }
     class Command { public string cmd {get;set;} public string content {get;set;} }
     readonly NotifyIcon tray = new NotifyIcon();
     readonly Hotkey key = new Hotkey();
@@ -49,6 +49,69 @@ class Clip : ApplicationContext {
         }
         return path;
     }
+    static bool IsBrowser(string app) {
+        switch(app.ToLowerInvariant()) {
+            case "msedge.exe": case "chrome.exe": case "brave.exe":
+            case "vivaldi.exe": case "firefox.exe": case "opera.exe": return true;
+            default: return false;
+        }
+    }
+    // 地址栏有时会隐藏协议。文档值必须是完整网址，不从正文或搜索词猜测。
+    static string WebUrl(string raw, bool addressBar) {
+        if(String.IsNullOrWhiteSpace(raw)) return "";
+        string s=raw.Trim();
+        if(s.Length>16384 || s.IndexOfAny(new[]{'\r','\n','\t','\\'})>=0) return "";
+        if(addressBar && !s.Contains("://")) {
+            var host=s.Split('/','?','#')[0];
+            if(!host.Contains(".") || host.Contains(" ") || host.Contains(":")) return "";
+            s="https://"+s;
+        }
+        Uri u;
+        if(!Uri.TryCreate(s,UriKind.Absolute,out u) || (u.Scheme!="http" && u.Scheme!="https")
+            || u.Host.Length==0 || u.UserInfo.Length!=0) return "";
+        return s;
+    }
+    static string ElementUrl(AutomationElement element, bool addressBar) {
+        object value;
+        if(element.TryGetCurrentPattern(ValuePattern.Pattern,out value))
+            return WebUrl(((ValuePattern)value).Current.Value,addressBar);
+        return "";
+    }
+    static string BrowserUrl(IntPtr hwnd,AutomationElement selection) {
+        try {
+            // 优先读选区所属文档，保留浏览器折叠的协议、查询参数和锚点。
+            for(int i=0;selection!=null && i<12;i++,selection=TreeWalker.ControlViewWalker.GetParent(selection)) {
+                if(selection.Current.ControlType==ControlType.Document) {
+                    string url=ElementUrl(selection,false);
+                    if(url!="") return url;
+                    break;
+                }
+                if(selection.Current.ControlType==ControlType.Window) break;
+            }
+        } catch(InvalidOperationException) {}
+        try {
+            if(GetForegroundWindow()!=hwnd) return "";
+            var root=AutomationElement.FromHandle(hwnd);
+            var known=new OrCondition(
+                new PropertyCondition(AutomationElement.ClassNameProperty,"OmniboxViewViews"),
+                new PropertyCondition(AutomationElement.AutomationIdProperty,"addressEditBox"),
+                new PropertyCondition(AutomationElement.AutomationIdProperty,"urlbar-input"),
+                new PropertyCondition(AutomationElement.NameProperty,"地址和搜索栏"),
+                new PropertyCondition(AutomationElement.NameProperty,"地址栏和搜索栏"),
+                new PropertyCondition(AutomationElement.NameProperty,"Address and search bar"));
+            var bar=root.FindFirst(TreeScope.Descendants,new AndCondition(known,
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit),
+                new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
+            if(bar==null || bar.Current.IsPassword || bar.Current.HasKeyboardFocus) return "";
+            // 拒绝网页里冒充浏览器地址栏的输入框。
+            for(var parent=TreeWalker.ControlViewWalker.GetParent(bar);parent!=null;
+                parent=TreeWalker.ControlViewWalker.GetParent(parent)) {
+                if(parent.Current.ControlType==ControlType.Document) return "";
+                if(Automation.Compare(parent,root)) return ElementUrl(bar,true);
+            }
+        } catch { /* 没有可读的地址栏时保留手填入口 */ }
+        return "";
+    }
     static Draft ReadSelection(IntPtr source) {
         var d=new Draft();
         try {
@@ -66,6 +129,11 @@ class Clip : ApplicationContext {
                 var text=ranges[0].GetText(-1);
                 if(!String.IsNullOrWhiteSpace(text) && GetForegroundWindow()==source) {
                     d.text=text;
+                    if(IsBrowser(d.app)) {
+                        var selected=el;
+                        var url=Task.Run(()=>BrowserUrl(source,selected));
+                        if(url.Wait(400) && GetForegroundWindow()==source) d.source=url.Result;
+                    }
                     break;
                 }
             }
@@ -119,7 +187,7 @@ class Clip : ApplicationContext {
             if(capture) {
                 var hwnd=GetForegroundWindow();
                 var read=Task.Run(()=>ReadSelection(hwnd));
-                if(await Task.WhenAny(read,Task.Delay(850))==read) d=await read;
+                if(await Task.WhenAny(read,Task.Delay(1300))==read) d=await read;
             }
             d.folder=folder;
             var form=new Form { Text="拾趣 · 快捷摘录", Icon=tray.Icon, StartPosition=FormStartPosition.CenterScreen,

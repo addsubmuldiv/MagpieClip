@@ -6,8 +6,13 @@ using System.Windows.Forms;
 
 class Setup {
     const string Home = @"D:\software\Magpie";
-    static readonly string[] Files = { "MagpieClip.exe", "Microsoft.Web.WebView2.Core.dll",
-        "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "LICENSE.txt" };
+    static readonly string[] Files = { "Microsoft.Web.WebView2.Core.dll",
+        "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "LICENSE.txt", "MagpieClip.exe" };
+    const string Previous = "7F17294102B1154B6D8C76F19564F0C5E80E8DABE5E8874D78C9C0A7A0DA4AC4";
+    static string Hash(Stream s) {
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(s)).Replace("-","");
+    }
 
     static void Install(string path) {
         Directory.CreateDirectory(path);
@@ -16,11 +21,16 @@ class Setup {
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
                 if (stream == null) throw new IOException("安装包缺少 " + name);
                 if (File.Exists(file)) {
-                    using (var prev = File.OpenRead(file)) {
-                        if (prev.Length != stream.Length) throw new IOException("已有不同版本的文件，请先移走 " + file);
-                        for (int i=0; i<stream.Length; i++)
-                            if (prev.ReadByte()!=stream.ReadByte()) throw new IOException("已有不同版本的文件，请先移走 " + file);
-                    }
+                    string old;
+                    using (var prev = File.OpenRead(file)) old=Hash(prev);
+                    if(old==Hash(stream)) continue;
+                    if(name!="MagpieClip.exe" || old!=Previous) throw new IOException("发现未知版本，已保留原文件 " + file);
+                    stream.Position=0;
+                    string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try {
+                        using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write)) stream.CopyTo(output);
+                        File.Replace(temp,file,file+"."+Guid.NewGuid().ToString("N")+".bak");
+                    } finally { if(File.Exists(temp)) File.Delete(temp); }
                 } else {
                     using (var output = new FileStream(file,FileMode.CreateNew,FileAccess.Write)) stream.CopyTo(output);
                 }
@@ -36,9 +46,14 @@ class Setup {
                 return 0;
             }
             Application.EnableVisualStyles();
-            if (MessageBox.Show("将快捷摘录安装到 " + Home + "，创建桌面快捷方式并启动。\n\n选中文字后按 Alt + Q，保存时按 Ctrl + Enter。","拾趣 · 安装快捷摘录",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
+            if (MessageBox.Show("安装或更新快捷摘录到 " + Home + "，保留笔记与设置。\n\n请先保存草稿，右键托盘里的拾趣图标并选择退出。","拾趣 · 浏览器来源更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
+            System.Threading.Mutex active;
+            while(System.Threading.Mutex.TryOpenExisting(@"Local\MagpieQuickClip",out active)) {
+                active.Dispose();
+                if(MessageBox.Show("拾趣仍在运行。请从托盘退出后点重试。","拾趣",MessageBoxButtons.RetryCancel)!=DialogResult.Retry) return 0;
+            }
             Install(Home);
-            var exe = Path.Combine(Home,Files[0]);
+            var exe = Path.Combine(Home,"MagpieClip.exe");
             try {
                 var link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"拾趣快捷摘录.lnk");
                 if(!File.Exists(link)) {
