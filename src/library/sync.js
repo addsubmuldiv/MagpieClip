@@ -5,7 +5,6 @@ import {listen} from "@tauri-apps/api/event";
 import "./sync.css";
 
 const timestamp=time=>new Date(time).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
-const bytes=n=>n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KiB":(n/1048576).toFixed(1)+" MiB";
 const rawText=n=>n.raw.replace(/^image: "data:image[^\n]+/m,"[图片]");
 const fields=[
   ["正文",n=>n.body],["我的想法",n=>n.thought],["标签",n=>n.tags.join("、")],
@@ -29,7 +28,7 @@ function difference(text,other){
   ];
 }
 
-export function mountSync({$,directory,command,notify,el,load,notes}){
+export function mountSync({$,directory,command,notify,el,openStorage,load,notes}){
   const button=$("sync"),details=$("report"),banner=$("connection");
   const action=(label,fn,style="")=>{
     const b=el("button",label,style);
@@ -43,9 +42,7 @@ export function mountSync({$,directory,command,notify,el,load,notes}){
   const offline=()=>state.nas==="offline"||state.nas==="login";
   const incomplete=()=>failed||offline()||state.nas==="partial"||!!issues.length;
   const frozen=()=>failed||!!state.readonly||(state.mode==="nas"&&offline());
-  const openStorage=()=>{$("storage").click();};
   const refresh=()=>load();
-  const cache=cacheControls({$,el,action,command,load,notify});
   banner.setAttribute("role","status");
   details.setAttribute("aria-live","polite");
 
@@ -123,7 +120,7 @@ export function mountSync({$,directory,command,notify,el,load,notes}){
     ].filter(Boolean).join("。");
     if(incomplete()){
       for(const reason of issues)params.push(el("p",reason));
-      params.push(action("检查存储设置",()=>{$("command").close();openStorage();},"link"));
+      params.push(action("打开存储与同步",()=>{$("command").close();openStorage();},"link"));
     }
     if(state.report?.Err)params.push(el("p",state.report.Err,"danger"));
     for(const path of result?.conflicts||[]){
@@ -301,50 +298,5 @@ export function mountSync({$,directory,command,notify,el,load,notes}){
       });
     }catch(error){notify(String(error));}
   }
-  return {reset,history,update,failure,...cache,get unavailable(){return incomplete();},get readOnly(){return frozen();}};
-}
-
-// 仅 NAS 时需要单独征得本机保存许可。换账号或目录后旧授权不沿用。
-function cacheControls({$,el,action,command,load,notify}){
-  const block=el("div"),check=el("input"),label=el("label"),hint=el("small"),warning=el("small");
-  let saved=null;
-  block.id="syncCache";
-  check.type="checkbox";check.id="keepOffline";
-  label.append(check,el("span","在此设备保留只读离线副本"));
-  const clear=action("清除本机副本",()=>{
-    if($("connect").disabled)return;
-    const identity=saved.identity;
-    command("清除本机副本？","将关闭这份知识库的离线阅读，并移除本机缓存的正文和图片。NAS 原件会保留。",[],"清除副本",async()=>{
-      await invoke("clear_offline_cache",{identity});
-      $("locations").close();await load();notify("已清除本机副本");
-    });
-  },"danger");
-  block.append(label,hint,clear);warning.id="cacheWarning";
-  $("remote").after(block,warning);
-  const same=()=>saved&&$("address").value.trim()===saved.prefs.address&&$("user").value.trim()===saved.prefs.user;
-  function mode(){
-    block.hidden=$("mode").value!=="nas";
-    if(!saved)return;
-    const unchanged=same();
-    const estimate=unchanged&&saved.prefs.mode==="nas"?saved.estimatedBytes:null;
-    const size=estimate==null?"首次完整读取后显示占用":"预计约 "+bytes(estimate);
-    hint.textContent="在本机保存全部正文和图片，离线时可搜索和阅读。"+size+"。";
-    if(unchanged&&saved.cachedAt)hint.textContent+="已有副本 "+bytes(saved.cacheBytes)+" · "+timestamp(saved.cachedAt);
-    clear.hidden=!unchanged||(!saved.cachedAt&&!saved.prefs.offline_cache);
-    warning.hidden=!(saved.cachedAt||saved.prefs.offline_cache)||(unchanged&&!block.hidden&&check.checked);
-    warning.textContent="保存后将清除原知识库的离线副本，NAS 原件会保留。";
-  }
-  check.onchange=mode;
-  for(const id of ["user","address"])$(id).addEventListener("input",()=>{
-    check.checked=false;
-    mode();
-  });
-  return {
-    settings(info){
-      saved=info;check.checked=!!info.prefs.offline_cache;mode();
-      $("password").autofocus=info.prefs.mode!=="local"&&!info.connected;
-    },
-    mode,
-    prefs(){return {offline_cache:$("mode").value==="nas"&&check.checked};}
-  };
+  return {reset,history,update,failure,get unavailable(){return incomplete();},get readOnly(){return frozen();}};
 }

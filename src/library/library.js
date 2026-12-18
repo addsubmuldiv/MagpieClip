@@ -67,51 +67,15 @@ async function post(cmd,data={}){
     incoming=[];folders=[];finish({});
   }
 }
-let local;
-const dialog=$("locations");
-function mode(){
-  const value=$("mode").value;
-  $("schedule").hidden=!value.endsWith("First");
-  $("localRow").hidden=value==="nas";
-  $("remote").hidden=value==="local";
-  $("address").disabled=value==="local";
-  sync.mode();
-  $("connect").textContent=value==="local"?"保存":"验证并保存";
+function openSettings(page){
+  return invoke("open_settings",{page}).catch(error=>notify(String(error)));
 }
-$("mode").onchange=mode;
-$("storage").onclick=async()=>{
-  try{
-    const info=await invoke("storage_info");
-    for(const k of ["mode","address","user"])$(k).value=info.prefs[k];
-    $("interval").value=String(info.prefs.sync_minutes||0);
-    local=info.prefs.local;
-    $("localPath").textContent=info.local;
-    $("password").placeholder=info.connected?"已连接，留空沿用当前密码":"";
-    $("storageError").textContent="";
-    sync.settings(info);mode();dialog.showModal();
-  }catch(e){notify(String(e));}
-};
-$("pick").onclick=async()=>{
-  try{
-    const path=await invoke("choose_folder");
-    if(path){local=path;$("localPath").textContent=path;}
-  }catch(e){$("storageError").textContent=String(e);}
-};
-$("back").onclick=()=>dialog.close();
-dialog.oncancel=e=>{if($("connect").disabled)e.preventDefault();};
-dialog.onclose=()=>{$("password").value="";};
-dialog.querySelector("form").onsubmit=async e=>{
-  e.preventDefault();
-  $("connect").disabled=$("back").disabled=true;
-  $("storageError").textContent="正在检查保存位置…";
-  const prefs={sync_minutes:$("schedule").hidden?0:Number($("interval").value),mode:$("mode").value,local,address:$("address").value.trim(),user:$("user").value.trim()};
-  try{
-    Object.assign(prefs,sync.prefs());
-    await invoke("configure_storage",{prefs,password:$("password").value});
-    ++revision;research.load({},[]);sync.reset(prefs.mode.endsWith("First"));dialog.close();loading=true;incoming=[];folders=[];finish({});await post("load");
-  }catch(error){$("storageError").textContent=String(error);}
-  finally{$("connect").disabled=$("back").disabled=false;}
-};
+$("settings").onclick=()=>openSettings();
+listen("storage-changed",()=>{
+  ++revision;research.load({},[]);sync.reset(false);
+  loading=true;incoming=[];folders=[];finish({});
+  void post("load");
+});
 function el(tag,text,cls){
   const e=document.createElement(tag);
   if(text!=null)e.textContent=text;
@@ -367,7 +331,7 @@ function read(){
     const empty=el("div",null,"readerEmpty");
     if(loading)return;
     if(!notes.length&&sync.unavailable){
-      empty.append(icon("offline",32),el("h2","暂时无法显示摘录"),el("p","请检查保存位置和连接，再重新读取。"),button("存储设置",()=>$("storage").click(),"primary"),button("重新读取",()=>post("load")));
+      empty.append(icon("offline",32),el("h2","暂时无法显示摘录"),el("p","请检查保存位置和连接，再重新读取。"),button("存储与同步",()=>openSettings("storage"),"primary"),button("重新读取",()=>post("load")));
     }else if(notes.length||isTrash()){
       empty.append(icon("search",32),el("h2",isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"),button("查看全部摘录",()=>reset(),"link"));
     }else{
@@ -604,7 +568,7 @@ function folderSelect(paths,value){
   return select;
 }
 function folderEditor(path,rename=false){
-  if(!path)return notify("没有可用的文件夹，请检查存储设置。");
+  if(!path)return notify("没有可用的文件夹，请检查「设置」中的存储位置。");
   const field=el("input");field.placeholder="文件夹名称";field.required=true;
   const params=[field];
   const parent=folderSelect(folders,path);
@@ -917,7 +881,7 @@ const research=mountResearch({notify,markdown,reload:(repair=false)=>post("load"
   selected=n.name;reset();
 }});
 const drafts=mountDrafts({notify,resume:resumeEdit});
-const sync=mountSync({$,directory,command,notify,el,load:()=>post("load"),notes:()=>notes});
+const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),notes:()=>notes});
 const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{
   topics:()=>research.filterTopics(),refresh:()=>refresh(true),notify
 });

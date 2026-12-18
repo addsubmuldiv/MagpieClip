@@ -5,6 +5,9 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import {
+  Archive,
+  HardDrive,
+  WandSparkles,
   Ban,
   BookOpen,
   Cpu,
@@ -40,7 +43,13 @@ import AboutPage, { type UpdateInfo } from "./pages/AboutPage";
 import UpdateModal from "./UpdateModal";
 import ShortcutsPage from "./pages/ShortcutsPage";
 
+import StoragePage from "./pages/StoragePage";
+import { ClipPreferences, OrganizePreferences } from "./pages/ClipPreferences";
+
 type Page =
+  | "storage"
+  | "clips"
+  | "organize"
   | "model"
   | "prompts"
   | "vision"
@@ -58,6 +67,9 @@ type Page =
   | "about";
 
 const NAV_ICONS: Record<Page, React.ReactNode> = {
+  clips: <Archive size={15} />,
+  storage: <HardDrive size={15} />,
+  organize: <WandSparkles size={15} />,
   model: <Cpu size={15} strokeWidth={1.75} />,
   prompts: <Sparkles size={15} strokeWidth={1.75} />,
   vision: <ImageIcon size={15} strokeWidth={1.75} />,
@@ -90,12 +102,7 @@ const IS_MAC = /Mac/i.test(navigator.platform);
 export default function App() {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const [settings, setSettings] = useState<Settings | null>(null);
-  // 启动默认页（智能默认）：一个模型服务都没配过 → 停在「模型」页（引导完成 BYOK
-  // 关键配置）；已配置 → 进「划词」页（产品核心）。用户点过导航后 userPage 落定，
-  // 此后去哪页完全由用户掌控
-  const [userPage, setUserPage] = useState<Page | null>(null);
-  const page = userPage ?? "model";
-  const setPage = (p: Page) => setUserPage(p);
+  const [page, setPage] = useState<Page>("model");
   // 应用版本：运行时读取 tauri.conf.json 的权威值（不再手写，避免与配置漂移）
   const [appVersion, setAppVersion] = useState("");
   // 划词捕获能力位：后端真实可用才显示「划词/禁用应用」导航（Windows 后端落地自动出现）
@@ -103,59 +110,18 @@ export default function App() {
   // 本地朗读能力位：仅 macOS（音色包按需下载，与平台能力门控同一约定）
   const [speechReady, setSpeechReady] = useState(false);
 
-  /** T 型导航分组（顶部横条切组、左栏切组内页）：每页恰属一组——组无独立
-      状态，由 page 推导，点组 tab 跳该组第一个可见页。14 页（黑名单、权限
-      曾并入他页，2026-11-17 起各自恢复独立子菜单；词典页 2026-11-19 新增）。
-      平台能力门控在渲染层生效 */
-  const NAV_GROUPS: Array<{
-    label: string;
-    items: Array<[Page, string, boolean]>;
-  }> = [
-    {
-      label: "nav.capture",
-      items: [
-        ["capture", "nav.capture", captureReady],
-        ["shortcuts", "nav.shortcuts", true],
-        // 翻译/搜索引擎列表只在划词、识图动作里被消费：跟随动作配置归入
-        // 划词组（2026-11-19 自 AI 服务组迁入，组件零改动）
-        ["translate", "nav.translate", true],
-        ["search", "nav.search", true],
-        // 禁用应用只影响划词行为，随划词能力显隐
-        ["blocklist", "nav.blocklist", captureReady],
-      ],
-    },
-    {
-      label: "nav.group.ai",
-      items: [
-        ["model", "nav.model", true],
-        ["prompts", "nav.prompts", true],
-        // 识图配置：识图动作是否由模型直接看图，依赖模型页的服务配置
-        ["vision", "nav.vision", true],
-        ["speech", "nav.speech", speechReady],
-      ],
-    },
-    {
-      label: "nav.group.dest",
-      items: [
-        ["obsidian", "nav.obsidian", true],
-        ["anki", "nav.anki", true],
-        ["dict", "nav.dict", true],
-      ],
-    },
-    {
-      label: "nav.group.app",
-      items: [
-        // 通用偏好是设置组的高频页，排前；权限是配置一次基本不再动的授权
-        // 卡点（仅 macOS 有意义，Windows 无此项），排后
-        ["general", "nav.general", true],
-        ["perms", "nav.perms", IS_MAC],
-        ["about", "nav.about", true],
-      ],
-    },
+  // 入口来自知识库、托盘和摘录。常用页始终可见，能力相关的页面按平台显示。
+  const groups: Array<{label: string; items: Array<[Page, boolean?]>}> = [
+    {label:"nav.group.library", items:[["general"],["storage"],["clips"],["shortcuts"]]},
+    {label:"nav.group.ai", items:[["model"],["organize"],["prompts"],["vision"],["speech",speechReady]]},
+    {label:"nav.group.tools", items:[["capture",captureReady],["translate"],["search"],["blocklist",captureReady]]},
+    {label:"nav.group.dest", items:[["obsidian"],["anki"],["dict"]]},
+    {label:"nav.group.system", items:[["perms",IS_MAC],["about"]]},
   ];
-  const activeGroup =
-    NAV_GROUPS.find((g) => g.items.some(([id]) => id === page)) ?? NAV_GROUPS[0];
-
+  useEffect(() => {
+    document.querySelector<HTMLElement>(".content")?.scrollTo(0,0);
+    document.querySelector(".nav-item.active")?.scrollIntoView({block:"nearest"});
+  }, [page]);
 
   useEffect(() => {
     getVersion().then(setAppVersion).catch(() => undefined);
@@ -266,7 +232,6 @@ export default function App() {
         invoke<Settings>("get_settings")
           .then((s) => {
             if (!stop) {
-              setUserPage(current => current ?? (s.providers.length ? "capture" : "model"));
               settingsRef.current = s;
               setSettings(s);
             }
@@ -280,11 +245,11 @@ export default function App() {
     };
   }, []);
 
-  // 状态栏菜单「功能设置」→ 打开主窗口并跳到对应页
+  // 上下文入口只定位到对应页面，托盘和侧栏「设置」保留上次查看的页面。
   useEffect(() => {
     const un = listen<string>("nav://page", (e) => {
       const p = e.payload as Page;
-      if (p === "model" || p === "capture" || p === "about") setPage(p);
+      if (["model","organize","storage","clips","about","capture"].includes(p)) setPage(p);
     });
     return () => {
       un.then((f) => f());
@@ -353,49 +318,35 @@ export default function App() {
 
   return (
     <div className="shell">
-      {/* T 型两级导航：顶部横条切组、左侧竖栏切组内页面。组无独立状态——
-          由 page 推导（页面必属于某组），点组 tab 跳该组第一个可见页 */}
       <header className="topbar">
-        {/* 品牌区一行化：图标 + 名称；版本号只在关于页出现（顶栏那份是冗余） */}
         <div className="brand">
-          <img className="mark" src={markIcon} alt={t("main.appName")} />
-          <div className="brand-name">{t("main.appName")}</div>
+          <img className="mark" src={markIcon} alt="" />
+          <div className="brand-name">{t("main.appName")} · {t("nav.group.app")}</div>
         </div>
-        <div className="group-tabs">
-          {NAV_GROUPS.map((g) => (
-            <button
-              key={g.label}
-              className={`group-tab ${g.items.some(([id]) => id === page) ? "on" : ""}`}
-              onClick={() => {
-                const first = g.items.find(([, , show]) => show);
-                if (first) setPage(first[0]);
-              }}
-            >
-              {t(g.label)}
-            </button>
-          ))}
-        </div>
+        <h1>{t("nav."+page)}</h1>
       </header>
       <div className="shell-body">
         <aside className="side">
-          <nav className="nav">
-            {activeGroup.items
-              .filter(([, , show]) => show)
-              .map(([id, labelKey]) => (
-                <button
-                  key={id}
-                  data-nav={id}
-                  className={`nav-item ${page === id ? "active" : ""}`}
-                  onClick={() => setPage(id)}
-                >
-                  <span className="nav-ic">{NAV_ICONS[id]}</span>
-                  {t(labelKey)}
-                </button>
-              ))}
+          <nav className="nav" aria-label={t("nav.group.app")}>
+            {groups.map(group => (
+              <div key={group.label} role="group" aria-label={t(group.label)}>
+                <div className="nav-label">{t(group.label)}</div>
+                {group.items.filter(([,visible])=>visible!==false).map(([id]) => (
+                  <button key={id} data-nav={id} aria-current={page===id?"page":undefined}
+                    className={page===id?"nav-item active":"nav-item"} onClick={()=>setPage(id)}>
+                    <span className="nav-ic">{NAV_ICONS[id]}</span>
+                    {t("nav."+id)}
+                  </button>
+                ))}
+              </div>
+            ))}
           </nav>
         </aside>
 
-      <main className="content">
+        <main className="content">
+          {page === "storage" && <StoragePage />}
+          {page === "clips" && <ClipPreferences />}
+          {page === "organize" && <OrganizePreferences />}
           {page === "capture" && (
             <CapturePage settings={settings} patch={patch} saveNow={saveNow} />
         )}

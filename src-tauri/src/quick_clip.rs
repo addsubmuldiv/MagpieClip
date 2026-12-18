@@ -45,9 +45,15 @@ pub fn new_clip(app: AppHandle, target: Option<String>) {
     open_at(app, target)
 }
 #[tauri::command]
-pub fn ai_settings(app: AppHandle) {
+pub fn open_settings(app: AppHandle, page: Option<String>) -> Result<(), String> {
     crate::show_main_window(&app);
-    let _ = app.emit_to("main", "nav://page", "model");
+    if let Some(page) = page {
+        if !matches!(page.as_str(), "model" | "organize" | "storage" | "clips") {
+            return Err("找不到对应的设置页面".into());
+        }
+        app.emit_to("main", "nav://page", page).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn open(app: AppHandle) {

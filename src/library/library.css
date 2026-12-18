@@ -71,13 +71,6 @@ footer{justify-content:flex-end;margin-top:20px}
 #message{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--card);padding:10px 20px;border-radius:9px;max-width:80vw}
 @media(max-width:920px){nav,main{padding:12px 8px}article{padding:20px}.read{font-size:15px}}
 
-#locations label{display:grid;gap:5px;margin-top:13px}
-#locations select,#locations input{color:var(--text);background:var(--side);font:inherit;border:1px solid var(--line);padding:8px;border-radius:7px;width:100%}
-#locations small,#locations p,#localPath{display:block;font-size:13px;margin-top:10px;color:var(--sec);overflow-wrap:anywhere}
-#localRow[hidden]{display:none}
-#pick{flex-shrink:0;color:var(--accent)}
-#connect{background:var(--accent);color:var(--on-accent);padding:7px 16px}
-#storageError{color:var(--danger)}
 
 [hidden]{display:none!important}
 #folders{overflow:auto;max-height:27vh;min-height:40px}

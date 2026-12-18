@@ -78,7 +78,7 @@ export function aiClassify(docs,topics,onApply){
     const next=button("下一批",()=>page(offset+batchSize));
     const back=button("关闭",close);
     const ok=button("确认发送",run,"primary");
-    const settings=button("模型设置",()=>invoke("ai_settings").catch(e=>{status.textContent=String(e);}),"link");
+    const settings=button("模型设置",()=>invoke("open_settings",{page:"model"}).catch(e=>{status.textContent=String(e);}),"link");
     let model,offset=0,phase="setup",controller,token=0;
     function update(){
       if(phase==="review"){

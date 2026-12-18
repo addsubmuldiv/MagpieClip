@@ -36,7 +36,7 @@
     <button id="trash">回收站 <small></small></button>
     <button id="sync" hidden>立即同步</button>
     <button id="report" hidden></button>
-    <button id="storage">存储设置</button>
+    <button id="settings">设置</button>
   </div>
 </nav>
 <dialog id="tagManager">
@@ -97,30 +97,6 @@
     <button type="button" id="batchApply">确认修改</button>
   </footer>
 </dialog>
-<dialog id="locations"><form>
-  <h2>存储设置</h2>
-  <label>保存顺序<select id="mode">
-    <option value="local">仅本地</option><option value="nas">仅 NAS</option>
-    <option value="localFirst">本地优先，失败时保存到 NAS</option>
-    <option value="nasFirst">NAS 优先，失败时保存到本地</option>
-  </select></label>
-  <section id="localRow"><span id="localPath"></span><button type="button" id="pick">选择文件夹</button></section>
-  <div id="remote">
-    <label>WebDAV 文件夹地址<input id="address" type="url" placeholder="https://nas.example.com:5006/Notes/Clips/"></label>
-    <label>NAS 用户名<input id="user" autocomplete="off"></label>
-    <label>密码<input id="password" type="password" autocomplete="off"></label>
-    <small>使用已有文件夹和受信任的 HTTPS 证书。密码仅用于本次运行，重启后需重新连接。</small>
-  </div>
-  <div id="schedule">
-    <label>双向同步<select id="interval">
-      <option value="0">仅手动</option><option value="5">每 5 分钟</option><option value="15">每 15 分钟</option><option value="60">每小时</option><option value="360">每 6 小时</option>
-    </select></label>
-    <small>同步会把两个文件夹里的摘录互相复制。请使用专用目录。冲突时保留双方内容，等你选择。</small>
-  </div>
-  <p>新摘录先按优先级保存。已打开的草稿沿用原保存顺序。</p>
-  <div id="storageError" role="alert"></div>
-  <footer><button type="button" id="back">取消</button><button id="connect" type="submit">保存</button></footer>
-</form></dialog>
 <button id="undo" hidden></button>
 <div role="status" id="message" hidden></div>
 <script type="module" src="/src/library/library.js"></script></body></html>

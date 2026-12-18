@@ -1,6 +1,6 @@
 import {chooseDocument, validLink, type DocumentLink} from "../shared/documentLinks";
 import "../shared/documentLinks.css";
-import {getOptions,showOptions,type OrganizeOptions} from "../shared/organizeOptions.js";
+import {getOptions,autoKey,type OrganizeOptions} from "../shared/organizeOptions.js";
 import {parseMetadata,metadataPrompt} from "../shared/clipMetadata";
 import { aiChat } from "../shared/ai";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,7 +33,6 @@ let inferredSource = "";
 const suggest = document.querySelector<HTMLButtonElement>("#suggest")!;
 const feedback = field("feedback");
 const autoSwitch = field("automatic");
-const autoKey = "clip.auto";
 const title = field("title");
 const tags = field("tags");
 // 内容被编辑后，迟到的响应不能覆盖手写字段。再次生成仅刷新上次自动填写的值。
@@ -57,7 +56,7 @@ function previewPolish(before:string,after:string):Promise<boolean>{
   });
 }
 const revert=field("revertMarks");
-field("organizeOptions").onclick=showOptions;
+
 summary.oninput=()=>{generatedSummary="";};
 function resetMarks(){
   polished=false;
@@ -75,12 +74,12 @@ let generatedTitle = "";
 let generatedTags = "";
 title.oninput = () => { generatedTitle = ""; };
 tags.oninput = () => { generatedTags = ""; };
-field("settings").onclick = async () => {
-  try {
-    await invoke("ai_settings");
-    feedback.textContent = "请在模型设置中配置默认服务。";
-  } catch (e) { feedback.textContent = String(e); }
-};
+function settings(page:string){
+  return invoke("open_settings",{page}).catch(e=>{feedback.textContent=String(e);});
+}
+field("settings").onclick=()=>settings("model");
+field("organizeOptions").onclick=()=>settings("organize");
+autoSwitch.onclick=()=>settings("clips");
 async function generate(automatic=false,polish=false) {
   const beforeBody=body.value,content=polished?beforeBody:unmarked||beforeBody;
   const prefs={...getOptions(),polish:!automatic&&polish};
@@ -451,15 +450,10 @@ invoke<Draft>("clip_draft").then(value => {
   form.inert = submit.disabled = false;
   (body.value ? field("title") : body).focus();
   // 仅对新摘录的初始选区自动发送。恢复草稿、编辑和切换窗口都不会触发。
-  autoSwitch.checked = localStorage.getItem(autoKey) === "yes";
-  autoSwitch.onchange = () => {
-    localStorage.setItem(autoKey, autoSwitch.checked ? "yes" : "no");
-    if (autoSwitch.checked && !recovered && body.value.trim()) void generate(true);
-  };
-  window.addEventListener("storage", event => {
-    if (event.key === autoKey) autoSwitch.checked = event.newValue === "yes";
-  });
-  if (!recovered && autoSwitch.checked && body.value.trim()) void generate(true);
+  const displayAuto=()=>{autoSwitch.textContent=localStorage.getItem(autoKey)==="yes"?"自动发送已开启":"自动发送已关闭";};
+  displayAuto();
+  window.addEventListener("storage",event=>{if(event.key===autoKey)displayAuto();});
+  if (!recovered && localStorage.getItem(autoKey)==="yes" && body.value.trim()) void generate(true);
 }).catch(e => {
   form.inert = false;
   error.textContent = String(e);

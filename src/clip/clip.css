@@ -31,8 +31,6 @@ button:disabled { opacity: .55; cursor: default; }
 #suggest { background:var(--soft); font-weight:600; }
 #feedback:not(:empty) { flex-basis:100%; white-space:normal; }
 
-#ai .auto{display:flex;align-items:center;gap:4px;font-size:12px}
-#automatic{width:auto}
 
 [hidden], #duplicate:empty, #templateError:empty { display:none; }
 #origin { flex:1; }

@@ -7,7 +7,7 @@ const paths={
   favorites:"M12 3l2.9 5.9 6.6 1-4.8 4.7 1.1 6.4-5.8-3.1-5.8 3.1 1.1-6.4-4.8-4.7 6.6-1Z",
   later:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2",
   trash:"M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
-  storage:"M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12 M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M9 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  settings:"M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12 M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M9 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   new:"M12 5v14M5 12h14",
   edit:"M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1Z M14 6l4 4",
   more:"M4 12h.5M12 12h.5M20 12h.5",
@@ -22,7 +22,7 @@ export function icon(name,size=16){
   path.setAttribute("d",paths[name]);svg.append(path);return svg;
 }
 export function decorate(){
-  for(const id of ["all","pictures","drafts","favorites","later","trash","storage","new","reload"]){
+  for(const id of ["all","pictures","drafts","favorites","later","trash","settings","new","reload"]){
     const b=document.getElementById(id);
     if(id==="reload")b.replaceChildren();
     b.prepend(icon(id));

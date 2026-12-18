@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {keyTags, metadataPrompt} from "../src/shared/clipMetadata.ts";
+import {getOptions, saveOptions} from "../src/shared/organizeOptions.js";
+
+test("settings reuse earlier AI defaults and never enable automatic polishing", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const prefs = new Map([["clip.organizeOptions.v1", '{"bold":false,"density":"low","position":"bottom"}']]);
+  Object.defineProperty(globalThis, "localStorage", {configurable:true, value:{
+    getItem:k=>prefs.get(k), setItem:(k,v)=>prefs.set(k,v)
+  }});
+  try {
+    const options = getOptions();
+    assert.equal(options.bold,false);
+    assert.equal(options.layout,true);
+    assert.equal(options.position,"bottom");
+    saveOptions({...options, density:"high", polish:true});
+    assert.deepEqual(getOptions(),{...options,density:"high",polish:false});
+    assert.throws(()=>saveOptions({polish:true}), /至少选择/);
+    assert.equal(getOptions().density,"high");
+  } finally {
+    if(previous)Object.defineProperty(globalThis,"localStorage",previous);
+    else delete globalThis.localStorage;
+  }
+});
 
 test("ranked AI keywords exclude broad terms and duplicates before the limit", () => {
   assert.deepEqual(keyTags(["AI", "人工智能", " #多智能体协作", "团队扩展系数，任务加速比", "模型推理时长"]),

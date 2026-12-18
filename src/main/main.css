@@ -90,9 +90,8 @@ body {
   height: 100vh;
 }
 
-/* ---- 顶栏：品牌居左 + 组 tabs 居中（T 型导航的横边，见 App.tsx NAV_GROUPS） ---- */
 .topbar {
-  position: relative; /* 组 tabs 绝对居中的锚 */
+  position: relative;
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -105,6 +104,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 180px;
   padding: 0 6px;
 }
 
@@ -119,54 +119,32 @@ body {
   letter-spacing: 0.02em;
 }
 
-/* 组 tabs：macOS 分段控件——一条凹陷浅槽装四组，选中项是浮起白卡（投影 + 发丝描边）。
-   对窗口真居中（brand 宽度 ~100px、槽半宽 ~180px，最窄窗口下也不会压到品牌区） */
-.group-tabs {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  background: var(--hov);
-  border-radius: 9px;
-}
-
-.group-tab {
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: 12.5px;
-  letter-spacing: 0.01em;
-  color: var(--sec);
-  padding: 4px 14px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: color 140ms, background 140ms, box-shadow 140ms;
-}
-
-.group-tab:hover {
-  color: var(--text);
-}
-
-.group-tab.on {
-  color: var(--text);
+.topbar h1 {
+  margin: 0 0 0 44px;
+  font-size: 14px;
   font-weight: 600;
-  background: var(--card);
-  box-shadow:
-    0 0 0 0.5px var(--line),
-    0 1px 2.5px rgba(0, 0, 0, 0.12);
 }
-
+.side::-webkit-scrollbar { display:block; width:5px; }
+.side::-webkit-scrollbar-thumb { background:var(--line); border-radius:4px; }
+.nav-label {
+  margin: 14px 9px 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+}
+.nav > :first-child .side::-webkit-scrollbar { display:block; width:5px; }
+.side::-webkit-scrollbar-thumb { background:var(--line); border-radius:4px; }
+.nav-label { margin-top: 0; }
+.nav-item { width: 100%; }
 .shell-body {
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
-/* ---- 侧栏（T 型竖边：当前组内的页面项） ---- */
+/* ---- 设置侧栏 ---- */
 .side {
+  overflow-y: auto;
   width: 196px;
   flex-shrink: 0;
   background: var(--side);
@@ -1826,3 +1804,14 @@ input.recording {
   line-height: 1.65;
   color: var(--text);
 }
+
+/* 知识库设置与现有偏好页共用卡片、切换按钮和保存栏。 */
+#storageForm fieldset { margin:0; padding:0; border:0; min-width:0; }
+#storageForm .row-sub { overflow-wrap:anywhere; }
+#storageForm .btn, .settings-save .btn { flex:none; }
+#storageForm select, .clip-prefs select { width:auto; max-width:70%; }
+.nas-fields { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.nas-fields .wide { grid-column:1/-1; }
+.clip-prefs .row-sub { display:block; }
+.settings-save { padding-top:12px; background:var(--bg); align-items:center; }
+.settings-save .row-sub { margin-right:auto; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }

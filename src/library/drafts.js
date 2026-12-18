@@ -18,9 +18,9 @@ function markdown(v) {
 export function mountDrafts({notify,resume}){
   const link=$("drafts"), d=node("dialog");
   d.id="draftBox";
-  d.innerHTML='<header><h2>本机草稿</h2><button type="button">关闭</button></header><label><input type="checkbox"> 在这台设备自动暂存当前知识库的草稿</label><small>修改后会将正文和附图存到本机，供重启后继续编辑。关闭暂存不会删除已有草稿。</small><section role="alert"></section><div></div>';
+  d.innerHTML='<header><h2>本机草稿</h2><button type="button">关闭</button></header><button type="button" class="link" id="draftSettings">摘录与草稿设置</button><section role="alert"></section><div></div>';
   document.body.append(d);
-  const box=d.querySelector("div"),error=d.querySelector("section"),policy=d.querySelector("input");
+  const box=d.querySelector("div"),error=d.querySelector("section");
   d.querySelector("button").onclick=()=>d.close();
   let identity="", editing, readValues, request=0, closing=false;
   const state=$("draftState");
@@ -79,7 +79,6 @@ export function mountDrafts({notify,resume}){
       const info=await invoke("draft_list",{summary:!d.open});
       if(seq!==request)return;
       identity=info.identity;
-      policy.checked=info.enabled;
       link.querySelector("small").textContent=(info.count??info.rows.length)||"";
       if(d.open){
         error.textContent=info.skipped?"有 "+info.skipped+" 份草稿无法读取。":"";
@@ -93,12 +92,7 @@ export function mountDrafts({notify,resume}){
     d.showModal();
     refresh();
   };
-  policy.onchange=async()=>{
-    policy.disabled=true;
-    try{await invoke("draft_options",{enabled:policy.checked,identity});}
-    catch(e){policy.checked=!policy.checked;report(e);}
-    finally{policy.disabled=false;}
-  };
+  $("draftSettings").onclick=()=>invoke("open_settings",{page:"clips"}).catch(report);
 
   async function close(){
     if(closing||$("writeSave").disabled||document.querySelector(".draftConfirm[open]")){

@@ -1,7 +1,7 @@
 import {Channel,invoke} from "@tauri-apps/api/core";
 import {draftId} from "../clip/draft-guard";
 import {metadataPrompt,parseMetadata} from "../shared/clipMetadata";
-import {getOptions,showOptions} from "../shared/organizeOptions";
+import {getOptions} from "../shared/organizeOptions";
 import {key,split} from "./notes";
 import "./organize.css";
 
@@ -153,12 +153,12 @@ function open(rows,apply,editing){
   const defaults=el("button","设置默认选项");
   defaults.className="link";
   defaults.title="设置以后每次整理的默认选项，不改变本次选择";
-  defaults.onclick=showOptions;
+  defaults.onclick=()=>invoke("open_settings",{page:"organize"}).catch(e=>{notice.textContent=reason(e);});
   choices.append(position,density,defaults,warning);
   warning.hidden=true;
   preview.replaceChildren(choices);
   settings.hidden=false;cancel.disabled=false;cancel.textContent="取消";
-  settings.onclick=()=>invoke("ai_settings").catch(e=>{notice.textContent=reason(e);});
+  settings.onclick=()=>invoke("open_settings",{page:"model"}).catch(e=>{notice.textContent=reason(e);});
   cancel.onclick=stop;
   dialog.oncancel=e=>{e.preventDefault();stop();};
   dialog.onclose=()=>{phase="closed";controller?.abort();window.removeEventListener("focus",inspect);};

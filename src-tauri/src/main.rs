@@ -721,8 +721,7 @@ fn main() {
                     "capture_toggle" => {
                         settings::toggle_capture_enabled(app.clone());
                     }
-                    // 「打开MagpieClip」只亮窗不指定页：落到启动默认逻辑（未配模型 → 模型页，
-                    // 已配 → 划词页）；此前「功能设置」硬跳 model 页，智能默认后过时
+                    // 从托盘打开和知识库共用的设置窗口，保留当前页。
                     "home" => show_main_window(app),
                     "check_update" => check_update_from_tray(app),
                     "ocr" => start_ocr_flow(app.clone(), None),
@@ -798,6 +797,7 @@ fn main() {
                     api.prevent_close();
                 } else if window.label() == "main" {
                     api.prevent_close();
+                    let _ = window.emit_to("main", "settings://hidden", ());
                     let _ = window.hide();
                 }
             }
@@ -848,7 +848,7 @@ fn main() {
             quick_clip::locations::choose_folder,
             quick_clip::locations::configure_storage,
             quick_clip::new_clip,
-            quick_clip::ai_settings,
+            quick_clip::open_settings,
             quick_clip::clip_draft,
             quick_clip::save_clip,
             anki::anki_version,

@@ -3,4 +3,6 @@ export interface OrganizeOptions {
   position:"top"|"bottom"; density:"low"|"medium"|"high";
 }
 export function getOptions():OrganizeOptions;
-export function showOptions():void;
+export const autoKey:string;
+export function saveOptions(options:OrganizeOptions):void;
+export const organizeFields:Record<Exclude<keyof OrganizeOptions,"polish"|"position"|"density">,string>;

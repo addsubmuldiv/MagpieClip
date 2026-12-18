@@ -539,7 +539,7 @@ pub fn clear_offline_cache(
     window: WebviewWindow,
     identity: String,
 ) -> Result<(), String> {
-    check(&window)?;
+    super::locations::check_settings(&window)?;
     super::locations::clear_cache(&app, &identity)
 }
 fn tagged(raw: &str, tags: &[String]) -> Result<String, String> {

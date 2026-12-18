@@ -110,7 +110,7 @@ export function analysisDialog({title,instructions,rows,progress,review,render})
     sources.append(details);
   }
   const cancel=button("关闭",()=>dialog.close());
-  const settings=button("模型设置",()=>invoke("ai_settings").catch(e=>{status.textContent=String(e);}),"link");
+  const settings=button("模型设置",()=>invoke("open_settings",{page:"model"}).catch(e=>{status.textContent=String(e);}),"link");
   const run=button("确认发送并分析",generate,"primary");
   function finish(stop=false){
     clearTimeout(timer);

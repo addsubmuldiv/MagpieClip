@@ -139,6 +139,9 @@ impl Store {
                 .destination
                 .clone()?
         };
+        Self::for_location(app, &loc)
+    }
+    fn for_location(app: &AppHandle, loc: &locations::Locations) -> Result<Self, String> {
         let identity = loc.identity();
         let dir = app
             .path()
@@ -236,20 +239,24 @@ pub fn draft_options(
     enabled: Option<bool>,
     identity: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    if window.label() != "library" && !window.label().starts_with("quick-clip-") {
-        return Err("请从摘录或知识库操作".into());
-    }
-    {
+    // 设置窗仅读写当前库的偏好，不能注册为草稿编辑器，否则关闭设置时会阻止退出。
+    let store = if window.label() == "main" {
+        Store::for_location(&app, &locations::current(&app)?)?
+    } else {
+        if window.label() != "library" && !window.label().starts_with("quick-clip-") {
+            return Err("请从摘录或知识库操作".into());
+        }
         let mut windows = WINDOWS.lock().unwrap();
         // 退出确认期间打开的新窗口未参与本次确认，不能在它日后关闭时补执行退出。
         if windows.ready.insert(window.label().to_owned()) {
             windows.quitting = false;
         }
-    }
-    let store = Store::open(&app, &window)?;
+        drop(windows);
+        Store::open(&app, &window)?
+    };
     if let Some(enabled) = enabled {
+        locations::check_settings(&window)?;
         store.verify(identity.as_deref().unwrap_or_default())?;
-        locations::check(&window)?;
         let _lock = DISK.lock().unwrap();
         store.write(
             &store.dir.join("preference"),

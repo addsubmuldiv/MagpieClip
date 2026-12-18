@@ -2,7 +2,7 @@ use super::{dav::Dav,library::status};
 use sha2::{Digest,Sha256};
 use serde::{Deserialize,Serialize};
 use std::{fs,path::PathBuf,sync::Mutex,io::Write};
-use tauri::{AppHandle,Manager,WebviewWindow};
+use tauri::{AppHandle,Emitter,Manager,WebviewWindow};
 
 #[derive(Default,Clone,Copy,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
@@ -87,7 +87,7 @@ impl Locations {
     pub fn label(&self)->String{
         self.order().iter().map(|nas|if *nas{format!("NAS · {}",self.prefs.address)}else{if self.local.is_absolute(){format!("本地 · {}",self.local.display())}else{"本地目录不可用".into()}}).collect::<Vec<_>>().join(" → ")
     }
-    pub(super) fn remote(&self)->Result<&Dav,String>{self.nas.as_ref().ok_or_else(||"请在存储设置中连接 NAS".into())}
+    pub(super) fn remote(&self)->Result<&Dav,String>{self.nas.as_ref().ok_or_else(||"请打开「设置」中的「存储与同步」连接 NAS".into())}
     pub async fn save(&self,content:&str)->Result<String,String>{
         let id=format!("{}-{}",chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"),uuid::Uuid::new_v4().simple());
         let mut failures=vec![];
@@ -116,9 +116,13 @@ impl Locations {
 pub fn check(w:&WebviewWindow)->Result<(),String>{
     if w.label()=="library"{Ok(())}else{Err("请从知识库操作".into())}
 }
+// 设置窗只管理保存位置。读写笔记和同步冲突仍限制在知识库窗口。
+pub(super) fn check_settings(window:&WebviewWindow)->Result<(),String>{
+    if window.label()=="main"{Ok(())}else{Err("请从设置窗口操作".into())}
+}
 #[tauri::command]
 pub fn storage_info(app:AppHandle,window:WebviewWindow)->Result<serde_json::Value,String>{
-    check(&window)?;
+    check_settings(&window)?;
     let loc=current(&app)?;
     let (bytes,time,estimate)=status::Store::new(&app,&loc)?.info();
     Ok(serde_json::json!({"prefs":loc.prefs,"local":loc.local,"connected":loc.nas.is_some(),
@@ -126,12 +130,12 @@ pub fn storage_info(app:AppHandle,window:WebviewWindow)->Result<serde_json::Valu
 }
 #[tauri::command]
 pub async fn choose_folder(window:WebviewWindow)->Result<Option<PathBuf>,String>{
-    check(&window)?;
+    check_settings(&window)?;
     Ok(rfd::AsyncFileDialog::new().set_title("选择摘录文件夹").pick_folder().await.map(|f|f.path().to_owned()))
 }
 #[tauri::command]
 pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Preferences,password:String)->Result<(),String>{
-    check(&window)?;
+    check_settings(&window)?;
     let prev=current(&app)?;
     if prefs.mode!=Mode::Nas { if let Some(path)=&prefs.local{
         if !path.is_absolute() || !path.is_dir(){return Err("请选择现有的本地目录".into())}
@@ -179,5 +183,6 @@ fn persist(app:&AppHandle,loc:Locations)->Result<(),String>{
     tmp.write_all(&serde_json::to_vec(&loc.prefs).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     tmp.persist(path).map_err(|e|e.to_string())?;
     *ACTIVE.lock().unwrap()=Some(loc);
+    let _=app.emit_to("library","storage-changed",());
     Ok(())
 }
