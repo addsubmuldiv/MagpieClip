@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
 /// Release 页地址：作为 UpdateInfo.url 回给前端（「查看更新内容」入口）
-const RELEASES_URL: &str = "https://github.com/demo007x/Magpie/releases/latest";
+const RELEASES_URL: &str = "https://github.com/addsubmuldiv/MagpieClip/releases/latest";
 
 /// 后台自动检查的最小间隔（网络检查频率，update.json 落盘约束）
 const INTERVAL_SECS: u64 = 24 * 3600;
@@ -110,9 +110,16 @@ fn save_record(app: &AppHandle, rec: &CheckRecord) {
     }
 }
 
+pub fn configured() -> bool {
+    !option_env!("TAURI_SIGNING_PUBLIC_KEY").unwrap_or_default().trim().is_empty()
+}
+
 /// 构建本进程的 Updater：release 按配置清单；dev 可用 MAGPIE_UPDATE_ENDPOINT
 /// 指向本地假清单服务做端到端联调（MAGPIE_UPDATE_ENDPOINT 仅 debug 构建生效）
 fn updater_for(app: &AppHandle) -> Result<Updater, String> {
+    if !configured() {
+        return Err("MagpieClip 更新公钥未配置".into());
+    }
     #[cfg(debug_assertions)]
     if let Ok(raw) = std::env::var("MAGPIE_UPDATE_ENDPOINT") {
         let url = raw
@@ -174,6 +181,9 @@ pub async fn check_update(app: AppHandle, force: bool) -> UpdateInfo {
         notes: rec.notes.clone(),
         checked_at: rec.checked_at,
     };
+    if !configured() {
+        return UpdateInfo { status: "manual".into(), ..cached };
+    }
     if !force && rec.checked_at > 0 && now_secs().saturating_sub(rec.checked_at) < INTERVAL_SECS {
         // 缓存的「有新版本」要重新对一遍当前版本：用户可能已经在这 24h 里升级过，
         // 直接回放缓存会一直提示一个已经装上的版本

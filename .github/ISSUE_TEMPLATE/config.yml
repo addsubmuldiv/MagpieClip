@@ -1,8 +1,5 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: 使用问题 / 配置求助
-    url: https://tvxjr8zl48.feishu.cn/share/base/form/shrcnF78Kl495G3iUVz8iWvnA6e
-    about: 安装、模型配置、翻译服务接入等使用问题，请走反馈表单，不必开 issue
-  - name: 查阅文档
-    url: https://demo007x.github.io/Magpie/
-    about: 产品介绍、划词翻译指南、Anki 配置说明
+  - name: MagpieClip 使用说明
+    url: https://github.com/addsubmuldiv/MagpieClip#readme
+    about: 了解摘录、图片取字和知识库存储设置

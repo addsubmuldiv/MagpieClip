@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://fm126.top/sitemap.xml

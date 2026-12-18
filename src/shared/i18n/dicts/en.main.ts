@@ -5,7 +5,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "main.settings": "Settings",
 
   // App shell (App.tsx)
-  "main.appName": "Magpie",
+  "main.appName": "MagpieClip",
   "main.loading": "Loading…",
   "main.saveFailed": "Couldn't save: {error}",
   "main.uiBroken": "Something went wrong in the interface",
@@ -110,7 +110,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "sc.ocrSummarize.label": "Capture and summarize",
   "sc.ocrSummarize.desc": "Frame a screenshot and AI boils it down to the key points.",
   "sc.clip.label": "Quick clip",
-  "sc.clip.desc": "Add a source, tags and notes. On Windows, the current selection is filled in when available.",
+  "sc.clip.desc": "Add a source, tags and notes. Each shortcut opens a new draft with the current selection when available.",
   "sc.fileOcr.label": "Text from images in Finder",
   "sc.fileOcr.desc": "Read text from the selected image files; from there it works like screen capture.",
   "sc.pressKeys": "Press a shortcut…",
@@ -224,7 +224,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "anki.autoFail": "Anki not detected. It will connect automatically once Anki is running",
   "anki.tutorialLink": "Anki setup guide",
   "anki.companionHint":
-    "Creates a \"Magpie\" deck in Anki, plus two card templates: Word and Content.",
+    "Creates a \"MagpieClip\" deck in Anki, plus two card templates: Word and Content.",
   "anki.companionCreate": "Set up in one click",
   "anki.companionUse": "Existing decks and templates are not created twice",
   "anki.readyBadge": "Ready",
@@ -239,9 +239,9 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "anki.modelLabel": "Note type",
   "anki.modelPlaceholder": "Choose a note type",
   "anki.pickEmpty": "Available after connecting",
-  "anki.setupTitle": "Create Magpie companion decks?",
+  "anki.setupTitle": "Create MagpieClip companion decks?",
   "anki.setupText":
-    "Magpie will create two decks in your Anki — \"Magpie::Word cards\" and \"Magpie::Content cards\" — with matching note types, so you can turn selections into cards in one click. To use your own deck instead, choose \"I'll pick\", then select an existing deck below.",
+    "MagpieClip will create two decks in your Anki — \"MagpieClip::Word cards\" and \"MagpieClip::Content cards\" — with matching note types, so you can turn selections into cards in one click. To use your own deck instead, choose \"I'll pick\", then select an existing deck below.",
   "anki.setupCancel": "I'll pick",
   "anki.setupConfirm": "Create companion decks",
 
@@ -271,7 +271,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "dict.credit":
     "English-Chinese entries come from the open-dictionary project (built on a Wiktionary snapshot), licensed CC BY-SA 4.0.",
   "dict.zhCredit":
-    "Chinese-English entries come from CC-CEDICT (published by MDBG), licensed CC BY-SA 4.0. Magpie doesn't bundle it; it only reads files you convert locally.",
+    "Chinese-English entries come from CC-CEDICT (published by MDBG), licensed CC BY-SA 4.0. MagpieClip doesn't bundle it; it only reads files you convert locally.",
   "dict.sourceLink": "open-dictionary page",
   "dict.zhSourceLink": "CC-CEDICT page",
 
@@ -304,7 +304,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
     "The basis of text capture; recognition runs on this device by default, and screenshots are sent to your model service only when vision processing is turned on.",
   "perms.selfCheck": "Capture health check",
   "perms.selfCheckSub":
-    "A check for when text capture stops working: if all permissions are granted but no floating bar appears, turn Magpie's Accessibility off and back on in System Settings, then restart the app.",
+    "A check for when text capture stops working: if all permissions are granted but no floating bar appears, turn MagpieClip's Accessibility off and back on in System Settings, then restart the app.",
   "perms.checking": "Checking",
   "perms.granted": "Granted",
   "perms.notGranted": "Not granted",
@@ -374,7 +374,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "speech.uninstallFailed": "Couldn't turn it off: {error}",
 
   // About page
-  "about.tagline": "An immersive, customizable AI selection tool",
+  "about.tagline": "Text selection, OCR and Markdown clips",
   "about.slogan": "Glean from every selection, gain from every read",
   "about.version": "Version {version}",
   "about.checkTitle": "Check for new versions",
@@ -387,13 +387,12 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "about.updateFailed": "GitHub is temporarily unreachable.",
   "about.updateIdle": "You'll be told when a new version is out. Updating always asks first.",
   "about.feedbackSub": "Found a problem or have an idea? We'd love to hear it",
-  "about.feedbackFeishu": "Feishu form",
-  "about.starLead": "If Magpie has genuinely made things easier for you, ",
+  "about.starLead": "If MagpieClip has genuinely made things easier for you, ",
   "about.starAction": "give it a Star ★ on GitHub,",
   "about.shareLead": "and share that ease with more people: ",
   "about.shareAction": "copy share text",
   "about.shareText":
-    "Magpie: a free AI selection tool for macOS & Windows. Select any text to translate, explain or summarize in place, and save straight into Obsidian or Anki. {url}",
+    "MagpieClip: a free AI selection tool for macOS & Windows. Select any text to translate, explain or summarize in place, and save straight into Obsidian or Anki. {url}",
   "about.shareCopied": "Share text copied. Paste it to a friend",
   "about.copyLog": "Copy logs",
   "about.logCopied": "Logs copied ({count} characters). You can paste them along with your feedback",
@@ -401,7 +400,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
 
   // In-app update (update modal)
   "update.title": "Update available",
-  "update.body": "Magpie v{latest} is ready. Updating closes and reopens the app.",
+  "update.body": "MagpieClip v{latest} is ready. Updating closes and reopens the app.",
   "update.whatsNew": "See what's new",
   "update.later": "Later",
   "update.installNow": "Update now",

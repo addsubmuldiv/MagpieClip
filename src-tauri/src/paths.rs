@@ -226,7 +226,7 @@ fn reveal(path: &str) -> &'static str {
 /// 交给系统默认应用（只给文档/媒体类扩展名走到这里）。ShellExecuteW 返回的
 /// HINSTANCE 在 ≤32 时是错误码（SE_ERR_*），不是句柄
 #[cfg(windows)]
-fn shell_open(path: &str) -> &'static str {
+pub(crate) fn shell_open(path: &str) -> &'static str {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -243,11 +243,11 @@ fn shell_open(path: &str) -> &'static str {
         )
     };
     if (ret.0 as isize) > 32 {
-        crate::user_log(&format!("paths: 用默认应用打开 {path}"));
+        if !path.contains("://") { crate::user_log(&format!("paths: 用默认应用打开 {path}")); }
         OPENED_APP
     } else {
         crate::user_log(&format!(
-            "paths: 默认应用拒绝打开 {path}（ShellExecuteW={}）",
+            "paths: 默认应用拒绝打开（ShellExecuteW={}）",
             ret.0 as isize
         ));
         FAILED

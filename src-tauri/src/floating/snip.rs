@@ -52,7 +52,7 @@ struct SnipSession {
     /// 仅 Windows 读写（macOS 编译下无读取方，门控防 dead_code 告警）
     #[cfg(target_os = "windows")]
     scale: f64,
-    /// 触发识图时的前台应用（0 = 拾趣自己或读不到）：识别结果带上它作「来源」，
+    /// 触发识图时的前台应用（0 = MagpieClip自己或读不到）：识别结果带上它作「来源」，
     /// 存笔记/建卡/加日历时据此反查页面链接（见 SelectState::source_pid）
     source_pid: i32,
 }
@@ -63,7 +63,7 @@ static SNIP: Mutex<Option<SnipSession>> = Mutex::new(None);
 struct SelectState {
     action: Option<&'static str>,
     mon: (f64, f64, f64, f64),
-    /// 触发时的前台应用（0 = 拾趣自己或读不到）：识图结果的「来源」。存笔记/
+    /// 触发时的前台应用（0 = MagpieClip自己或读不到）：识图结果的「来源」。存笔记/
     /// 建卡/加日历时据此反查页面链接，与划词事件自带的 pid 汇入同一条链路
     source_pid: i32,
 }
@@ -147,8 +147,8 @@ pub fn begin_selection(app: &AppHandle, action: Option<&'static str>) {
     }
     *SNIP_APP.lock().unwrap() = Some(app.clone());
     debug_log("[snip] 选区流程开始（后台线程）");
-    // 来源应用必须在遮罩创建之前记下：遮罩 webview 一创建就会激活拾趣自己，
-    // 之后取到的前台永远是本应用。前台是拾趣自己时（在主窗口里按快捷键）
+    // 来源应用必须在遮罩创建之前记下：遮罩 webview 一创建就会激活MagpieClip自己，
+    // 之后取到的前台永远是本应用。前台是MagpieClip自己时（在主窗口里按快捷键）
     // 记 0 = 无来源，与文件选图/钉图再识别同口径
     let source_pid = {
         let pid = crate::capture::front_source_pid();
@@ -225,7 +225,7 @@ fn build_frame(app: &AppHandle, mon: (f64, f64, f64, f64)) {
         return;
     }
     let win = WebviewWindowBuilder::new(app, FRAME_LABEL, WebviewUrl::App("snap.html".into()))
-        .title("拾趣选区")
+        .title("MagpieClip选区")
         .visible(false) // 落位后 orderFrontRegardless 显示，不激活本进程
         .decorations(false)
         .transparent(true)

@@ -21,6 +21,7 @@ export default defineConfig({
         floating: "floating.html",
         toast: "toast.html",
         clip: "clip.html",
+        library: "library.html",
         snap: "snap.html",
       },
     },

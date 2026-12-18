@@ -4,14 +4,12 @@ import markIcon from "../assets/mark.svg";
 import { toast } from "../../shared/toast";
 import { t, useLocale, getLocale } from "../../shared/i18n";
 
-/** 飞书反馈表单（免登录可填）与 GitHub Issue 入口：跳转后由用户自行填写 */
-const FEEDBACK_FORM_URL = "https://tvxjr8zl48.feishu.cn/share/base/form/shrcnF78Kl495G3iUVz8iWvnA6e";
-const REPO_URL = "https://github.com/demo007x/Magpie";
-const ISSUE_URL = "https://github.com/demo007x/Magpie/issues/new";
+const REPO_URL = "https://github.com/addsubmuldiv/MagpieClip";
+const ISSUE_URL = REPO_URL + "/issues/new/choose";
 
 export type UpdateInfo = {
   /** 与 Rust update::UpdateInfo.status 对齐：cooldown = 24h 内已查过且无新版 */
-  status: "upToDate" | "available" | "cooldown" | "failed" | null;
+  status: "upToDate" | "available" | "cooldown" | "manual" | "failed" | null;
   current: string;
   latest?: string;
   url?: string;
@@ -40,6 +38,8 @@ function updateHint(upd: UpdateInfo | null): string {
         current: upd.current,
         time: fmtChecked(upd.checkedAt!),
       });
+    case "manual":
+      return getLocale() === "en" ? "View releases on GitHub." : "请在 GitHub 查看可用版本。";
     case "failed":
       return t("about.updateFailed");
     default:
@@ -68,6 +68,7 @@ export default function AboutPage({ appVersion, upd, checking, runUpdateCheck, o
           <div className="about-name">{t("main.appName")}</div>
           <div className="about-tagline">{t("about.tagline")}</div>
           <div className="about-slogan">{t("about.slogan")}</div>
+          <div className="about-ver">Based on Magpie (拾趣) · demo007x · MIT</div>
           <div className="about-ver">{t("about.version", { version: appVersion || "—" })}</div>
         </div>
       </div>
@@ -78,20 +79,23 @@ export default function AboutPage({ appVersion, upd, checking, runUpdateCheck, o
             <div className="row-sub">{updateHint(upd)}</div>
           </div>
           <div className="row-ctl">
+            <button className="btn sm" onClick={() => invoke("open_url", { url: REPO_URL + "/releases" })}>
+              GitHub Releases
+            </button>
             {upd?.status === "available" && upd.url && (
               <button className="btn sm primary" onClick={openUpdate}>
                 {t("about.updateTo", { version: upd.latest! })}
               </button>
             )}
-            <button className="btn sm" disabled={checking} onClick={() => runUpdateCheck(true)}>
+            {upd?.status !== "manual" && <button className="btn sm" disabled={checking} onClick={() => runUpdateCheck(true)}>
               {checking ? t("about.checking") : t("about.checkNow")}
-            </button>
+            </button>}
           </div>
         </div>
       </div>
       {/* Star / 分享 / 反馈：同一段轻文案流（次级色居中），动作全是行内链接。
           分享 = 复制预置文案（含仓库链接）进剪贴板，复制成功走 toast。
-          动线：好用 → Star / 分享 → 遇到问题 → 三个反馈入口 */}
+          动线：好用 → Star / 分享 → 遇到问题 → 反馈与日志 */}
       <div className="star-line">
         <p>
           {t("about.starLead")}
@@ -118,13 +122,6 @@ export default function AboutPage({ appVersion, upd, checking, runUpdateCheck, o
         </p>
         <p className="gap-top">{t("about.feedbackSub")}</p>
         <p>
-          <button
-            className="text-link"
-            onClick={() => invoke("open_url", { url: FEEDBACK_FORM_URL }).catch(() => undefined)}
-          >
-            {t("about.feedbackFeishu")}
-          </button>
-          <span aria-hidden> · </span>
           <button
             className="text-link"
             onClick={() => invoke("open_url", { url: ISSUE_URL }).catch(() => undefined)}

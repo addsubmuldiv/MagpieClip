@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>MagpieClip · 知识库</title><link rel="stylesheet" href="/src/library/library.css"></head>
+<body>
+<nav>
+  <header><b><img class="logo" src="/src-tauri/icons/64x64.png" alt="">知识库</b><button id="reload" title="重新读取目录" aria-label="刷新">↻</button></header>
+  <button id="all">全部摘录 <small></small></button>
+  <button id="none">未分类 <small></small></button>
+  <section>标签 <button id="manage">管理</button></section>
+  <div id="filters"></div>
+  <button id="storage">存储设置</button>
+  <button id="new">＋ 新建摘录</button>
+</nav>
+<main>
+  <div class="search"><input id="query" type="search" placeholder="搜索正文、标题、来源、标签…" aria-label="搜索知识库"></div>
+  <section><span id="stats"></span><button id="order">最新优先 ↓</button></section>
+  <div id="list"></div>
+  <small id="location"></small>
+</main>
+<article id="view"></article>
+<dialog id="editor"><form>
+  <h2 id="heading"></h2>
+  <p id="hint"></p><input id="labels" list="choices" autocomplete="off" aria-label="编辑标签"><datalist id="choices"></datalist>
+  <div id="existing"></div>
+  <footer><button type="button" id="remove">移除标签</button><button type="button" id="cancel">取消</button><button id="apply" type="submit">保存</button></footer>
+</form></dialog>
+<dialog id="batch" aria-labelledby="batchTitle" aria-describedby="batchSummary">
+  <h2 id="batchTitle">确认批量修改</h2>
+  <p id="batchSummary"></p>
+  <footer>
+    <button type="button" id="batchCancel" autofocus>返回编辑</button>
+    <button type="button" id="batchApply">确认修改</button>
+  </footer>
+</dialog>
+<dialog id="locations"><form>
+  <h2>存储设置</h2>
+  <label>保存顺序<select id="mode">
+    <option value="local">仅本地</option><option value="nas">仅 NAS</option>
+    <option value="localFirst">本地优先，失败时保存到 NAS</option>
+    <option value="nasFirst">NAS 优先，失败时保存到本地</option>
+  </select></label>
+  <section id="localRow"><span id="localPath"></span><button type="button" id="pick">选择文件夹</button></section>
+  <div id="remote">
+    <label>WebDAV 文件夹地址<input id="address" type="url" placeholder="https://nas.example.com:5006/Notes/Clips/"></label>
+    <label>NAS 用户名<input id="user" autocomplete="off"></label>
+    <label>密码<input id="password" type="password" autocomplete="off"></label>
+    <small>使用已有文件夹和受信任的 HTTPS 证书。密码仅用于本次运行，重启后需重新连接。</small>
+  </div>
+  <p>每条摘录只保存一份。切换位置不会移动旧笔记，已打开的草稿保留原保存顺序。</p>
+  <div id="storageError" role="alert"></div>
+  <footer><button type="button" id="back">取消</button><button id="connect" type="submit">保存</button></footer>
+</form></dialog>
+<div role="status" id="message" hidden></div>
+<script type="module" src="/src/library/library.js"></script></body></html>

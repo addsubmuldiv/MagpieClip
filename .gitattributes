@@ -1,6 +1,7 @@
 # ---- 语言统计（GitHub Linguist）----
 # 第三方 vendored 代码，不计入仓库语言占比
 vendor/** linguist-vendored
+src/library/vendor/** linguist-vendored
 
 # 构建产物、设计稿、文档不计入
 design/** linguist-documentation

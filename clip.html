@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>拾趣 · 快捷摘录</title>
+  <title>MagpieClip · 快捷摘录</title>
   <link rel="stylesheet" href="/src/clip/clip.css">
 </head>
 <body>
   <form>
     <header><strong>新摘录</strong><small id="origin"></small></header>
-    <div id="ai" hidden>
-      <button type="button" id="suggest" title="只将摘录正文发送至 OpenAI">✦ 生成标题和标签</button>
+    <div id="ai">
+      <button type="button" id="suggest" title="将摘录正文发送至设置中的默认模型">✦ 生成标题和标签</button>
       <button type="button" id="settings">AI 设置</button>
+      <label class="auto"><input type="checkbox" id="automatic">自动发送正文生成</label>
       <small id="feedback" role="status"></small>
     </div>
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>

@@ -56,7 +56,7 @@ pub fn init_pop_windows(app: &AppHandle) {
             continue;
         }
         let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("floating.html".into()))
-            .title("Magpie")
+            .title("MagpieClip")
             .decorations(false)
             .transparent(true)
             .visible(false)

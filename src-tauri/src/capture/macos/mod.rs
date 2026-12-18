@@ -32,6 +32,20 @@ use query::{
     safari_selected_text, selection_baseline,
 };
 
+// 只读焦点元素的现有选区，失败时保留空白草稿，不模拟复制。
+pub(crate) fn clip_selection(app: &AppHandle, draft: &mut crate::quick_clip::Draft) {
+    if !is_accessibility_granted() { return; }
+    let Some(pid) = focused_pid() else { return };
+    if pid == std::process::id() as i32 || Some(pid) != frontmost_pid() { return; }
+    let Some(path) = proc_path(pid) else { return };
+    if crate::settings::is_blacklisted(app, &path, running_bundle_id(pid).as_deref()) { return; }
+    let Some(text) = (unsafe { query::focused_element_selected_text() }) else { return };
+    if focused_pid() == Some(pid) && frontmost_pid() == Some(pid) {
+        draft.text = text;
+        draft.app = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    }
+}
+
 // ---------- 诊断计数器 ----------
 /// 最近一次拖选手势的矩形（全局坐标，左上原点，逻辑点）——截屏识别的「未识别
 /// 到文字」自愈重截用：交互式 screencapture 在快速手势下可能截到遮罩淡出/

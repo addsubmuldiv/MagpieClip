@@ -40,6 +40,8 @@ pub enum CaptureEvent {
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::start;
+#[cfg(target_os="macos")]
+pub(crate) use macos::clip_selection;
 #[cfg(target_os = "macos")]
 use macos::{
     ax_service_probe as platform_ax_service_probe,

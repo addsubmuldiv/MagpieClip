@@ -35,7 +35,7 @@ const zh: Record<TutorialId, Tutorial> = {
       },
       {
         title: "一键创建牌组与模板",
-        body: "拾趣 › 应用集成 › Anki：连接成功后点「一键配置」，自动创建「拾趣」牌组与单词卡、内容卡两种模板。",
+        body: "MagpieClip › 应用集成 › Anki：连接成功后点「一键配置」，自动创建「拾趣」牌组与单词卡、内容卡两种模板。",
       },
       {
         title: "划词建卡",
@@ -46,7 +46,7 @@ const zh: Record<TutorialId, Tutorial> = {
         body: "配合 AnkiWeb 多端同步，电脑与手机随时复习。",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/anki/",
+    linkUrl: "",
   },
   dict: {
     title: "离线词典教程",
@@ -54,7 +54,7 @@ const zh: Record<TutorialId, Tutorial> = {
     steps: [
       {
         title: "路径一：安装 Aictionary（推荐）",
-        body: "从 [Aictionary Releases](https://github.com/ahpxex/Aictionary/releases/latest) 下载安装；打开它，在「设置 → 词典」里会自动下载词库。回到拾趣词典页，状态变「已接入」。",
+        body: "从 [Aictionary Releases](https://github.com/ahpxex/Aictionary/releases/latest) 下载安装；打开它，在「设置 → 词典」里会自动下载词库。回到MagpieClip词典页，状态变「已接入」。",
       },
       {
         title: "路径二：手动下载词库",
@@ -69,7 +69,7 @@ const zh: Record<TutorialId, Tutorial> = {
         body: "词库只收英文词条；中文词句和长段落请用「翻译」动作。",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/dict/",
+    linkUrl: "",
   },
   capture: {
     title: "划词与识图翻译教程",
@@ -92,7 +92,7 @@ const zh: Record<TutorialId, Tutorial> = {
         body: "「模型」页配置后，翻译、解释、总结走你自己的模型；不配置也有机翻可用，识图在本机完成。",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/translate/",
+    linkUrl: "",
   },
   vision: {
     title: "识图用模型教程",
@@ -134,7 +134,7 @@ const en: Record<TutorialId, Tutorial> = {
       },
       {
         title: "One-click deck & templates",
-        body: "Magpie → App integrations → Anki: once connected, click the one-click setup to create the Magpie deck with Word and Content card templates.",
+        body: "MagpieClip → App integrations → Anki: once connected, click the one-click setup to create the MagpieClip deck with Word and Content card templates.",
       },
       {
         title: "Clip to add cards",
@@ -145,7 +145,7 @@ const en: Record<TutorialId, Tutorial> = {
         body: "Sync via AnkiWeb to review from any device.",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/en/anki/",
+    linkUrl: "",
   },
   dict: {
     title: "Offline dictionary guide",
@@ -153,7 +153,7 @@ const en: Record<TutorialId, Tutorial> = {
     steps: [
       {
         title: "Path 1: install Aictionary (recommended)",
-        body: "Download from [Aictionary Releases](https://github.com/ahpxex/Aictionary/releases/latest); open it and its Settings → Dictionary downloads the library automatically. Back in Magpie, the Dictionary page shows Connected.",
+        body: "Download from [Aictionary Releases](https://github.com/ahpxex/Aictionary/releases/latest); open it and its Settings → Dictionary downloads the library automatically. Back in MagpieClip, the Dictionary page shows Connected.",
       },
       {
         title: "Path 2: download manually",
@@ -168,7 +168,7 @@ const en: Record<TutorialId, Tutorial> = {
         body: "The library is English-only; use the Translate action for Chinese words and longer passages.",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/en/dict/",
+    linkUrl: "",
   },
   capture: {
     title: "Select & capture translate guide",
@@ -191,7 +191,7 @@ const en: Record<TutorialId, Tutorial> = {
         body: "Configure a service on the Model page and translate, explain and summarize run through your own model; without one, machine translation still works and OCR stays on-device.",
       },
     ],
-    linkUrl: "https://demo007x.github.io/Magpie/translate/",
+    linkUrl: "",
   },
   vision: {
     title: "Vision setup guide",

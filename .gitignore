@@ -1,6 +1,5 @@
 node_modules/
 dist/
-web/upload.sh
 src-tauri/target/
 src-tauri/gen/
 *.log

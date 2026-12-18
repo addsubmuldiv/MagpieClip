@@ -3,7 +3,7 @@ export const zhMain = {
   "main.settings": "设置",
 
   // 应用壳（App.tsx）
-  "main.appName": "拾趣",
+  "main.appName": "MagpieClip",
   "main.loading": "正在载入…",
   "main.saveFailed": "保存失败：{error}",
   "main.uiBroken": "界面出现异常",
@@ -85,9 +85,9 @@ export const zhMain = {
   // 兼容取词允许清单（仅 Windows，划词页）：逐应用授权「代按一次复制键」
   "capture.compatTitle": "有些应用读不到文字",
   "capture.compatSub":
-    "把这些应用加进名单后，你选中文字时拾趣会代按一次复制键把文字取出来，随后立刻把剪贴板恢复成原来的内容。只在读不到文字的应用里这样，其他应用不受影响；名单为空时拾趣不会代你按任何键。",
+    "把这些应用加进名单后，你选中文字时MagpieClip会代按一次复制键把文字取出来，随后立刻把剪贴板恢复成原来的内容。只在读不到文字的应用里这样，其他应用不受影响；名单为空时MagpieClip不会代你按任何键。",
   "capture.compatRisk":
-    "注意：如果复制键在那个应用里没起作用，拾趣会改用 Ctrl+C 再试一次——那时应用里正在运行的命令（例如编辑器内置的终端）会被中断。只添加你确实需要的应用。",
+    "注意：如果复制键在那个应用里没起作用，MagpieClip会改用 Ctrl+C 再试一次——那时应用里正在运行的命令（例如编辑器内置的终端）会被中断。只添加你确实需要的应用。",
   "capture.compatEmpty": "名单为空。",
   "capture.compatPick": "选择应用…",
   "capture.compatRemove": "移出名单",
@@ -104,7 +104,7 @@ export const zhMain = {
   "sc.ocrSummarize.label": "识图总结",
   "sc.ocrSummarize.desc": "框选截图，AI 提炼识别内容要点。",
   "sc.clip.label": "摘录到知识库",
-  "sc.clip.desc": "打开摘录窗口，填写来源、标签和想法。Windows 会尝试读取当前选区。",
+  "sc.clip.desc": "每次新建一份草稿，尝试读取当前选区，可填写来源、标签和想法。",
   "sc.fileOcr.label": "访达选图取字",
   "sc.fileOcr.desc": "识别所选图片文件的文字，后续与识图取字一致。",
   "sc.pressKeys": "按下组合键…",
@@ -228,9 +228,9 @@ export const zhMain = {
   "anki.modelLabel": "笔记类型",
   "anki.modelPlaceholder": "选择类型",
   "anki.pickEmpty": "连接后可选",
-  "anki.setupTitle": "创建拾趣配套牌组？",
+  "anki.setupTitle": "创建MagpieClip配套牌组？",
   "anki.setupText":
-    "拾趣会在你的 Anki 中创建「拾趣::单词卡」「拾趣::内容卡」两个牌组和对应笔记类型，之后划词就能一键建卡。若想用自己的牌组，请点「我自己选」，在下方选择已有牌组。",
+    "MagpieClip会在你的 Anki 中创建「拾趣::单词卡」「拾趣::内容卡」两个牌组和对应笔记类型，之后划词就能一键建卡。若想用自己的牌组，请点「我自己选」，在下方选择已有牌组。",
   "anki.setupCancel": "我自己选",
   "anki.setupConfirm": "创建配套牌组",
 
@@ -260,7 +260,7 @@ export const zhMain = {
   "dict.credit":
     "英汉词库来自 open-dictionary 项目（据 Wiktionary 快照整理），授权 CC BY-SA 4.0。",
   "dict.zhCredit":
-    "汉英词库来自 CC-CEDICT（MDBG 发布），授权 CC BY-SA 4.0；拾趣不内置，只读你本机转换的文件。",
+    "汉英词库来自 CC-CEDICT（MDBG 发布），授权 CC BY-SA 4.0；MagpieClip不内置，只读你本机转换的文件。",
   "dict.sourceLink": "open-dictionary 主页",
   "dict.zhSourceLink": "CC-CEDICT 主页",
 
@@ -290,7 +290,7 @@ export const zhMain = {
   "perms.screenDesc": "识图取字的前提；默认识别在本机完成，开启识图用模型后截图会发送给模型服务。",
   "perms.selfCheck": "取词健康自检",
   "perms.selfCheckSub":
-    "划词失灵时的诊断：权限已授权却无浮动条时，到系统设置关掉再打开拾趣的「辅助功能」，再重启应用。",
+    "划词失灵时的诊断：权限已授权却无浮动条时，到系统设置关掉再打开MagpieClip的「辅助功能」，再重启应用。",
   "perms.checking": "检测中",
   "perms.granted": "已授权",
   "perms.notGranted": "未授权",
@@ -359,8 +359,8 @@ export const zhMain = {
   "speech.uninstallFailed": "关闭失败：{error}",
 
   // 关于页
-  "about.tagline": "沉浸式自定义 AI 划词工具",
-  "about.slogan": "划词拾趣，阅有所得",
+  "about.tagline": "划词、识图与 Markdown 摘录",
+  "about.slogan": "把读到的内容，留给下次查阅",
   "about.version": "版本 {version}",
   "about.checkTitle": "检查新版本",
   "about.checking": "检查中…",
@@ -371,13 +371,12 @@ export const zhMain = {
   "about.updateFailed": "GitHub 暂时不能访问。",
   "about.updateIdle": "有新版本时提醒你，确认后更新。",
   "about.feedbackSub": "遇到问题或有想法，欢迎告诉我们",
-  "about.feedbackFeishu": "飞书反馈",
-  "about.starLead": "如果拾趣给你带来了实实在在的方便，欢迎去 GitHub ",
+  "about.starLead": "如果MagpieClip给你带来了实实在在的方便，欢迎去 GitHub ",
   "about.starAction": "点个 Star ★，",
   "about.shareLead": "也可以把这份轻松的体验",
   "about.shareAction": "分享给更多人",
   "about.shareText":
-    "推荐一个免费的划词 AI 工具「拾趣 Magpie」：屏幕上任何文字，划词即翻译、解释、总结，还能一键存进 Obsidian 和 Anki。macOS / Windows 双端：{url}",
+    "推荐一个免费的划词 AI 工具「MagpieClip」：屏幕上任何文字，划词即翻译、解释、总结，还能一键存进 Obsidian 和 Anki。macOS / Windows 双端：{url}",
   "about.shareCopied": "分享文案已复制，去发给朋友吧",
   "about.copyLog": "复制日志",
   "about.logCopied": "已复制运行日志（{count} 字），可随反馈一并粘贴",
@@ -385,7 +384,7 @@ export const zhMain = {
 
   // 应用内更新（update modal）
   "update.title": "发现新版本",
-  "update.body": "拾趣 v{latest} 已就绪。更新会关闭并重新打开应用。",
+  "update.body": "MagpieClip v{latest} 已就绪。更新会关闭并重新打开应用。",
   "update.whatsNew": "查看更新内容",
   "update.later": "稍后",
   "update.installNow": "立即更新",

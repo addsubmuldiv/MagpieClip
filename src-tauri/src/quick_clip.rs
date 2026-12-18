@@ -1,7 +1,7 @@
 //! 快捷摘录独立于浮动条。先读前台选区再建窗，避免焦点被抢走。
 //! 草稿仅在内存中传递，绝不放进 URL、日志或持久化设置。
-use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::{collections::HashMap, sync::{LazyLock, Mutex, atomic::{AtomicU64, Ordering}}};
+use tauri::{Emitter,AppHandle, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Default, serde::Serialize)]
 pub(crate) struct Draft {
@@ -10,83 +10,88 @@ pub(crate) struct Draft {
     pub app: String,
     folder: String,
 }
-static DRAFT: Mutex<Option<Draft>> = Mutex::new(None);
-static OPENING: AtomicBool = AtomicBool::new(false);
-
-fn folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    let vault = crate::settings::current(app).obsidian.vault_path;
-    let root = if vault.trim().is_empty() {
-        app.path().document_dir().map_err(|e| e.to_string())?.join("Magpie")
-    } else {
-        let root = std::path::PathBuf::from(vault);
-        if !root.is_absolute() || !root.is_dir() {
-            return Err("请在设置中重新选择可用的 Obsidian 目录".into());
-        }
-        root
-    };
-    Ok(root.join("Clips"))
+struct Session {
+    draft: Option<Draft>,
+    destination: Result<locations::Locations, String>,
 }
 
-pub fn browse(app: AppHandle) {
-    std::thread::spawn(move || {
-        let result = folder(&app).and_then(|dir| {
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            #[cfg(windows)]
-            if crate::paths::open_local_path(dir.display().to_string()) == crate::paths::OPENED_DIR {
-                return Ok(());
-            }
-            #[cfg(target_os = "macos")]
-            if std::process::Command::new("open").arg(&dir).spawn().is_ok() {
-                return Ok(());
-            }
-            Err("无法打开摘录目录，请检查保存位置".into())
-        });
-        if let Err(message) = result {
-            crate::toast::show_toast(&app, &message, "err");
-        }
-    });
+static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> = LazyLock::new(Default::default);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn forget(label: &str) {
+    if label.starts_with("quick-clip-") {
+        SESSIONS.lock().unwrap().remove(label);
+    }
+}
+
+mod dav;
+pub mod library;
+pub mod locations;
+
+#[tauri::command]
+pub fn new_clip(app:AppHandle){open(app)}
+#[tauri::command]
+pub fn ai_settings(app:AppHandle){
+    crate::show_main_window(&app);
+    let _=app.emit_to("main","nav://page","model");
 }
 
 pub fn open(app: AppHandle) {
-    if crate::capture::capture_muted() || OPENING.swap(true, Ordering::AcqRel) { return; }
+    if crate::capture::capture_muted() { return; }
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let label = format!("quick-clip-{id}");
+    // 草稿不持有密码。保存时仅复用当前仍连接、地址和账号都相同的 NAS。
+    let destination = locations::current(&app).map(|mut target| { target.nas = None; target });
     std::thread::spawn(move || {
-        if let Some(w) = app.get_webview_window("quick-clip") {
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        } else {
-            let mut draft = Draft::default();
-            #[cfg(windows)]
-            if crate::settings::current(&app).capture_enabled {
+        let mut draft = Draft::default();
+        #[cfg(any(windows,target_os="macos"))]
+        if crate::settings::current(&app).capture_enabled {
+            // 兼容模式可能暂用剪贴板。并发触发时仍开窗，但不交错复制和恢复。
+            static CAPTURE: Mutex<()> = Mutex::new(());
+            if let Ok(_guard) = CAPTURE.try_lock() {
                 crate::capture::clip_selection(&app, &mut draft);
             }
-            draft.folder = folder(&app).map(|p| p.display().to_string()).unwrap_or_else(|e| e);
-            *DRAFT.lock().unwrap() = Some(draft);
-            if let Err(e) = WebviewWindowBuilder::new(&app, "quick-clip", WebviewUrl::App("clip.html".into()))
-                .title("拾趣 · 快捷摘录").inner_size(520., 610.).min_inner_size(360., 420.)
-                .center().always_on_top(true).focused(true).build() {
-                DRAFT.lock().unwrap().take();
-                eprintln!("[magpie] clip window: {e}");
-                crate::toast::show_toast(&app, "无法打开摘录窗口", "err");
-            }
         }
-        OPENING.store(false, Ordering::Release);
+        draft.folder = destination.as_ref().map(|p| p.label()).unwrap_or_else(|e| e.clone());
+        SESSIONS.lock().unwrap().insert(label.clone(), Session { draft: Some(draft), destination });
+        let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("clip.html".into()))
+            .title(format!("MagpieClip · 快捷摘录 {id}")).inner_size(520., 610.).min_inner_size(360., 420.)
+            .center().always_on_top(true).focused(true).build();
+        if let Ok(w)=built {
+            if let (Ok(pos),Ok(size),Ok(Some(monitor)))=(w.outer_position(),w.outer_size(),w.current_monitor()){
+                let area=monitor.work_area();
+                let offset=((id-1)%5) as i32 * (26. * monitor.scale_factor()) as i32;
+                let mut pos=pos;
+                pos.x=(pos.x+offset).min(area.position.x+area.size.width as i32-size.width as i32).max(area.position.x);
+                pos.y=(pos.y+offset).min(area.position.y+area.size.height as i32-size.height as i32).max(area.position.y);
+                let _=w.set_position(pos);
+            }
+        } else if let Err(e)=built {
+            forget(&label);
+            eprintln!("[magpieclip] clip window: {e}");
+            crate::toast::show_toast(&app, "无法打开摘录窗口", "err");
+        }
     });
 }
 
 #[tauri::command]
 pub fn clip_draft(window: tauri::WebviewWindow) -> Result<Draft, String> {
-    if window.label() != "quick-clip" { return Err("请从摘录窗口操作".into()); }
-    DRAFT.lock().unwrap().take().ok_or_else(|| "请重新打开摘录窗口".into())
+    SESSIONS.lock().unwrap().get_mut(window.label()).and_then(|s| s.draft.take())
+        .ok_or_else(|| "请重新打开摘录窗口".into())
 }
 
 #[tauri::command]
 pub async fn save_clip(app: AppHandle, window: tauri::WebviewWindow, content: String, destination: String) -> Result<(), String> {
-    if window.label() != "quick-clip" || content.trim().is_empty() { return Err("请填写摘录".into()); }
-    let dir = folder(&app)?;
-    if dir.display().to_string() != destination { return Err("保存目录已变化，请复制草稿后重新打开摘录".into()); }
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
-    storage::write_note(&dir, &stamp, &content).map_err(|e| format!("保存失败，{e}"))?;
-    crate::toast::show_toast(&app, "已保存到知识库", "ok");
+    if content.trim().is_empty() { return Err("请填写摘录".into()); }
+    // 只信任建窗时由后端确定的目录，前端不能指定任意文件路径。
+    let mut dir = SESSIONS.lock().unwrap().get(window.label()).ok_or("请从摘录窗口操作")?.destination.clone()?;
+    if dir.label()!=destination{return Err("保存目录不匹配".into())}
+    if let Ok(active)=locations::current(&app) {
+        if active.prefs.address==dir.prefs.address && active.prefs.user==dir.prefs.user {dir.nas=active.nas;}
+    }
+    let message=dir.save(&content).await?;
+    let _=app.emit_to("library","clips-changed",());
+    crate::toast::show_toast(&app,&message,"ok");
     Ok(())
 }
 

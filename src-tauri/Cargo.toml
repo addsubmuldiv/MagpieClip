@@ -1,15 +1,19 @@
 [package]
-name = "magpie"
-version = "0.2.2"
-description = "拾趣 Magpie · 划词即理解的 AI 阅读伴侣"
+name = "magpieclip"
+version = "0.2.3"
+description = "MagpieClip · 划词即理解的 AI 阅读伴侣"
 edition = "2021"
 rust-version = "1.80"
-default-run = "magpie"
+default-run = "magpieclip"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+quick-xml = "0.41"
+percent-encoding = "2"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
 # 系统语言查询（界面语言 auto 回退判定，src/i18n.rs）
 sys-locale = "0.3"
 tauri = { version = "2", features = ["protocol-asset", "macos-private-api", "tray-icon", "image-png"] }

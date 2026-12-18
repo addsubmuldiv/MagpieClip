@@ -102,7 +102,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         s.capture_enabled,
         None::<&str>,
     )?;
-    let clips_item = MenuItem::with_id(app, "clips_folder", i18n::t("tray.clipsFolder"), true, None::<&str>)?;
+    let library_item = MenuItem::with_id(app, "library", i18n::t("tray.library"), true, None::<&str>)?;
     let clip_item = MenuItem::with_id(app, "quick_clip", &label(i18n::t("tray.quickClip"), &s.clip_shortcut), true, None::<&str>)?;
     let ocr_item = MenuItem::with_id(app, "ocr", &label(i18n::t("tray.ocr"), &s.ocr_shortcut), true, None::<&str>)?;
     let tr_item = MenuItem::with_id(app, "ocr_translate", &label(i18n::t("tray.ocrTranslate"), &s.ocr_translate_shortcut), true, None::<&str>)?;
@@ -119,8 +119,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[
         &capture_toggle,
         &sep1,
+        &library_item,
         &clip_item,
-        &clips_item,
         &ocr_item,
         &tr_item,
         &ex_item,
@@ -362,6 +362,7 @@ fn check_update_from_tray(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         let info = tauri::async_runtime::block_on(update::check_update(app.clone(), true));
         match info.status.as_str() {
+            "manual" => { let _ = open_url("https://github.com/addsubmuldiv/MagpieClip/releases".into()); }
             "available" => {
                 let _ = app.emit("update://available", &info);
                 show_main_window(&app);
@@ -469,16 +470,11 @@ fn open_url(url: String) -> bool {
     let _ = std::process::Command::new("open").arg(&url).spawn();
     #[cfg(target_os = "windows")]
     {
-        // cmd.exe 是控制台程序：GUI 进程直接拉起会闪现黑色控制台窗口。
-        // CREATE_NO_WINDOW 隐藏宿主 cmd（浏览器窗口照常弹出）
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .creation_flags(0x0800_0000)
-            .spawn();
+        return paths::shell_open(&url) == paths::OPENED_APP;
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+    #[cfg(not(windows))]
     true
 }
 
@@ -509,7 +505,9 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         // 应用内更新（ADR-11）：清单检测 + minisign 验签下载安装，全部 Rust 侧驱动，
         // 不经 webview（CSP connect-src 不放行外部主机正是为此）
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new()
+            .pubkey(option_env!("TAURI_SIGNING_PUBLIC_KEY").unwrap_or_default())
+            .build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -543,7 +541,7 @@ fn main() {
             settings::init(&handle);
             // 界面语言现行值初始化（托盘等 Rust 侧文案取词用；切换经 set_ui_locale 更新）
             i18n::set_active(i18n::effective_from_pref(&settings::current(&handle).ui_locale));
-            // 网页唤起（deep link）：magpie://feedback → 打开主窗口的
+            // 网页唤起（deep link）：magpieclip://feedback → 打开主窗口的
             // 「关于 › 反馈问题」（官网/推广页的一键反馈入口）
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -568,7 +566,7 @@ fn main() {
             if let Ok(dir) = handle.path().app_config_dir() {
                 let _ = LOG_PATH.set(dir.join("magpie.log"));
                 user_log(&format!(
-                    "=== 拾趣启动 v{} ===",
+                    "=== MagpieClip启动 v{} ===",
                     handle.package_info().version
                 ));
             }
@@ -646,6 +644,9 @@ fn main() {
             ocr::warmup();
             // dev 保底：托盘缺席时主窗口是唯一入口（见 dev_show_main_window 注释）
             dev_show_main_window(&handle);
+            if std::env::args_os().any(|a| a == "--library") {
+                quick_clip::library::show(&handle);
+            }
 
             // 弹出层窗口原生圆角（CSS 圆角压在透明窗口边界必出毛刺，见 floating.rs）；
             // Windows 一并去掉带阴影窗口自带的 1px 系统强调色边框（Win11，
@@ -717,7 +718,7 @@ fn main() {
                     "capture_toggle" => {
                         settings::toggle_capture_enabled(app.clone());
                     }
-                    // 「打开拾趣」只亮窗不指定页：落到启动默认逻辑（未配模型 → 模型页，
+                    // 「打开MagpieClip」只亮窗不指定页：落到启动默认逻辑（未配模型 → 模型页，
                     // 已配 → 划词页）；此前「功能设置」硬跳 model 页，智能默认后过时
                     "home" => show_main_window(app),
                     "check_update" => check_update_from_tray(app),
@@ -725,16 +726,16 @@ fn main() {
                     "ocr_translate" => start_ocr_flow(app.clone(), Some("translate")),
                     "ocr_explain" => start_ocr_flow(app.clone(), Some("explain")),
                     "ocr_summarize" => start_ocr_flow(app.clone(), Some("summarize")),
-                    "clips_folder" => quick_clip::browse(app.clone()),
+                    "library" => quick_clip::library::show(app),
                     "quick_clip" => quick_clip::open(app.clone()),
                     "file_ocr" => start_file_ocr_flow(app.clone()),
                     "github" => {
-                        let _ = open_url("https://github.com/demo007x/Magpie".into());
+                        let _ = open_url("https://github.com/addsubmuldiv/MagpieClip".into());
                     }
                     "feedback" => {
-                        // 与设置 › 关于 的「飞书反馈」同源（AboutPage.tsx FEEDBACK_FORM_URL）
+                        // 与设置 › 关于的 GitHub Issues 入口一致
                         let _ = open_url(
-                            "https://tvxjr8zl48.feishu.cn/share/base/form/shrcnF78Kl495G3iUVz8iWvnA6e"
+                            "https://github.com/addsubmuldiv/MagpieClip/issues/new/choose"
                                 .into(),
                         );
                     }
@@ -748,7 +749,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        show_main_window(tray.app_handle());
+                        quick_clip::library::show(tray.app_handle());
                     }
                 })
                 .build(app)?;
@@ -764,7 +765,7 @@ fn main() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(20));
                     loop {
-                        if settings::current(&app_handle).auto_update_check {
+                        if update::configured() && settings::current(&app_handle).auto_update_check {
                             let info = tauri::async_runtime::block_on(update::check_update(
                                 app_handle.clone(),
                                 false,
@@ -782,6 +783,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                quick_clip::forget(window.label());
+            }
             // 主窗口关闭 = 隐藏（捕获与浮动条继续常驻）；macOS 点 Dock 图标可再次打开
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -806,6 +810,13 @@ fn main() {
             ai::ai_chat,
             entities::detect_dates,
             obsidian::obsidian_append,
+            quick_clip::library::load_library,
+            quick_clip::library::update_tags,
+            quick_clip::locations::storage_info,
+            quick_clip::locations::choose_folder,
+            quick_clip::locations::configure_storage,
+            quick_clip::new_clip,
+            quick_clip::ai_settings,
             quick_clip::clip_draft,
             quick_clip::save_clip,
             anki::anki_version,

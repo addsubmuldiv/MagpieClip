@@ -400,7 +400,7 @@ pub fn push_text_to_ocr_window(
     barcodes: Vec<String>,
     image: Option<PathBuf>,
 ) {
-    // 钉图是拾趣自己的窗口，没有「来源应用」：pid 传 0
+    // 钉图是MagpieClip自己的窗口，没有「来源应用」：pid 传 0
     super::floating::ocr_set_pending(text, barcodes, image, None, String::new(), false, 0);
     let _ = app.emit(
         "selection://captured",
@@ -538,7 +538,7 @@ mod win_region {
     use std::time::Duration;
 
     /// 待续流程：(自动执行动作, 翻译服务, 来源应用 pid)。region_selected 后消费。
-    /// 来源 pid = 触发时的前台应用（0 = 拾趣自己或读不到），识图结果据此反查
+    /// 来源 pid = 触发时的前台应用（0 = MagpieClip自己或读不到），识图结果据此反查
     /// 页面链接，与 macOS snip 的 SelectState.source_pid 同口径
     type PendingFlow = (Option<&'static str>, Option<String>, i32);
     static PENDING: Mutex<Option<PendingFlow>> = Mutex::new(None);
@@ -553,7 +553,7 @@ mod win_region {
             debug_log("capture/windows: snap 遮罩窗已存在，忽略重复触发");
             return;
         }
-        // 来源应用必须在遮罩创建之前记下：遮罩窗一建，前台就成了拾趣自己。
+        // 来源应用必须在遮罩创建之前记下：遮罩窗一建，前台就成了MagpieClip自己。
         // 本函数经 run_on_main_thread 派发，首行即在主线程
         let source_pid = {
             let pid = crate::capture::front_source_pid();
@@ -602,7 +602,7 @@ mod win_region {
             }
         }
         WebviewWindowBuilder::new(app, "snap", WebviewUrl::App("snap.html".into()))
-            .title("拾趣截屏")
+            .title("MagpieClip截屏")
             .decorations(false)
             .transparent(true)
             // 选区段必须置顶：触发时用户多半在其他应用前台，Windows 前台锁

@@ -6,7 +6,7 @@ This file provides guidance to AI coding agents (Lingma / Claude Code / Cursor, 
 
 ## 项目
 
-**拾趣 (Magpie)**：鼠标触发的第一文本源入口枢纽——屏幕上任何文字（划词/识图），即时动作、就地落地。macOS 优先（Windows 为 M2，接口已预留）。Tauri 2 + Rust + React/TS。文档是权威规格：`docs/01-产品定位与规划`、`docs/02-架构设计`、`docs/03-模块设计`，其中 `docs/02 §3.2` 是 Rust↔TS 事件/命令契约表——改协议须同步文档。
+**MagpieClip**：Windows 和 macOS 共用 Tauri 2、Rust 与 TypeScript。摘录窗口、知识库和 OCR 使用同一客户端。存储与多窗口行为见 docs/quick-clip.md，协议变更同步 docs/02。
 
 ## 常用命令
 
@@ -18,7 +18,7 @@ pnpm build              # tsc + vite build → dist/
 cargo check             # 在 src-tauri/ 下执行
 cargo build             # 链接验证（FFI 符号错误只有链接时暴露，cargo check 不够）
 pnpm tauri build        # 打包（需 src-tauri/icons/ 齐全，缺失时用 pnpm tauri icon app-icon.png 生成；
-                        # 需先导出 TAURI_SIGNING_PRIVATE_KEY，见下方「坑（更新签名）」）
+                        # 需先导出 TAURI_SIGNING_PRIVATE_KEY 和 TAURI_SIGNING_PUBLIC_KEY，见下方「坑（更新签名）」）
 pnpm build:mac          # universal-apple-darwin 通用包
 pnpm build:debug:app    # debug .app 包（macOS 26 下 dev 裸二进制的托盘状态项被系统隐藏、
                         # Dock 显示 exec 图标——测托盘/程序坞图标必须用 bundle 出的 .app；
@@ -26,8 +26,6 @@ pnpm build:debug:app    # debug .app 包（macOS 26 下 dev 裸二进制的托�
 ```
 
 无前端测试框架；Rust 侧有 FFI 烟雾测试（`cargo test`，见 entities/）。常规验证 = `pnpm check` + `cargo check` + `cargo build`，交互验证走 `pnpm tauri dev` 真机划词。
-
-**`web/` 是独立工程（官网）**：有自己的 `package.json` / lockfile / `pnpm-workspace.yaml`，与主应用零共享，单独部署为静态站点。改官网先读 `web/README.md`；在本目录跑 `pnpm` 命令前确认工作目录，否则 pnpm 会跨工作区装依赖、改写主项目的 `pnpm-lock.yaml`。
 
 **坑**：`tauri::generate_context!` 在编译期读取 `../dist` 与 `icons/`。若 cargo 报 icon/dist 缺失，先跑 `pnpm build`（dist）或 `pnpm tauri icon`（图标）再重试。
 
@@ -39,7 +37,7 @@ pnpm build:debug:app    # debug .app 包（macOS 26 下 dev 裸二进制的托�
 
 ## 架构：Rust 管不变的，TS 管多变的
 
-前端是多入口 MPA（vite 三入口）：`main`（index.html，设置/自检）、`floating`（floating.html，浮动条/OCR 面板/钉图复用）、`toast`（toast.html，全局轻提示）。
+摘录与知识库分别由 clip.html 和 library.html 加载。前端是多入口 MPA（Vite 多入口）：`main`（index.html，设置/自检）、`floating`（floating.html，浮动条/OCR 面板/钉图复用）、`toast`（toast.html，全局轻提示）。
 
 `src/floating/` 已按域拆分（2026-10-27）：`App.tsx` 是组装层（菜单/phase 状态机、`runAction`、布局 effect、全部 JSX），其余按域各一文件——`useSynHover`（合成 hover + 驻留开合，非 key 窗口 hover 的全部机制）、`useCaptureSession`（selection://captured 分诊 + dismiss）、`useFloatingSettings`（设置三路刷新）、`useCapsuleDrag` / `useOcrPanelDrag`（两窗拖拽）、`usePopsSync`（Windows 分离卡同步）、`useMaterialSync`、`env.ts`（窗口身份/平台常量）、`types.ts`（Phase/PendingView）。**改某个域的行为先看 App.tsx 头部的文件地图再定位**，别在 App.tsx 全文搜；拆分是纯移动、零逻辑改动，hook 之间经 ref/返回值共享状态，不引 Context。`useCaptureSession` 须在 `runAction`/`showExtractPanel` 之后调用（监听闭包经 opts 捕获二者）。
 

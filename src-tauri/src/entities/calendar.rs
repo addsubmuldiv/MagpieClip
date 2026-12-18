@@ -48,7 +48,7 @@ pub fn open_in_calendar(
         }
     }
     let ics = format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Magpie//Scene Actions//CN\r\nBEGIN:VEVENT\r\nUID:{millis}@magpie\r\n{dt_start}\r\n{dt_end}\r\nSUMMARY:{summary}\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//MagpieClip//Scene Actions//CN\r\nBEGIN:VEVENT\r\nUID:{millis}@magpie\r\n{dt_start}\r\n{dt_end}\r\nSUMMARY:{summary}\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n"
     );
     let path = std::env::temp_dir().join(format!("magpie-{millis}.ics"));
     if std::fs::write(&path, ics).is_err() {

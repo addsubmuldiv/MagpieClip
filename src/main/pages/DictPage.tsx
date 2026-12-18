@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getLocale, t, useLocale } from "../../shared/i18n";
+import { t, useLocale } from "../../shared/i18n";
 import { TutorialButton } from "../../shared/TutorialModal";
 import type { DictStatus, DictStatusBundle } from "../../shared/types";
 import type { PageProps } from "./types";
@@ -146,24 +146,6 @@ export default function DictPage({ settings, patch, saveNow }: PageProps) {
         onPick={pickZh}
         onClear={() => applyPath("zhEnPath", "")}
       />
-
-      {/* 官网图文教程：与页首的 TutorialButton（内嵌步骤）互补，给需要详细步骤的用户 */}
-      <p className="row-sub">
-        {t("dict.tutorialLead")}{" "}
-        <button
-          className="text-link"
-          onClick={() =>
-            invoke("open_url", {
-              url:
-                getLocale() === "en"
-                  ? "https://demo007x.github.io/Magpie/en/dict/"
-                  : "https://demo007x.github.io/Magpie/dict/",
-            }).catch(() => undefined)
-          }
-        >
-          {t("dict.tutorialLink")}
-        </button>
-      </p>
 
       {/* 词库数据的署名义务：两本库均为 CC BY-SA 4.0，即使只读本机文件、不随之分发 */}
       <div className="card">

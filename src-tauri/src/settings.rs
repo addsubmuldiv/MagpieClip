@@ -341,7 +341,7 @@ impl Default for AnkiConfig {
             decks: Vec::new(),
             models: Vec::new(),
             model_name: "Basic".into(),
-            tags: "magpie {date}".into(),
+            tags: "magpieclip {date}".into(),
             default_card: "auto".into(),
         }
     }
@@ -608,29 +608,8 @@ fn config_path(app: &AppHandle) -> PathBuf {
     dir.join("settings.json")
 }
 
-/// 一次性迁移：identifier 由 app.shici.desktop 改为 app.magpie.desktop 后，
-/// 首次启动把旧目录的 settings.json 复制到新目录，用户已配置的密钥/引擎无缝衔接。
-fn migrate_legacy_config(app: &AppHandle, path: &std::path::Path) {
-    if path.exists() {
-        return;
-    }
-    let Ok(dir) = app.path().app_config_dir() else {
-        return;
-    };
-    let Some(legacy_dir) = dir.parent() else {
-        return;
-    };
-    let legacy = legacy_dir.join("app.shici.desktop/settings.json");
-    if legacy.exists() {
-        if fs::copy(&legacy, path).is_ok() {
-            crate::capture::debug_log("已从旧目录迁移 settings.json（app.shici.desktop → app.magpie.desktop）");
-        }
-    }
-}
-
 pub fn init(app: &AppHandle) {
     let path = config_path(app);
-    migrate_legacy_config(app, &path);
     let mut settings = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
