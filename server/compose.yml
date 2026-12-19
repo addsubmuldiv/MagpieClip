@@ -10,6 +10,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       MAGPIE_BIND: "0.0.0.0"
+      MAGPIE_STORAGE_ONLY: "${MAGPIE_STORAGE_ONLY:-1}"
     volumes:
       - ../package.json:/app/package.json:ro
       - ../src:/app/src:ro

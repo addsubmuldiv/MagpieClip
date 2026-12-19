@@ -28,7 +28,8 @@ export function connect({address,ca,id,token}){
         });
         res.on("end",()=>{
           if(res.statusCode<200||res.statusCode>=300)return reject(Error("未完成请求 "+res.statusCode));
-          resolve({data:Buffer.concat(chunks),tag:res.headers.etag,status:res.statusCode});
+          resolve({data:Buffer.concat(chunks),tag:res.headers.etag,status:res.statusCode,
+            storageOnly:res.headers["x-magpie-storage-only"]==="1"});
         });
       });
       req.setTimeout(15000,()=>req.destroy(Error("操作超时")));

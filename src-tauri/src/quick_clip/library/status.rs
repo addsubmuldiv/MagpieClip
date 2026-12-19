@@ -220,7 +220,8 @@ impl Store {
         *READ_ONLY.lock().unwrap() = readonly.then(|| self.identity.clone());
         let (bytes, cached_at, _) = self.info();
         out.status = serde_json::json!({
-            "service":loc.prefs.mode != Mode::Local && loc.nas.as_ref().is_some_and(|d|d.is_service()),
+            "service":loc.prefs.mode != Mode::Local && loc.nas.as_ref().is_some_and(|d|d.manages_research()),
+            "sharedResearch":loc.prefs.mode == Mode::Nas || (loc.order().len()==2 && loc.prefs.sync_research),
             "identity": self.identity, "mode":loc.prefs.mode, "nas":nas, "readonly":readonly,
             "cachedAt":cached_at,"cacheBytes":bytes,"lastRead":state.last_read,
             "lastSync":state.last_sync,"report":state.report

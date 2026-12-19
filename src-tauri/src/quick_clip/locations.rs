@@ -16,6 +16,8 @@ pub struct Preferences {
     #[serde(default)]
     pub sync_minutes:u32,
     #[serde(default)]
+    pub sync_research:bool,
+    #[serde(default)]
     pub offline_cache:bool,
 }
 #[derive(Clone)]

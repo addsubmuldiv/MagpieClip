@@ -1,6 +1,7 @@
 import {feedStore,actionState,eventsFor,stages} from "./feed-store.js";
 import {createJobs,cite} from "./feed-jobs.js";
 import {uid} from "./research-store.js";
+import {replicaPair,visibleFeed} from "./research-replicas.js";
 import {evidence} from "./research-engine.js";
 import {permissionsKey} from "../clip/permissions.js";
 import {recordDecision,linkedHypotheses} from "./study-log.js";
@@ -179,22 +180,23 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     if(!pending.length)body.append(el("p","没有待处理任务。"));
   }
   function render(){
-    const all=[],hypotheses=[],pending=jobs.list();
-    for(const r of roots()){
+    const locations=roots(),pending=jobs.list();
+    for(const r of locations){
       if(!r.feed)continue;
       if(r.cache!==r.feed.data){
         r.cache=r.feed.data;r.activeHypotheses=linkedHypotheses(r);
         r.events=eventsFor(r.data,{...r.cache,hypotheses:r.activeHypotheses});
       }
-      for(const event of r.events)all.push({r,event,state:actionState(event,r.cache)});
-      for(const h of r.activeHypotheses)hypotheses.push({r,h});
     }
+    const {events:all,hypotheses}=visibleFeed(locations);
+    for(const row of all)row.state=actionState(row.event,row.r.cache);
     const online=roots().filter(r=>r.feed).reduce((sum,r)=>sum+unreadCount(r),0);
     const count=all.filter(e=>e.state==="new").length+pending.filter(j=>j.problem).length+online;
     nav.querySelector("small").textContent=count||"";
     if(!d?.open)return;
     body.replaceChildren();tabs.replaceChildren();error.textContent="";
-    for(const r of roots())if(r.error||r.feedError)error.textContent+=locationOf(r)+" · "+(r.error||r.feedError)+" ";
+    if(locations.some(r=>r.shared&&r.conflict))error.textContent="研究记录有冲突，已分开显示。";
+    for(const r of locations)if(r.error||r.feedError)error.textContent+=locationOf(r)+" · "+(r.error||r.feedError)+" ";
     for(const [tab,num] of [["动态",all.filter(e=>e.state==="new").length],["假设",hypotheses.length],["任务",pending.length],["联网",online],["体检"],["已处理"]]){
       const b=button(tab+(num?" · "+num:""),()=>{selected=tab;pageSize=30;render();body.scrollTop=0;},"");
       b.setAttribute("aria-pressed",String(selected===tab));tabs.append(b);
@@ -225,9 +227,13 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
         card.append(button("编辑假设",()=>editHypothesis(r,h)));body.append(card);
       }
     }else{
-      if(selected==="已处理")for(const r of roots())if(r.feed)for(const id of r.feed.data.muted){
-        const t=r.data.rules.topics.find(t=>t.id===id);
-        body.append(button("取消静音 · "+(t?.title||"已移出的课题"),()=>change(r,data=>data.muted=data.muted.filter(k=>k!==id))));
+      if(selected==="已处理"){
+        const pair=replicaPair(locations);
+        for(const r of locations)if(r.feed)for(const id of r.feed.data.muted){
+          if(r===pair?.second&&pair.first.feed?.data.muted.includes(id))continue;
+          const t=r.data.rules.topics.find(t=>t.id===id);
+          body.append(button("取消静音 · "+(t?.title||"已移出的课题"),()=>change(r,data=>data.muted=data.muted.filter(k=>k!==id))));
+        }
       }
       const rows=all.filter(e=>(e.state==="new")===(selected==="动态")).sort((a,b)=>b.event.time-a.event.time);
       total=rows.length;

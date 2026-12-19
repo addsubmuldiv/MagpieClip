@@ -4,12 +4,19 @@ import {related} from "../src/library/research-engine.js";
 // 每个库单写者。一次请求仅在资料版本、授权及预算均符合时发出。
 // 进程中断后保留「待核对」，防止自动重复计费。
 export function queue(store) {
-  const state=store.read("queue.json",{jobs:[],paused:false,seq:0,manifest:{},changes:[]});
-  const save=()=>store.save("queue.json",state);
+  // 纯存储只在请求增量目录时扫描文件，切换模式时保留旧任务和模型设置原样。
+  const file=store.storageOnly?"storage-changes.json":"queue.json";
+  const state=store.read(file,{jobs:[],paused:false,seq:0,manifest:{},changes:[]});
+  const save=()=>store.save(file,state);
+  if(store.storageOnly)return {
+    report:()=>({storageOnly:true,paused:true,revision:state.seq,model:false,index:"desktop",jobs:[]}),
+    changes(after){refresh();return changes(after);},
+    mark(){}
+  };
   for(const job of state.jobs)if(job.status==="running")job.status="uncertain";
   let active=null, busy=false, dirty=true, retryAt=0;
   const config=()=>store.read("model.json",null);
-  const report=()=>({paused:state.paused,revision:state.seq,model:config()?.enabled===true,
+  const report=()=>({storageOnly:false,paused:state.paused,revision:state.seq,model:config()?.enabled===true,
     index:state.index||"pending",jobs:state.jobs.slice(-100).map(({id,path,status})=>({id,path,status}))});
   function schedule(path,version,cross){
     if(!note(path)||config()?.enabled!==true)return;

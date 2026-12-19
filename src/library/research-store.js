@@ -85,7 +85,17 @@ export async function loadResearch(notes,io){
   const {records,docs}=mapDocuments(notes.filter(n=>!n.raw.trimStart().startsWith("<!-- magpieclip:research-report -->")),state.records);
   const rules=validateRules(decode(oldRules,{format:1,topics:[],assign:{}}));
   const rulesRaw=file("课题规则",rules);
-  const topicHash=await digest(JSON.stringify(rules.topics));
+  // 合并后的键顺序、文档编号可能不同。只把当前文档的例外计入它的归类标记。
+  const exceptions=new Map();
+  const definitions=rules.topics.map(({id,title,question,terms,exclude,auto,cross,skipIds,includeIds})=>{
+    for(const [kind,ids] of [["skip",skipIds],["include",includeIds]])for(const doc of ids||[]){
+      if(!exceptions.has(doc))exceptions.set(doc,[]);
+      exceptions.get(doc).push([id,kind]);
+    }
+    return {id,title,question,terms,exclude,auto,cross};
+  });
+  const topicHash=await digest(JSON.stringify(definitions));
+  const legacyHash=rules.classified?await digest(JSON.stringify(rules.topics)):null;
   const old=new Map(state.records.map(r=>[r.id,r]));
   const current=new Map(records.map(r=>[r.id,r]));
   const ids=new Set(rules.topics.map(t=>t.id));
@@ -113,8 +123,10 @@ export async function loadResearch(notes,io){
     n.hints=result.hints.filter(h=>!n.rejected.includes(h.id));
     n.reasons=result.reasons.filter(h=>n.topicIds.includes(h.id));
     n.dismissed=Object.hasOwn(rules.dismissed||{},n.id)?rules.dismissed[n.id]:[];
-    n.classificationKey=topicHash+":"+n.version;
-    n.reviewed=rules.classified?.[n.id]===n.classificationKey;
+    const flags=exceptions.get(n.id);
+    n.classificationKey=topicHash+(flags?":"+JSON.stringify(flags):"")+":"+n.version;
+    const classified=rules.classified?.[n.id];
+    n.reviewed=classified===n.classificationKey||!!legacyHash&&classified===legacyHash+":"+n.version;
     n.attachments=[];
     Object.assign(current.get(n.id),{directIds:n.directIds,hints:n.hints,topicIds:n.topicIds,reasons:n.reasons});
   }
@@ -128,14 +140,16 @@ export async function loadResearch(notes,io){
   for(const n of docs){
     const rec=current.get(n.id),link=n.magpieDocument;
     delete rec.targetId;delete rec.linkKey;
-    if(n.image&&typeof link?.name==="string"&&typeof link.created==="string"&&
-        link.name.split(":")[0]===n.name.split(":")[0]){
+    if(n.image&&typeof link?.name==="string"&&typeof link.created==="string"){
+      const root=n.name.split(":")[0],same=link.name.startsWith(root+":");
+      // 同步保留原文里的位置前缀。首次在另一端认领时必须同时匹配相对路径和创建时间。
+      if(!same&&(io.acceptReplicaLinks===false||!link.created||!/^(local|nas):.+\.md$/i.test(link.name)))continue;
       const prev=old.get(n.id);
       rec.linkKey=JSON.stringify([link.name,link.created]);
-      const direct=paths.get(link.name);
+      const direct=paths.get(same?link.name:root+link.name.slice(link.name.indexOf(":")));
       // 一旦锁定身份，原路径出现同名文件也不能接管已建立的关系。
       const previous=prev?.linkKey===rec.linkKey&&prev.targetId;
-      const target=previous?byId.get(previous):direct?.created===link.created?direct:link.created&&moved.get(identity(link));
+      const target=previous?byId.get(previous):direct?.created===link.created?direct:same&&link.created&&moved.get(identity(link));
       if(previous)rec.targetId=previous;
       if(target&&target!==n&&!target.magpieDocument){
         n.sourceId=rec.targetId=target.id;

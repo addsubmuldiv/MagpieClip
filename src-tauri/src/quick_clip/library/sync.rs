@@ -9,7 +9,7 @@ pub(in crate::quick_clip) static SYNC: LazyLock<Mutex<()>> = LazyLock::new(Defau
 const HISTORY: &str = ".magpieclip-history";
 const STATE: &str = ".magpieclip-sync";
 
-fn location(
+pub(super) fn location(
     app: &AppHandle,
     window: &WebviewWindow,
     dir: &str,
@@ -149,19 +149,23 @@ pub async fn restore_version(
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Report {
+    #[serde(default)]
+    pub research_synced: bool,
+    #[serde(default)]
+    pub research_conflicts: Vec<String>,
     pub uploaded: usize,
     pub downloaded: usize,
     pub conflicts: Vec<String>,
     pub skipped: Vec<String>,
 }
 
-struct Baseline {
+pub(super) struct Baseline {
     file: String,
     before: Option<String>,
-    hashes: BTreeMap<String, String>,
+    pub(super) hashes: BTreeMap<String, String>,
 }
 impl Baseline {
-    async fn load(loc: &Locations) -> Result<Self, String> {
+    pub(super) async fn load(loc: &Locations) -> Result<Self, String> {
         if loc.order().len() != 2 {
             return Err("请同时启用本地和 NAS".into());
         }
@@ -353,6 +357,16 @@ pub(super) async fn synchronize(
             report.skipped.push(format!("{path}：{e}"))
         }
         progress(i + 1, total);
+    }
+    if loc.prefs.sync_research {
+        if report.conflicts.is_empty() && report.skipped.is_empty() {
+            let _guard = WRITES.lock().await;
+            if let Err(error) = research_sync::synchronize(loc, &base.hashes, &mut report).await {
+                report.skipped.push(format!("研究数据：{error}"));
+            }
+        } else {
+            report.skipped.push("请先处理摘录冲突或失败项，再同步研究数据。".into());
+        }
     }
     base.save(loc)?;
     Ok(report)

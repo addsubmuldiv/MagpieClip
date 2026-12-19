@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import https from "node:https";
 import {timingSafeEqual} from "node:crypto";
-import {init,valid,fail,random,digest,atomic,attachment,research,note,validatePage} from "./store.mjs";
+import {init,valid,fail,random,digest,atomic,attachment,research,history,note,validatePage} from "./store.mjs";
 import {queue} from "./jobs.mjs";
 
 const equal=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&
@@ -62,7 +62,7 @@ function put(store,jobs,p,data,headers){
   if(match){
     if(data.length>3145728||digest(data)!==match[1])fail(422);
   }else{
-    try{validatePage(p,new TextDecoder("utf8",{fatal:true}).decode(data));}catch{fail(422);}
+    try{validatePage(p,new TextDecoder("utf8",{fatal:true,ignoreBOM:true}).decode(data),store.storageOnly);}catch{fail(422);}
   }
   const exists=fs.existsSync(f);
   const op=headers["x-magpie-operation"];
@@ -80,18 +80,19 @@ function put(store,jobs,p,data,headers){
       if(op&&headers["if-none-match"]==="*"&&previous.equals(data))return 204;
       fail(412);
     }
+    if(p.startsWith(research+"originals/")||p.startsWith(history))fail(403);
   }else if(headers["if-none-match"]!=="*")fail(412);
   if(!fs.existsSync(path.dirname(f)))fail(409);
   atomic(f,data);
-  if(note(p)&&headers["x-magpie-research"]==="yes")
+  if(!store.storageOnly&&note(p)&&headers["x-magpie-research"]==="yes")
     jobs.schedule(p,digest(data),headers["x-magpie-cross"]==="yes");
   if(receipt)store.save(receipt,{version:digest(data),path:p});
   jobs.mark();
   return exists?204:201;
 }
 
-export function createService(dir){
-  const store=init(dir),jobs=queue(store);
+export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=="0"}={}){
+  const store=init(dir,{storageOnly}),jobs=queue(store);
   const tls={cert:fs.readFileSync(store.file("server.crt")),key:fs.readFileSync(store.file("server.key")),minVersion:"TLSv1.2"};
   const server=https.createServer(tls,async(req,res)=>{
     const send=(status,data="",type="application/json")=>{
@@ -136,6 +137,7 @@ export function createService(dir){
       }
       if(url==="/v1/tasks"){
         if(method==="POST"){
+          if(storageOnly)fail(403);
           const {action,id}=json(data);
           jobs.control(action,id);
         }else if(method!=="GET")fail(405);
@@ -152,13 +154,15 @@ export function createService(dir){
       if(method==="PUT")return send(put(store,jobs,p,data,headers));
       if(method==="MKCOL"){
         if(!p||fs.existsSync(f))fail(405);
-        if(p.startsWith(research))fail(403);
+        if(p.startsWith(research)&&(!storageOnly||!["topics","concepts","originals"].includes(p.slice(research.length))))fail(403);
+        if(p.startsWith(history)&&p.endsWith(".md"))fail(403);
         fs.mkdirSync(f,{mode:0o700});
         return send(201);
       }
       const s=fs.statSync(f),dir=s.isDirectory();
       if(method==="PROPFIND"){
         if(!["0","1"].includes(headers.depth))fail(400);
+        res.setHeader("X-Magpie-Storage-Only",storageOnly?"1":"0");
         let xml=xmlResource(p,dir);
         if(dir&&headers.depth==="1")for(const name of fs.readdirSync(f)){
           const child=p?p+"/"+name:name;
@@ -183,7 +187,7 @@ export function createService(dir){
         return send(200,bytes,attachment.test(p)?"application/octet-stream":"text/markdown; charset=utf-8");
       }
       if(method==="DELETE"){
-        if(p.startsWith(research)||attachment.test(p))fail(403);
+        if(p.startsWith(research)||p.startsWith(history)||attachment.test(p))fail(403);
         if(headers["if-match"]!==tag(bytes))fail(412);
         fs.unlinkSync(f);jobs.mark();return send(204);
       }
@@ -192,8 +196,10 @@ export function createService(dir){
   });
   server.requestTimeout=30000;
   server.headersTimeout=10000;
-  const timer=setInterval(()=>jobs.tick(false),1000);
-  const scan=setInterval(()=>jobs.tick(true),30000);
-  server.once("close",()=>{clearInterval(timer);clearInterval(scan);});
+  if(!storageOnly){
+    const timer=setInterval(()=>jobs.tick(false),1000);
+    const scan=setInterval(()=>jobs.tick(true),30000);
+    server.once("close",()=>{clearInterval(timer);clearInterval(scan);});
+  }
   return {store,server,jobs};
 }

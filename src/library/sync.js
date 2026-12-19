@@ -71,7 +71,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
       message="请查看原因后重试。";cta="查看详情";handle=showReport;
     }else if(pending){
       status=pending+" 项待处理";
-      message="同步时有摘录需要核对。";cta="查看详情";handle=showReport;
+      message="有内容需要核对，请查看同步详情。";cta="查看详情";handle=showReport;
     }else if(dual()){
       status=state.lastSync?"上次同步 "+timestamp(state.lastSync):"尚未同步";
       if(state.lastSync)tone="ok";
@@ -116,7 +116,8 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
     const summary=[
       state.lastRead&&"上次完整读取 "+timestamp(state.lastRead),
       state.lastSync&&"上次完整同步 "+timestamp(state.lastSync),
-      result&&"上次同步上传 "+result.uploaded+" 条，下载 "+result.downloaded+" 条"
+      result&&"上次同步上传 "+result.uploaded+" 条，下载 "+result.downloaded+" 条",
+      result?.research_synced&&"研究数据已同步"
     ].filter(Boolean).join("。");
     if(incomplete()){
       for(const reason of issues)params.push(el("p",reason));
@@ -130,8 +131,36 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
         else notify("存储位置已变化，请重新查看。");
       },"link"));
     }
+    for(const file of result?.research_conflicts||[]){
+      params.push(action(file==="schema.md"?"比较课题规则 ›":"比较研究动态、假设和实验 ›",()=>{
+        $("command").close();
+        compareResearch(target,file).catch(e=>notify(String(e)));
+      },"link"));
+    }
     for(const text of result?.skipped||[])params.push(el("p","未同步 · "+text));
     command("存储与同步",summary,params,"关闭",()=>{});
+  }
+  async function compareResearch(target,file){
+    const {local,nas,localVersion,nasVersion}=await invoke("compare_research",{...target,file});
+    if(!current(target))return;
+    const items=[],choice=el("select");
+    choice.setAttribute("aria-label","保留的版本");
+    choice.add(new Option("选择要保留的版本",""));
+    for(const [key,label,raw] of [["local","本地",local],["nas","NAS",nas]]){
+      if(raw==null){items.push(el("p",label+"未找到文件"));continue;}
+      const panel=el("details",null,"syncRaw");
+      panel.append(el("summary","查看"+label+"版本"),el("pre",raw));
+      items.push(panel);
+      choice.add(new Option("保留"+label+"版本",key));
+    }
+    command(file==="schema.md"?"课题规则冲突":"研究动态、假设和实验冲突",
+      "选择后将用这份完整文件替换另一份，原有版本会备份到本地 .magpieclip-sync 文件夹。",
+      [...items,choice],"保留所选版本并同步",async()=>{
+        if(!choice.value)throw Error("请选择要保留的版本。");
+        if(!current(target)||progress)throw Error("状态已变化，请重新查看。");
+        await invoke("resolve_research",{...target,file,localVersion,nasVersion,winner:choice.value});
+        if(current(target))void sync(target);
+      });
   }
   async function finish(target,result){
     if(!current(target))return;
@@ -139,7 +168,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
     state.report=result;
     render();
     const r=result.Ok;
-    if(r)notify("上传 "+r.uploaded+" 条，下载 "+r.downloaded+" 条"+(r.conflicts.length||r.skipped.length?"，请查看同步详情":""));
+    if(r)notify("上传 "+r.uploaded+" 条，下载 "+r.downloaded+" 条"+(r.research_synced?"，研究数据已同步":"")+(r.conflicts.length||r.skipped.length?"，请查看同步详情":""));
     else notify(result.Err);
     await load();
   }
@@ -153,7 +182,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
   }
   button.onclick=()=>{
     const target=context();
-    command("双向同步","把本地和 NAS 两个目录中的摘录互相复制。内容有冲突时等你选择。",[],"立即同步",()=>{
+    command("双向同步","同步本地和 NAS 的摘录和图片"+(state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
       if(!current(target)||progress)throw Error("状态已变化，请重新查看。");
       void sync(target);
     });

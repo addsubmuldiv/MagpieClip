@@ -169,6 +169,20 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "使用回环地址的全新空测试库，模拟两台桌面离线编辑后同步研究数据"]
+    fn live_research_sync() {
+        let ticket = std::fs::read_to_string(std::env::var("MAGPIE_TEST_TICKET").unwrap()).unwrap();
+        let address = std::env::var("MAGPIE_TEST_ADDRESS").unwrap();
+        assert_eq!(endpoint(&address).unwrap().host_str(), Some("127.0.0.1"));
+        tauri::async_runtime::block_on(async {
+            let (id, dav) = pair(&ticket, &address).await.unwrap();
+            vault(&address, &id).unwrap().delete_credential().unwrap();
+            assert!(!dav.manages_research());
+            crate::quick_clip::library::research_sync::roundtrip(dav).await;
+        });
+    }
+
+    #[test]
     #[ignore = "使用独立测试库的一次性配对码文件，写入一条测试摘录"]
     fn live_pair() {
         let ticket = std::fs::read_to_string(std::env::var("MAGPIE_TEST_TICKET").unwrap()).unwrap();

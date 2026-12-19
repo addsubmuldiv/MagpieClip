@@ -10,6 +10,7 @@ type Preferences = {
   address: string;
   user: string;
   sync_minutes: number;
+  sync_research: boolean;
   offline_cache: boolean;
 };
 type StorageInfo = {
@@ -37,7 +38,7 @@ function pairingAddress(value: string) {
 }
 const taskText = { pending:"排队中", running:"分析中", budget:"已达每日限额", failed:"请求失败",
   uncertain:"费用待核对，重试可能再次计费", cancelled:"已取消", done:"已完成" };
-type TaskReport = { paused: boolean; model: boolean; index: string;
+type TaskReport = { storageOnly?: boolean; paused: boolean; model: boolean; index: string;
   jobs:{id:string;path:string;status:keyof typeof taskText}[] };
 
 function ServerTasks({identity}: {identity:string}) {
@@ -53,6 +54,10 @@ function ServerTasks({identity}: {identity:string}) {
     finally { setBusy(false); }
   }
   useEffect(()=>{void run();},[identity]);
+  if(report?.storageOnly) return <div className="card">
+    <div className="row-title">NAS 仅用于存储</div>
+    <div className="row-sub">电脑负责归类、整理和分析。选择本地优先，断开 NAS 后仍可在本机继续工作。</div>
+  </div>;
   return <div className="card">
     <div className="row-between">
       <span className="row-title">共享库后台任务</span>
@@ -182,8 +187,8 @@ export default function StoragePage() {
             <select className="model-choice" value={service?"service":"webdav"} onChange={e=>{
               const useService=e.target.value==="service";
               setPassword("");setService(useService);
-              patch(useService===paired(saved.prefs.user)?{address:saved.prefs.address,user:saved.prefs.user}:
-                {address:"",user:"",offline_cache:false,sync_minutes:0});
+              patch(useService===paired(saved.prefs.user)?{address:saved.prefs.address,user:saved.prefs.user,sync_research:saved.prefs.sync_research}:
+                {address:"",user:"",offline_cache:false,sync_minutes:0,sync_research:useService});
             }}>
               <option value="webdav">WebDAV 文件夹</option>
               <option value="service">MagpieClip 知识服务</option>
@@ -199,7 +204,7 @@ export default function StoragePage() {
             <div className="row-sub">{prefs.address} · 已配对</div>
             <button type="button" className="btn sm" onClick={()=>{setPassword("");patch({address:"",user:"",offline_cache:false,sync_minutes:0});}}>重新配对</button>
           </div>)}
-          {service && <div className="row-sub">共享库由 NAS 整理，设备凭据保存在系统凭据库中。配对不会自动迁移已有本地资料。</div>}
+          {service && <div className="row-sub">配对信息由系统保管。首次同步前，请确认本地文件夹和同步范围。</div>}
         </div>}
         {remote && service && same && !pairing && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
         {remote && !service && <div className="card nas-fields">
@@ -222,6 +227,10 @@ export default function StoragePage() {
             </select>
           </label>
           <div className="row-sub">两个文件夹中的摘录会互相复制。请使用专用目录，遇到冲突会保留双方内容。</div>
+          <label className="row-between sep"><span className="row-title">同步研究数据</span>
+            <span className="switch"><input type="checkbox" aria-label="同步研究数据" checked={prefs.sync_research} onChange={e=>patch({sync_research:e.target.checked})}/><span className="knob"/></span>
+          </label>
+          <div className="row-sub">随摘录同步课题规则、手动归类、研究动态、假设、证据和实验记录。模型密钥和自动处理设置留在本机。</div>
         </div>}
         {prefs.mode === "nas" && <div className="card">
           <label className="row-between"><span className="row-title">在此设备保留只读离线副本</span>

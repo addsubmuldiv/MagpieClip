@@ -842,6 +842,8 @@ fn main() {
             library_ai::library_cancel,
             quick_clip::library::sync::sync_library,
             quick_clip::library::sync::resolve_sync,
+            quick_clip::library::research_sync::compare_research,
+            quick_clip::library::research_sync::resolve_research,
             quick_clip::library::sync::library_history,
             quick_clip::library::sync::restore_version,
             quick_clip::clip_image_ocr,

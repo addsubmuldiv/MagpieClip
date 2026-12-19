@@ -58,8 +58,8 @@ if(cmd==="serve"){
       if(!files.includes(m[1]))missing.add(m[1]);
   }
   const occupied=fs.existsSync(dest)&&(cmd==="export"||fs.readdirSync(dest).some(s=>s!==".magpieclip-research")||
-    fs.readdirSync(path.join(dest,research)).some(s=>s!=="schema.md")||
-    Object.values(validateRules(decode(fs.readFileSync(path.join(dest,research+"schema.md"),"utf8")))).some(v=>typeof v==="object"&&Object.keys(v).length));
+    fs.existsSync(path.join(dest,research))&&fs.readdirSync(path.join(dest,research)).some(s=>s!=="schema.md")||
+    fs.existsSync(path.join(dest,research+"schema.md"))&&Object.values(validateRules(decode(fs.readFileSync(path.join(dest,research+"schema.md"),"utf8")))).some(v=>typeof v==="object"&&Object.keys(v).length));
   const hash=digest(JSON.stringify(files.map(p=>[p,digest(fs.readFileSync(path.join(source,p)))])));
   console.log(JSON.stringify({documents:files.filter(note),attachments:files.filter(p=>attachment.test(p)),topics:rules?.topics.map(t=>t.title),
     assignments:Object.keys(rules?.assign||{}),hypotheses:feed?.hypotheses?.map(h=>h.text),missing:[...missing],conflicts,occupied,hash}));

@@ -16,9 +16,13 @@ export function decode(raw) {
 }
 export function fail(status,message="操作失败") { throw Object.assign(Error(message),{status}); }
 export const research = ".magpieclip-research/";
+export const history = ".magpieclip-history/";
+const revision = /^\.magpieclip-history\/[a-f0-9]{64}\/[1-9]\d{0,18}-[a-f0-9]{32}-([a-f0-9]{64})\.md$/;
 export const attachment = /^attachments\/([a-f0-9]{64})\.(png|jpg)$/;
 export const note = p => /\.md$/i.test(p) && !p.split("/").some(s=>/^[.@]/.test(s)||s==="#recycle");
 export function valid(p) {
+  if(p.startsWith(".magpieclip-history"))
+    return /^\.magpieclip-history(?:\/[a-f0-9]{64})?$/.test(p)||revision.test(p);
   const parts=p.split("/");
   return p.length<=4096 && parts.length<=64 && parts.every(s=>s && Buffer.byteLength(s)<=255 &&
     !/[<>:"\\|?*\x00-\x1f\x7f]|[ .]$/.test(s) && !/^(?:@|#recycle$)/.test(s) &&
@@ -33,7 +37,7 @@ export function atomic(file,data) {
   } finally { fs.rmSync(tmp,{force:true}); }
 }
 export const readJSON=(file,otherwise)=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):otherwise;
-export function init(dir) {
+export function init(dir,{storageOnly=true}={}) {
   process.umask(0o077);
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
   for(const file of [dir,path.join(dir,"library"),path.join(dir,"private")]){
@@ -79,9 +83,10 @@ export function init(dir) {
     fs.mkdirSync(path.dirname(f),{recursive:true});
     atomic(f,data);
   }
-  if(!fs.existsSync(target(research+"schema.md"))&&!fs.existsSync(target(research+"state.md")))
+  if(!storageOnly&&!fs.existsSync(target(research+"schema.md"))&&!fs.existsSync(target(research+"state.md")))
     page("schema.md",md("课题规则",{format:1,topics:[],assign:{}}));
   const io={
+    acceptReplicaLinks:true,
     read:readPage,
     async write(p,before,data){
       if(await readPage(p)!==before)fail(409);
@@ -117,11 +122,20 @@ export function init(dir) {
     stamps=next;
     return Object.fromEntries([...next].map(([p,row])=>[p,row.hash]));
   }
-  return {root,priv,file,save,read,bytes,files,target,io,rebuild,manifest};
+  return {root,priv,file,save,read,bytes,files,target,io,rebuild,manifest,storageOnly};
 }
 
-export function validatePage(rel,text){
+export function validatePage(rel,text,storageOnly){
   if(rel===research+"schema.md")validateRules(decode(text));
   else if(rel===research+"feed.md")decodeFeed(text);
-  else if(rel.startsWith(research))fail(403);
+  else if(rel.startsWith(history)){
+    if(revision.exec(rel)?.[1]!==digest(text))fail(422);
+  }else if(rel.startsWith(research)){
+    if(!storageOnly)fail(403);
+    const page=rel.slice(research.length);
+    if(page==="state.md"){
+      const {records,pages}=decode(text);
+      if(!Array.isArray(records)||!pages||typeof pages!=="object"||Array.isArray(pages))fail(422);
+    }else if(!/^(?:index|log|(?:topics|concepts|originals)\/[a-zA-Z0-9_-]{1,100})\.md$/.test(page))fail(403);
+  }
 }

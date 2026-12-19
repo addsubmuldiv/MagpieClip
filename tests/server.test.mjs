@@ -8,12 +8,18 @@ import {once} from "node:events";
 import {fileURLToPath} from "node:url";
 import {createService} from "../server/http.mjs";
 import {connect,mcp} from "../server/client.mjs";
-import {decode,digest,md,research} from "../server/store.mjs";
+import {decode,digest,md,research,history} from "../server/store.mjs";
+import {loadResearch} from "../src/library/research-store.js";
+import {parse} from "../src/library/notes.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const admin=(dir,...args)=>execFileSync(process.execPath,["server/admin.mjs",...args],{cwd:root,env:{...process.env,MAGPIE_DATA:dir},encoding:"utf8"}).trim();
+const win=process.platform==="win32";
+const sh=win?path.join(process.env.ProgramFiles,"Git","bin","sh.exe"):"sh";
+const skip=win&&!fs.existsSync(sh)?"需要 Git for Windows 自带的 sh 和 OpenSSL":false;
 function init(dir){
-  execFileSync("sh",["server/init.sh",dir,"127.0.0.1"],{cwd:root});
+  execFileSync(sh,["server/init.sh",dir.replaceAll("\\","/"),"127.0.0.1"],
+    {cwd:root,env:{...process.env,MSYS2_ARG_CONV_EXCL:"/CN="}});
 }
 async function pair(dir,address,flags=[]){
   const ticket=admin(dir,"pair","test",...flags);
@@ -24,22 +30,23 @@ async function pair(dir,address,flags=[]){
   return {...connect({ca,address,...device}),device};
 }
 const create={"If-None-Match":"*"};
-const start=async dir=>{
-  const svc=createService(dir);
+const start=async (dir,storageOnly)=>{
+  const svc=createService(dir,{storageOnly});
   svc.server.listen(0,"127.0.0.1");await once(svc.server,"listening");
   return {...svc,address:"https://127.0.0.1:"+svc.server.address().port+"/library/"};
 };
 async function stop(server){
   const closed=once(server,"close");server.close();server.closeAllConnections();await closed;
 }
-test("NAS HTTPS pairing, versions, attachments, permissions, service restart and backup",async t=>{
-  if(process.platform==="win32")return t.skip("使用 NAS 或 Linux 上的 OpenSSL 生成临时证书");
+test("NAS HTTPS pairing, versions, attachments, permissions, service restart and backup",{skip},async t=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-service-")),dir=path.join(tmp,"active");
   init(dir);
-  let svc=await start(dir);
+  let svc=await start(dir,false);
   t.after(async()=>{if(svc.server.listening)await stop(svc.server);fs.rmSync(tmp,{recursive:true,force:true});});
   const {address,store,jobs}=svc;
   const c=await pair(dir,address);
+  assert.equal(JSON.parse((await c.request("GET","/v1/tasks")).data).storageOnly,false);
+  assert.equal((await c.request("PROPFIND","","",{Depth:"0"})).storageOnly,false);
   const r=await pair(dir,address,["--readonly"]);
   const a=await pair(dir,address,["--append"]);
   const file="example.md",op="test-operation-00000001";
@@ -62,7 +69,7 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   await assert.rejects(a.request("PUT",file,"replace",{"If-Match":'"'+digest(raw)+'"'}),/403/);
   await a.request("PUT","extra.md","other",create);
   await assert.rejects(c.request("PUT",research+"state.md","fake",create),/422/);
-  fs.symlinkSync(store.priv,path.join(store.root,"linked"));
+  fs.symlinkSync(store.priv,path.join(store.root,"linked"),"junction");
   await assert.rejects(c.request("GET","linked/info.md"),/403/);
   fs.unlinkSync(path.join(store.root,"linked"));
   await jobs.tick(true);
@@ -82,7 +89,13 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   await c.request("POST","/v1/analyze",req);
   assert.equal(jobs.report().jobs.length,1);
   await stop(svc.server);
-  svc=await start(dir);
+  const before=fs.readFileSync(store.file("queue.json"));
+  svc=await start(dir,true);
+  assert.equal(svc.jobs.report().jobs.length,0);
+  assert.equal(svc.jobs.changes(-1).changes[file],digest(raw));
+  assert.deepEqual(fs.readFileSync(store.file("queue.json")),before);
+  await stop(svc.server);
+  svc=await start(dir,false);
   assert.ok(svc.jobs.report().paused);
   svc.jobs.control("resume");await svc.jobs.tick();
   const job=svc.jobs.report().jobs[0];
@@ -107,4 +120,58 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   const restored=JSON.parse(admin(restore,"export",backup+"2"));
   assert.equal(preview.hash,restored.hash);
   assert.ok(JSON.parse(admin(restore,"import",backup)).occupied);
+});
+
+test("Storage-only NAS keeps desktop-generated research and history without running the legacy queue",{skip},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-storage-"));
+  init(dir);
+  // 即使旧模型设置或任务文件损坏，存储服务也必须可以独立启动。
+  const legacy=["queue.json","model.json"].map(f=>path.join(dir,"private",f));
+  for(const file of legacy)fs.writeFileSync(file,"unreadable");
+  const svc=await start(dir,true);
+  t.after(async()=>{if(svc.server.listening)await stop(svc.server);fs.rmSync(dir,{recursive:true,force:true});});
+  const {store,address}=svc,c=await pair(dir,address),r=await pair(dir,address,["--readonly"]);
+  const tasks=JSON.parse((await r.request("GET","/v1/tasks")).data);
+  assert.ok(tasks.storageOnly&&!tasks.model&&!tasks.jobs.length);
+  assert.ok((await r.request("PROPFIND","","",{Depth:"1"})).storageOnly);
+  await assert.rejects(c.request("POST","/v1/tasks",JSON.stringify({action:"resume"})),/403/);
+  const file="example.md",raw="任务可拆分性影响协作。",version=digest(raw);
+  await c.request("PUT",file,raw,{...create,"X-Magpie-Research":"yes"});
+  assert.equal((await c.request("POST","/v1/analyze",JSON.stringify({path:file,version}))).status,204);
+  assert.equal((await r.search("可拆分性")).length,1);
+  const manifest=async after=>JSON.parse((await r.request("GET","/v1/changes?after="+after)).data);
+  const first=await manifest(-1);
+  assert.deepEqual(first.changes,{[file]:version});
+  for(const dir of [research,...["topics","concepts","originals"].map(p=>research+p+"/"),history,history+digest(file)+"/"])
+    await c.request("MKCOL",dir,"",create);
+  await assert.rejects(c.request("MKCOL",research+"custom/","",create),/403/);
+  const schema=research+"schema.md",rules=md("课题规则",{format:1,topics:[
+    {id:"team",title:"协作研究",question:"如何分工？",terms:["任务可拆分性"],exclude:[]}],assign:{}});
+  await c.request("PUT",schema,rules,create);
+  await c.request("PUT",research+"feed.md",md("研究动态",{format:1,actions:{},muted:[],hypotheses:[],analyses:[]}),create);
+  await assert.rejects(r.request("PUT",research+"index.md","read only",create),/403/);
+  await assert.rejects(c.request("PUT",research+"state.md","invalid",create),/422/);
+  await assert.rejects(c.request("PUT",research+"custom.md","invalid",create),/422/);
+  const desktop=await loadResearch([parse({name:"nas:"+file,version,raw})],{
+    read:store.io.read,
+    write:(p,before,data)=>c.request("PUT",research+p,data,before===null?create:{"If-Match":'"'+digest(before)+'"'}),
+    snapshot:record=>c.request("PUT",research+"originals/"+record.id+".md",raw,create)
+  });
+  await desktop.publish();
+  assert.deepEqual(decode(await store.io.read("state.md")).records[0].topicIds,["team"]);
+  const page=research+"index.md",tag=(await r.request("GET",page)).tag;
+  await c.request("PUT",page,"new",{"If-Match":tag});
+  await assert.rejects(c.request("PUT",page,"stale",{"If-Match":tag}),/412/);
+  const archive=history+digest(file)+"/"+Date.now()+"-"+"a".repeat(32)+"-"+version+".md";
+  await assert.rejects(c.request("PUT",archive,"invalid",create),/422/);
+  await c.request("PUT",archive,raw,create);
+  for(const path of [archive,research+"originals/"+desktop.docs[0].id+".md"]){
+    const snapshot=await r.request("GET",path);
+    assert.equal(snapshot.data.toString(),raw);
+    await assert.rejects(c.request("PUT",path,raw,{"If-Match":snapshot.tag}),/403/);
+    await assert.rejects(c.request("DELETE",path,"",{"If-Match":snapshot.tag}),/403/);
+  }
+  const delta=await manifest(first.revision);
+  assert.ok(!delta.reset&&delta.changes.some(change=>change.files[page]===digest("new")));
+  for(const file of legacy)assert.equal(fs.readFileSync(file,"utf8"),"unreadable");
 });

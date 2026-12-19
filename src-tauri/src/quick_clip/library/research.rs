@@ -1,4 +1,4 @@
-//! 研究索引与原始资料分开保存，不进入常规摘录扫描和双向同步。
+//! 研究资料独立于摘录扫描。研究同步只交换规则和动态，生成页按位置重建。
 //! 生成页需核对预期内容，快照只能由后端读取同一存储位置的活动笔记创建。
 use super::*;
 
@@ -37,7 +37,7 @@ fn path_for(loc: &Locations, nas: bool, file: &str, write: bool) -> Result<Strin
     Ok(join(ROOT, file))
 }
 
-async fn load(loc: &Locations, nas: bool, path: &str) -> Result<Option<String>, String> {
+pub(super) async fn load(loc: &Locations, nas: bool, path: &str) -> Result<Option<String>, String> {
     if !nas {
         // 空白的默认库可能还没有根目录，用户手工选择的磁盘失联不能当空库。
         if loc.prefs.local.is_none()
@@ -64,7 +64,7 @@ async fn load(loc: &Locations, nas: bool, path: &str) -> Result<Option<String>, 
     }
 }
 
-async fn write_page(
+pub(super) async fn write_page(
     loc: &Locations,
     nas: bool,
     path: &str,

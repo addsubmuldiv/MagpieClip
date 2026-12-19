@@ -1,6 +1,9 @@
 pub mod attachments;
 pub mod batch;
 pub mod research;
+mod research_ids;
+mod research_merge;
+pub mod research_sync;
 pub(super) mod status;
 pub mod sync;
 use super::local;

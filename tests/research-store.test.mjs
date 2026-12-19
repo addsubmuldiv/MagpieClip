@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {loadResearch,mapDocuments} from "../src/library/research-store.js";
+import {replicaPair,visibleFeed,visibleTopics} from "../src/library/research-replicas.js";
+import {eventsFor} from "../src/library/feed-store.js";
 import {parse} from "../src/library/notes.js";
 import {formatNote} from "../src/clip/format.ts";
 
@@ -94,6 +96,59 @@ test("linked images inherit within a root, survive moves, unlink cleanly and kee
   assert.deepEqual((await loadResearch([renamed,free],io)).docs.find(n=>n.image).topicIds,["agent"]);
 });
 
+test("replicated image links require exact path and creation time, then follow the saved document ID",async()=>{
+  for(const [here,there] of [["nas","local"],["local","nas"]]){
+    const io=storage(),created="2026-01-01";
+    const article={...note(here+":A/p.md","paper"),magpieId:"stable",created};
+    const wrongDirectory={...note(here+":B/p.md","other"),created};
+    const image={...note(here+":chart.md","fig",""),image:"attachment",
+      magpieDocument:{name:there+":A/p.md",title:article.title,created}};
+    const linked=async rows=>(await loadResearch([...rows,image],io)).docs.find(n=>n.image).sourceId;
+    assert.equal(await linked([wrongDirectory]),undefined);
+    assert.equal(await linked([{...article,created:"2026-01-02"}]),undefined);
+    io.acceptReplicaLinks=false;
+    assert.equal(await linked([article]),undefined);
+    io.acceptReplicaLinks=true;
+    assert.equal(await linked([article,wrongDirectory]),"stable");
+    await (await loadResearch([article,wrongDirectory,image],io)).publish();
+    assert.equal(await linked([{...article,name:here+":renamed.md"}]),"stable");
+    assert.equal(image.magpieDocument.name,there+":A/p.md");
+  }
+});
+
+test("shared research deduplicates by path and version, keeps independent records, edits and conflicts visible",()=>{
+  function location(key,id){
+    const n={...note(key+":A/p.md","v1","文本"),id,topicIds:["agent"],hints:[{id:"agent",reason:"相关"}]};
+    const t={id:"agent",title:"团队",question:"",terms:[],exclude:[],includeIds:[id]};
+    const data={docs:[n],rules:{topics:[t],assign:{[id]:["agent"]},dismissed:{legacy:[id]}}};
+    const sources=[{id,quote:"文本",version:"v1"}];
+    const h={id:"h",doc:id,topics:["agent"],text:"研究",sources,evidence:[{id:"e",kind:"反对",source:sources[0]}],
+      experiments:[{id:"x",title:"验证",at:1}]};
+    const feed={hypotheses:[h],analyses:[]};
+    return {key,shared:true,data,feed,activeHypotheses:[h],events:eventsFor(data,feed)};
+  }
+  const a=location("local","old"),b=location("nas","new"),roots=[a,b];
+  const topics=()=>visibleTopics(roots,roots.map(r=>({r,t:r.data.rules.topics[0],rows:r.data.docs,names:[r.data.docs[0].name]})));
+  assert.equal(replicaPair(roots).sameRules(),true);
+  assert.equal(topics().length,1);
+  assert.deepEqual(topics()[0].names,["local:A/p.md","nas:A/p.md"]);
+  assert.equal(visibleFeed(roots).events.length,a.events.length);
+  assert.equal(visibleFeed(roots).hypotheses.length,1);
+  b.activeHypotheses[0].experiments.push({id:"y",title:"远端新实验",at:2});
+  assert.equal(visibleFeed(roots).hypotheses.length,2);
+  b.activeHypotheses[0].experiments.pop();
+  b.data.docs[0].version="v2";
+  assert.equal(topics().length,2);
+  assert.equal(visibleFeed(roots).hypotheses.length,2);
+  b.data.docs[0].version="v1";
+  b.conflict=true;
+  assert.equal(topics().length,2);
+  assert.equal(visibleFeed(roots).events.length,a.events.length+b.events.length);
+  b.conflict=false;b.shared=false;
+  assert.equal(topics().length,2);
+  assert.equal(visibleFeed(roots).hypotheses.length,2);
+});
+
 test("dismissals persist and reviewed versions only expire on changes to the document or topics",async()=>{
   const io=storage(),n={...note(),title:"资料",tags:[]};
   const empty=await loadResearch([],io);
@@ -109,6 +164,22 @@ test("dismissals persist and reviewed versions only expire on changes to the doc
   assert.deepEqual(cached.hints,[]);
   assert.deepEqual(cached.dismissed,["z"]);
   assert.equal((await loadResearch([{...n,version:"new"}],io)).docs[0].reviewed,false);
+});
+
+test("review markers survive translated document IDs and reordered JSON keys without ignoring changed rules",async()=>{
+  const first=storage(),second=storage();
+  const t={id:"t",title:"调度",question:"",terms:[],exclude:[],skipIds:["localId"]};
+  const raw=topics=>({format:1,topics,assign:{}});
+  await (await loadResearch([],first)).saveRules(raw([t]));
+  const doc={...note(),magpieId:"localId"};
+  const {docs:[original]}=await loadResearch([doc],first);
+  const other={...doc,name:"nas:old.md",magpieId:"nasId"};
+  const translated={skipIds:["nasId"],exclude:[],terms:[],question:"",title:t.title,id:t.id};
+  await (await loadResearch([],second)).saveRules({...raw([translated]),classified:{nasId:original.classificationKey}});
+  const data=await loadResearch([other],second);
+  assert.equal(data.docs[0].reviewed,true);
+  await data.saveRules({...data.rules,topics:[{...translated,skipIds:[]}]});
+  assert.equal((await loadResearch([other],second)).docs[0].reviewed,false);
 });
 
 test("a generated Markdown export cannot become a second primary source on reimport",async()=>{

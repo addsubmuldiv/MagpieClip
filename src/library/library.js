@@ -292,6 +292,15 @@ function list(){
   $("selectAll").textContent="全选 "+visible.length+" 条";
 }
 function showRelated(root,n){
+  const resolve=link=>{
+    // 仅一端可用时，先按完整的相对路径找原件，避免同名同时间的其他目录造成歧义。
+    const prefix=link.name.slice(0,link.name.indexOf(":")+1);
+    if(link.created&&!folders.includes(prefix)){
+      const name=link.name.replace(/^(local|nas):/,prefix==="local:"?"nas:":"local:");
+      return grouped.find(row=>!row.trash&&row.name===name&&row.created===link.created);
+    }
+    return resolveDocument(link,grouped);
+  };
   const open = doc => {
     selected=doc.name;
     reset();
@@ -305,7 +314,7 @@ function showRelated(root,n){
     };
     const link=n.magpieDocument;
     if(validLink(link)){
-      const doc=resolveDocument(link,grouped);
+      const doc=resolve(link);
       if(doc)area.append(button("关联文档 · "+doc.title,()=>open(doc),"link"));
       else area.append(el("small","关联文档暂不可用 · "+link.title));
     }
@@ -319,7 +328,7 @@ function showRelated(root,n){
   }
   for(const picture of grouped){
     if(!picture.image||picture.trash||!validLink(picture.magpieDocument)||picture.magpieDocument.created!==n.created)continue;
-    const target=resolveDocument(picture.magpieDocument,grouped);
+    const target=resolve(picture.magpieDocument);
     if(!target||(target.name!==n.name&&target.replica!==n.name))continue;
     const jump=button("关联图片 · "+picture.title,()=>open(picture),"link");
     jump.prepend(attachmentImage(picture,picture.image,true));

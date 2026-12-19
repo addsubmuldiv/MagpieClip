@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Clone)]
 pub(super) struct Dav {
+    storage_only: std::sync::Arc<std::sync::atomic::AtomicBool>,
     client: Client,
     base: Url,
     user: String,
@@ -88,11 +89,14 @@ pub(super) fn strong_etag(value: &str) -> Result<&str, String> {
 
 impl Dav {
     pub(super) fn paired(client: Client, address: &str, id:&str, token:&str)->Result<Self,String>{
-        Ok(Self{client,base:endpoint(address)?,user:id.into(),password:token.into()})
+        Ok(Self{client,base:endpoint(address)?,user:id.into(),password:token.into(),storage_only:Default::default()})
     }
 
     pub(super) fn is_service(&self)->bool {
         super::service::is_device(&self.user) && self.base.path()=="/library/"
+    }
+    pub(super) fn manages_research(&self)->bool {
+        self.is_service() && !self.storage_only.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub(super) async fn analyze(&self,path:&str,version:&str,cross:bool)->Result<bool,String>{
@@ -134,6 +138,7 @@ impl Dav {
             .build()
             .map_err(|_| "无法创建 NAS 连接")?;
         Ok(Self {
+            storage_only: Default::default(),
             client,
             base: endpoint(address)?,
             user: user.into(),
@@ -233,6 +238,12 @@ impl Dav {
         let res = checked(r).await?;
         if res.status().as_u16() != 207 {
             return Err("请确认这是 WebDAV 地址，不能使用网页登录地址".into());
+        }
+        if self.is_service() && url == &self.base {
+            self.storage_only.store(
+                res.headers().get("x-magpie-storage-only").is_some_and(|v| v == "1"),
+                std::sync::atomic::Ordering::Release,
+            );
         }
         resources(&text(res).await?)
     }
@@ -477,6 +488,7 @@ impl Dav {
     pub(super) fn mock(base: Url) -> Self {
         assert_eq!(base.host_str(), Some("127.0.0.1"));
         Self {
+            storage_only: Default::default(),
             base,
             client: Client::builder()
                 .no_proxy()
@@ -698,6 +710,7 @@ mod integration {
         });
         tauri::async_runtime::block_on(async {
             let dav = Dav {
+                storage_only: Default::default(),
                 base,
                 client: Client::builder()
                     .no_proxy()
