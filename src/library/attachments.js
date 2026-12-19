@@ -1,8 +1,8 @@
-import {invoke} from "@tauri-apps/api/core";
+import {desktop} from "../desktop/library.js";
 import {createAttachmentCache} from "../core/attachments.js";
 
 const cache=createAttachmentCache({
-  read:(name,file)=>invoke("library_attachment",{name,file}),thumbnail,
+  read:desktop.readAttachment,thumbnail,
 });
 export const clearAttachments=cache.clear;
 

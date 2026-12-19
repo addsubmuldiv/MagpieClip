@@ -1,9 +1,10 @@
+import {preferences} from "../desktop/storage.js";
+import {resolveEdit} from "../core/draft-library.js";
 import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
 import "./pane-widths.js";
 import "../shared/documentLinks.css";
 import {attachmentImage,clearAttachments} from "./attachments.js";
 import {createLibrary} from "../core/library.js";
-import {desktopLibrary} from "./desktop-library.js";
 import {mountSync} from "./sync.js";
 import {backgroundRefresh} from "./background-refresh.js";
 import {mountSearch} from "./search.js";
@@ -12,11 +13,9 @@ import {openTransport} from "../semantic/transport.js";
 import "./search.css";
 import {marked} from "./vendor/marked.js";
 const $=id=>document.getElementById(id);
-import {invoke} from "@tauri-apps/api/core";
-import {listen} from "@tauri-apps/api/event";
+import {desktop} from "../desktop/library.js";
 
 import {mountResearch} from "./research.js";
-import {researchGateway} from "./research-gateway.js";
 import {desktopJobs} from "./feed-jobs.js";
 import {mountFeed} from "./feed.js";
 import {mountDrafts} from "./drafts.js";
@@ -28,7 +27,7 @@ import {key,split,patchNote} from "./notes.js";
 
 let folders=[],folder="",scope="all",anchor="",checked=new Set();
 const isTrash=()=>scope==="trash";
-const storage=desktopLibrary(invoke,listen);
+const storage=desktop.storage;
 const semantic=createClient(openTransport);
 const library=createLibrary(storage,semantic);
 const directory=()=>library.current?.dir||"";
@@ -36,7 +35,7 @@ const place=path=>path.replace(/^nas:/,"NAS / ").replace(/^local:/,"本地 / ").
 let identity="",loading=true;
 async function post(cmd,data={}){
   if(cmd==="new"||cmd==="link"){
-    try{return await (cmd==="new"?invoke("new_clip",{target:folder||null}):invoke("open_url",data));}
+    try{return await (cmd==="new"?desktop.newClip(folder||null):desktop.openUrl(data.url));}
     catch(error){notify(String(error));}
     return;
   }
@@ -54,7 +53,7 @@ async function post(cmd,data={}){
       folder="";scope="all";selected=anchor="";checked.clear();filters.clear();untagged=false;
       search.set("");
       hideUndo();$("message").hidden=true;
-      drafts.refresh();
+      drafts.reset();drafts.refresh();
     }
     $("location").title=$("location").textContent=result.dir;
     sync.update(result);
@@ -62,12 +61,9 @@ async function post(cmd,data={}){
     if(!folders.includes(folder))folder="";
     const incoming=snapshot.notes;
     research.load(result,incoming,data.repair);
-    let focus;
-    try{focus=localStorage.getItem("research.focus");}catch{}
-    const target=focus&&incoming.find(n=>n.magpieId===focus&&!n.trash);
+    const target=preferences.consumeFocus(incoming);
     if(target){
-      try{localStorage.removeItem("research.focus");}catch{}
-      research.focus(focus);
+      research.focus(target.magpieId);
       scope="all";folder="";filters.clear();untagged=false;
       search.set("");selected=target.name;
     }
@@ -77,6 +73,7 @@ async function post(cmd,data={}){
     if(data.canApply){sync.failure(error);return;}
     loading=false;
     library.reset();
+    drafts.reset();
     clearAttachments();
     feed.context("",false);
     identity="";
@@ -86,10 +83,11 @@ async function post(cmd,data={}){
   }
 }
 function openSettings(page){
-  return invoke("open_settings",{page}).catch(error=>notify(String(error)));
+  return desktop.settings(page).catch(error=>notify(String(error)));
 }
 $("settings").onclick=()=>openSettings();
-listen("storage-changed",()=>{
+desktop.onStorageChanged(()=>{
+  drafts.reset();
   clearAttachments();
   library.reset();identity="";feed.context("",false);research.load({},[]);sync.reset();
   loading=true;folders=[];finish({});
@@ -890,10 +888,8 @@ function write(n,focus="title",ai=false,entry=null){
   if(ai)$("organize").click();
 }
 function resumeEdit(entry){
-  if(identity!==entry.identity||sync.readOnly)throw Error("请先连接草稿所属的知识库。");
-  const n=notes.find(x=>x.name===entry.name&&!x.trash);
-  if(!n)throw Error("原文件不在当前位置，可查看草稿并导出。");
-  if(n.version===entry.version)return write(n,"body",false,entry);
+  const {note:n,conflict}=resolveEdit(entry,{identity,notes,readOnly:sync.readOnly});
+  if(!conflict)return write(n,"body",false,entry);
   const fields=["title","tags","summary","thought","source","body"];
   const panes=el("div",null,"compareDraft");
   for(const [label,values] of [["当前文件",n],["编辑草稿",entry.values]]){
@@ -903,7 +899,7 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
-const research=mountResearch({semantic,storage:researchGateway(invoke),notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
+const research=mountResearch({semantic,storage:desktop.research,notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
   const n=grouped.find(row=>row.name===name||row.replica===name);
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();
@@ -929,15 +925,15 @@ const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,fold
 });
 decorate();
 const layout=$("layout");
-layout.value=localStorage.getItem("library.layout")||"list";
+layout.value=preferences.layout();
 layout.onchange=()=>{
   document.body.dataset.layout=layout.value;titleSort=0;
-  localStorage.setItem("library.layout",layout.value);
+  preferences.setLayout(layout.value);
   refresh(true);
 };
 document.body.dataset.layout=layout.value;
 $("stats").textContent="读取中…";
-listen("clips-changed",requestRefresh);
+desktop.onClipsChanged(requestRefresh);
 post("load");
 
 function showImage(n,url){

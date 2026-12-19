@@ -1,10 +1,13 @@
+import {deviceStore} from "../desktop/storage.js";
+import {unassigned,applyClassification} from "../core/classification.js";
+import {updateTopic,removeTopic,assignTopics,addClaim,mergeTopics} from "../core/topics.js";
 import {resultScopes} from "./research-query.js";
 import {progressView} from "./progress-view.js";
 import {digestView} from "./digest-view.js";
 import {uid} from "./research-store.js";
 import {createResearchStorage} from "../core/research-storage.js";
 import {replicaPair,visibleTopics} from "./research-replicas.js";
-import {classify,evidence,mergeTopics,related,suggestTopics,sourceGroups,sourceCount} from "./research-engine.js";
+import {evidence,related,suggestTopics,sourceGroups,sourceCount} from "./research-engine.js";
 import {combineRelations,dismissLink,prepareInsights} from "./research-insights.js";
 import {topicAdvisor,topicOverview} from "./topic-advisor.js";
 import {orderNav,arrangeNav} from "./nav-order.js";
@@ -13,7 +16,7 @@ import {aiClassify} from "./research-classify.js";
 import {connections,reports} from "./research-workspace.js";
 import {openStudy} from "./online.js";
 import {attachmentImage} from "./attachments.js";
-import {parse,split,key} from "./notes.js";
+import {parse} from "./notes.js";
 import "./research.css";
 
 const $=id=>document.getElementById(id);
@@ -49,7 +52,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   document.body.append(workspace);
   const repository=createResearchStorage(storage,refresh);
   let roots=new Map(),targetName="",feedback=null,hub=null,libraryId="";
-  const progress=progressView({visit,notify,storage:localStorage,
+  const progress=progressView({visit,notify,storage:deviceStore,
     openTopic:(r,t,tab)=>center(r,topicFile(t),tab),
     refresh:()=>{if(hub)center(hub.root,hub.page,hub.tab,true);}
   });
@@ -239,32 +242,13 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const cross=checkbox(content,"寻找与其他课题的联系",topic?.cross!==false);
     const status=el("p","","danger"),bar=el("footer");
     async function apply(remove){
-      const title=fields.title.value.trim();
-      if(!remove&&!title)return status.textContent="请填写课题名称。";
-      if(!remove&&r.data.rules.topics.some(t=>t.id!==topic?.id&&key(t.title)===key(title)))return status.textContent="该课题已存在。";
       bar.inert=true;
       try{
-        await save(r,rules=>{
-          if(remove){
-            rules.topics=rules.topics.filter(t=>t.id!==topic.id);
-            for(const [id,ids] of Object.entries(rules.assign)){
-              if(!ids.includes(topic.id))continue;
-              rules.assign[id]=ids.filter(t=>t!==topic.id);
-              if(!rules.assign[id].length)delete rules.assign[id];
-            }
-          }else{
-            const t={...topic,id:topic?.id||uid(),title,question:fields.question.value.trim(),terms:split(fields.terms.value),exclude:split(fields.exclude.value),auto:auto.checked,cross:cross.checked};
-            if(!topic&&!history.checked)t.skipIds=r.data.docs.map(n=>n.id);
-            if(!auto.checked){
-              // 停止自动归类时保留已关联的资料。手动指定始终由 rules.assign 管理。
-              t.includeIds=r.data.docs.filter(n=>topic?n.directIds.includes(t.id):
-                history.checked&&classify(n,[{...t,auto:true}]).length).map(n=>n.id);
-            }
-            if(suggestion)(rules.ignored??=[]).push(suggestion.key);
-            if(topic)rules.topics=rules.topics.map(old=>old.id===t.id?t:old);
-            else rules.topics.push(t);
-          }
-        });
+        await save(r,rules=>remove?removeTopic(rules,topic.id):updateTopic(rules,r.data.docs,{
+          id:topic?.id||uid(),title:fields.title.value,question:fields.question.value,
+          terms:fields.terms.value,exclude:fields.exclude.value,auto:auto.checked,cross:cross.checked,
+          history:history?.checked,suggestion:suggestion?.key,
+        }));
         d.close();
       }catch(e){status.textContent=msg(e);}
       finally{bar.inert=false;}
@@ -315,11 +299,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     async function apply(auto){
       bar.inert=true;
       try{
-        await save(r,next=>{
-          if(auto)delete next.assign[n.id];else next.assign[n.id]=[...chosen];
-          if(next.rejected)delete next.rejected[n.id];
-          if(next.classified)delete next.classified[n.id];
-        });
+        await save(r,next=>assignTopics(next,n.id,auto?null:chosen));
         d.close();
       }catch(e){error.textContent=msg(e);}
       finally{bar.inert=false;}
@@ -531,11 +511,9 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     if(editable&&rules.topics.length>1)tools.append(action("合并课题",()=>merge(r)));
     tools.append(action("Wiki 索引",()=>center(r,"index.md")),action("更新日志",()=>center(r,"log.md")));
     if(editable)tools.append(action("检查并重建",()=>reload(true)));
-    const auto=docs.filter(n=>!Object.hasOwn(rules.assign,n.id)&&!n.sourceId&&n.body.trim());
-    if(editable&&rules.topics.length&&auto.length)tools.append(aiClassify(auto,rules.topics,(items,reviewed)=>save(r,next=>{
-      for(const item of items)next.assign[item.id]=item.topicIds;
-      for(const doc of reviewed)(next.classified??={})[doc.id]=doc.classificationKey;
-    })));
+    const auto=unassigned(docs,rules);
+    if(editable&&rules.topics.length&&auto.length)tools.append(aiClassify(auto,rules.topics,
+      (items,reviewed)=>save(r,next=>applyClassification(next,items,reviewed))));
     content.append(tools,el("small",(r.shared?"":"每个位置单独管理课题。")+"归类只关联资料，不移动文件。"));
     if(!rules.topics.length)content.append(el("p","写下想持续研究的问题，系统会从现有摘录中寻找相关资料。"));
     for(const {t,id,rows} of entries(r)){
@@ -607,15 +585,8 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const add=action("保存到 Wiki",async()=>{
       try{
         add.disabled=true;
-        const text=field.value.trim();
-        if(!text)throw Error("请填写观点。");
-        const sources=refs.map(({note,input})=>{
-          const quote=input.value.trim();
-          if(!quote||!note.body.includes(quote))throw Error("请逐字引用对应正文中的证据。");
-          return {id:note.id,version:note.version,quote};
-        });
-        const claim={id:uid(),kind:proposal?"AI 推断 · "+proposal.kind:"个人观点",text,sources};
-        await save(r,next=>(next.claims??=[]).push(claim));
+        await save(r,next=>addClaim(next,{id:uid(),text:field.value,kind:proposal?.kind,
+          refs:refs.map(({note,input})=>({note,quote:input.value}))}));
         d.close();
       }catch(e){error.textContent=msg(e);}
       finally{add.disabled=false;}

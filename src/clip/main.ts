@@ -4,16 +4,14 @@ import {getOptions,autoKey,type OrganizeOptions} from "../shared/organizeOptions
 import {suggestMetadata} from "./ai";
 import {aiFailure} from "../shared/aiResult.js";
 import {describeProgress} from "../shared/aiRequest.js";
-import { invoke } from "@tauri-apps/api/core";
-import {listen} from "@tauri-apps/api/event";
-import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type AutoDraft,type Entry} from "./draft-guard";
+import {clipHost,draftHost,type Draft} from "../desktop/clip";
+import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type AutoDraft} from "./draft-guard";
 import { applyTemplate, convert, formatNote, webSource } from "./format";
 import { currentTemplate, inferTemplate, restoreTemplate } from "./templates";
 import { checkIdentity } from "./identity";
 import {permissions, permissionsKey, saveCapture} from "./permissions.js";
 import { bindActions, tagEditor } from "./controls";
 
-interface Draft { text: string; html: string; app: string; folder: string; source?: string; recovery?:Entry }
 const form = document.querySelector("form")!;
 bindActions(form);
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -27,7 +25,7 @@ let draft: Draft;
 let writer:AutoDraft|undefined;
 let closing=false;
 let options=watchClose(close);
-void listen("draft-options-changed",()=>{
+void draftHost.onOptions(()=>{
   options=queryDrafts();
   if(writer?.dirty) writer.changed();
 });
@@ -143,7 +141,7 @@ let generatedTags = "";
 title.oninput = () => { generatedTitle = ""; };
 field("tags").oninput = () => { generatedTags = ""; };
 function settings(page:string){
-  return invoke("open_settings",{page}).catch(e=>{feedback.textContent=String(e);});
+  return clipHost.settings(page).catch(e=>{feedback.textContent=String(e);});
 }
 field("settings").onclick=()=>settings("model");
 field("organizeOptions").onclick=()=>settings("organize");
@@ -253,7 +251,7 @@ function setDocument(doc?: DocumentLink) {
 }
 field("associate").onclick = () => {
   const current = sequence;
-  chooseDocument(() => invoke("clip_documents"), doc => {
+  chooseDocument(clipHost.documents, doc => {
     if (!images.length || current !== sequence || busy || saved) return;
     setDocument(doc);
     writer?.changed();
@@ -384,7 +382,7 @@ field("recognize").onclick = async () => {
   showImage("本机识别中…");
   let message = "";
   try {
-    const text = await invoke<string>("clip_image_ocr", {image});
+    const text = await clipHost.recognize(image);
     if (request !== sequence || closing || busy || saved) return;
     if (!text.trim()) throw Error();
     resetMarks();
@@ -503,7 +501,7 @@ form.onsubmit = async event => {
 };
 
 form.inert = true;
-invoke<Draft>("clip_draft").then(value => {
+clipHost.initial().then(value => {
   draft = value;
   const recovered=value.recovery;
   field("folder").textContent = field("folder").title = value.folder;

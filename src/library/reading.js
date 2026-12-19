@@ -1,19 +1,8 @@
-// 书签仅记录段落序号和相对偏移，不记录正文。章节变化时可退回百分比。
-const storageKey=(identity,name)=>"reading:"+JSON.stringify([identity,name]);
-export function moveBookmark(identity,from,to){
-  if(from===to)return;
-  try{
-    const key=storageKey(identity,from),saved=localStorage.getItem(key);
-    if(saved)localStorage.setItem(storageKey(identity,to),saved);
-    localStorage.removeItem(key);
-  }catch{}
-}
+import {preferences} from "../desktop/storage.js";
+export const {moveBookmark}=preferences;
+
 export function trackReading(identity,n,view,root,raw,controls){
-  const key=storageKey(identity,n.name);
-  let point={},timer,frame,dirty=false;
-  try{
-    point=JSON.parse(localStorage.getItem(key))||{};
-  }catch{}
+  let point=preferences.bookmark(identity,n.name),timer,frame,dirty=false;
   const status=document.createElement("small");
   controls.append(status);
   const top=()=>view.getBoundingClientRect().top;
@@ -26,7 +15,7 @@ export function trackReading(identity,n,view,root,raw,controls){
   }
   function save(){
     if(!dirty)return;
-    try{localStorage.setItem(key,JSON.stringify(point));dirty=false;}catch{}
+    try{preferences.saveBookmark(identity,n.name,point);dirty=false;}catch{}
   }
   function capture(){
     if(!root.isConnected||!rendered()||height()<=2)return;

@@ -1,3 +1,4 @@
+import {acceptSignal} from "../core/study.js";
 import {feedStore,actionState,eventsFor,stages,jobKey} from "./feed-store.js";
 import {relationDraft,hypothesisIndex,saveDecision} from "./feed-hypotheses.js";
 import {cite} from "./ai-batch.js";
@@ -189,18 +190,9 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
       for(const kind of ["支持","反对","待判断"]){
         const accept=button("记为"+kind,async()=>{
           accept.disabled=true;
-          const ok=await change(r,data=>{
-            const target=data.hypotheses.find(item=>item.id===h.id);
-            if(!target||target.status!=="待验证"||target.text!==h.text||
-              target.evidence?.some(e=>e.source?.id===n.id))throw Error("假设或证据已变化。");
-            const id=uid();
-            (target.evidence??=[]).push({id,title:n.title,kind,updated:Date.now(),source});
-            (target.history??=[]).push({at:Date.now(),status:target.status,comment:"添加"+kind+"证据「"+n.title+"」"});
-            data.actions[key]={state:"read"};
-            // 手动判断的反证保留在历史中，不再要求用户立刻处理同一条记录。
-            const doc=r.data.docs.find(v=>v.id===target.doc);
-            if(kind==="反对"&&doc)data.actions[["假设出现反证",doc.id,doc.version,h.id,id].join(":")]={state:"read"};
-          });
+          const ok=await change(r,data=>acceptSignal(data,{
+            hypothesis:h,note:n,quote:source.quote,kind,id:uid(),key,docs:r.data.docs,
+          }));
           if(ok)notify("证据已加入假设");else accept.disabled=false;
         });
         choices.append(accept);

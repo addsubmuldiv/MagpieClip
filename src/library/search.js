@@ -1,9 +1,9 @@
+import {preferences} from "../desktop/storage.js";
 import {key} from "./notes.js";
 import {searchNotes,savedQuery,splitQuery,semanticSearch} from "../core/search.js";
 import {cacheIdentities} from "../clip/identity.js";
 import {orderNav,arrangeNav} from "./nav-order.js";
 
-const storage="magpieclip.collections.v1";
 function node(tag,text=""){
   const el=document.createElement(tag);
   el.textContent=text;
@@ -185,11 +185,7 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
     const parts=splitQuery(value);
     query.value=parts.keywords;conditions=parts.filters;
   }
-  try{
-    const data=JSON.parse(localStorage.getItem(storage));
-    if(Array.isArray(data))collection=data.filter(x=>typeof x?.name==="string"&&typeof x.query==="string")
-      .map(x=>({...x,id:x.id||"legacy:"+x.name}));
-  }catch{/* 存储不可用时仍可搜索 */}
+  collection=preferences.searches();
   function showFilters(old,saveAs=false){
     if(!index)return;
     const d=node("dialog"),form=node("form");
@@ -214,7 +210,7 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
     const actions=node("footer"),submit=node("button",saveAs?"保存":"应用筛选");
     submit.className="primary";error.setAttribute("role","alert");
     function persist(next){
-      try{localStorage.setItem(storage,JSON.stringify(next));}
+      try{preferences.saveSearches(next);}
       catch{error.textContent="无法保存，请检查此设备的可用空间。";return false;}
       collection=next;d.close();draw();return true;
     }

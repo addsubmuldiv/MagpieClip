@@ -1,4 +1,5 @@
-import {invoke} from "@tauri-apps/api/core";
+import {safeUrl,recordExperiment,addEvidence,reviseEvidence} from "../core/study.js";
+import {desktop} from "../desktop/library.js";
 import {inspectLibrary,repairRules} from "./study-log.js";
 import {uid} from "./research-store.js";
 import {evidence} from "./research-engine.js";
@@ -8,26 +9,12 @@ const fields={
   input:"实验输入",env:"环境与版本",baseline:"对比基线",variables:"控制变量",
   metrics:"指标与判断标准",result:"结果或观测值",reason:"失败原因或不可比说明",link:"脚本、数据或报告位置"
 };
-function safeUrl(link){
-  try{
-    const url=new URL(link);
-    if(["https:","http:"].includes(url.protocol)&&!url.username&&!url.password)return url.href;
-  }catch{}
-}
 export function studyTools({el,button,dialog,visit,change,reload,notify,openStudy,drawSources}){
   let undo=null;
   function urlLink(node,link){
     const url=safeUrl(link);
-    if(url)node.append(button("打开来源",()=>invoke("open_url",{url}).catch(e=>notify(String(e)))));
+    if(url)node.append(button("打开来源",()=>desktop.openUrl(url).catch(e=>notify(String(e)))));
     else if(link)node.append(el("p",String(link)));
-  }
-  function update(r,h,apply,comment){
-    return change(r,data=>{
-      const item=data.hypotheses.find(row=>row.id===h.id);
-      if(!item)throw Error("找不到这条假设。");
-      apply(item);
-      if(comment)(item.history??=[]).push({at:Date.now(),status:item.status,comment});
-    });
   }
   function experiment(r,h){
     const box=dialog("实验记录"),form=el("form"),inputs={};
@@ -49,7 +36,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
       if(!row.title){inputs.title.focus();return;}
       if(!comparable.checked&&!row.reason){error.textContent="请注明不可比较的原因。";return;}
       save.disabled=true;
-      const ok=await update(r,h,item=>(item.experiments??=[]).push({...row,comparable:comparable.checked,id:uid(),at:Date.now()}),"记录实验「"+row.title+"」");
+      const ok=await change(r,data=>recordExperiment(data,h.id,{fields:row,comparable:comparable.checked,id:uid()}));
       if(ok)box.close();
       else error.textContent="资料可能已更新，请核对后再试。";
       save.disabled=false;
@@ -70,18 +57,14 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
       const row=paper();
       if(row){
         save.disabled=true;
-        const {title,url,excerpt}=row;
-        const ok=await update(r,h,item=>{
-          if(item.evidence?.some(e=>e.url===url))throw Error("这份资料已收录。");
-          (item.evidence??=[]).push({id:uid(),title,url,excerpt,kind:kind.value,updated:Date.now()});
-        },"添加"+kind.value+"证据「"+title+"」");
+        const ok=await change(r,data=>addEvidence(data,h.id,{work:row,kind:kind.value,id:uid()}));
         if(ok)box.close();else error.textContent="资料可能已更新，请核对后再试。";
         save.disabled=false;return;
       }
       const n=r.data.docs.find(n=>n.id===select.value),text=quote.value.trim();
       if(!text||!n?.body.includes(text)){error.textContent="请引用所选资料中的原文。";return;}
       save.disabled=true;
-      if(await update(r,h,item=>(item.evidence??=[]).push({id:uid(),title:n.title,kind:kind.value,updated:Date.now(),source:{id:n.id,version:n.version,quote:text}}),"添加"+kind.value+"证据「"+n.title+"」"))box.close();
+      if(await change(r,data=>addEvidence(data,h.id,{note:n,quote:text,kind:kind.value,id:uid()})))box.close();
       else error.textContent="资料可能已更新，请核对后再试。";
       save.disabled=false;
     },"primary");
@@ -120,8 +103,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
       if(item.excerpt)block.append(el("p",item.excerpt));
       urlLink(block,item.url);
       for(const kind of ["支持","反对","待判断"])if(kind!==item.kind)
-        block.append(button("改为"+kind,()=>update(r,h,current=>{Object.assign(current.evidence.find(e=>e.id===item.id),{kind,updated:Date.now()});},
-          "「"+item.title+"」从"+item.kind+"改为"+kind)));
+        block.append(button("改为"+kind,()=>change(r,data=>reviseEvidence(data,h.id,item.id,kind))));
       card.append(block);
     }
     for(const run of h.experiments||[]){
@@ -143,13 +125,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
     }
     card.append(button("补充证据",()=>evidencePicker(r,h)),button("记录实验",()=>experiment(r,h)),
       button("查找已有工作",()=>openStudy({root:r,topics:h.topics,query:h.text,accept:async input=>{
-        const {title,url,excerpt}=input;
-        if(!safeUrl(url))throw Error("来源网址无效。");
-        const ok=await update(r,h,item=>{
-          item.evidence??=[];
-          if(!item.evidence.some(e=>e.url===url))
-            item.evidence.push({id:uid(),kind:"待判断",updated:Date.now(),title,url,excerpt});
-        },"收录联网证据「"+title+"」");
+        const ok=await change(r,data=>addEvidence(data,h.id,{work:input,kind:"待判断",online:true,id:uid()}));
         if(!ok)throw Error("未能保存，请刷新再试。");
       }})));
   }

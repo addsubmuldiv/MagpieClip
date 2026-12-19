@@ -1,6 +1,5 @@
 import {createDraftWriter,type Options,type Entry} from "../core/drafts.js";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import {draftHost} from "../desktop/clip";
 import "./draft-guard.css";
 
 type Fields = Record<string,string>;
@@ -15,24 +14,24 @@ export function autoDraft(status:HTMLElement, data:()=>Fields, scope:()=>Promise
   const id=previousId||draftId();
   return createDraftWriter({
     id,name,version,data,scope,recovered:!!previousId,
-    store:record=>invoke<void>("draft_store",{record}),
-    remove:args=>invoke<void>("draft_delete",args),
+    store:draftHost.store,
+    remove:draftHost.remove,
     notify:message=>{status.textContent=message;},
   });
 }
 
 export type AutoDraft = ReturnType<typeof autoDraft>;
 
-export const queryDrafts = ()=>invoke<Options>("draft_options");
+export const queryDrafts = draftHost.options;
 
 export async function watchClose(close:()=>Promise<void>) {
   // 仅接收本窗口关闭请求。全局监听会在关闭一个窗口时误关其他窗口。
-  await getCurrentWindow().listen("draft-close",()=>{void close();});
+  await draftHost.onClose(()=>{void close();});
   return queryDrafts();
 }
 
 export function closeWindow(cancel=false) {
-  return invoke<void>("draft_close",{cancel});
+  return draftHost.close(cancel);
 }
 
 // 系统关窗和退出都等当前窗口处理完毕。用户在禁用本机暂存时也能先导出、继续编辑或明确放弃。
@@ -76,7 +75,7 @@ export async function confirmClose(writer: AutoDraft, exportText:()=>string, sav
   back.onclick=action(()=>finish(true));
   submit.onclick=action(async()=>{await finish(true);save();});
   copy.onclick=action(async()=>{
-    if(await invoke<boolean>("draft_export",{content:exportText()}))note.textContent="副本已导出，当前窗口仍保留原内容。";
+    if(await draftHost.exportText(exportText()))note.textContent="副本已导出，当前窗口仍保留原内容。";
   });
   keep.onclick=action(async()=>{await writer.keep();await finish(false);});
   discard.onclick=action(async()=>{

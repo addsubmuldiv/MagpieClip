@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { autoKey, getOptions, organizeFields, saveOptions, type OrganizeOptions } from "../../shared/organizeOptions.js";
+import {draftHost} from "../../desktop/clip";
+import { automatic, setAutomatic, getOptions, organizeFields, saveOptions, type OrganizeOptions } from "../../shared/organizeOptions.js";
 import { readPermissions, savePermissions, type ClipPermissions } from "../../clip/permissions.js";
 
 function Toggle({title, detail, checked, change, disabled}: {
@@ -21,7 +21,7 @@ function Toggle({title, detail, checked, change, disabled}: {
 type DraftOptions = {enabled:boolean; identity:string};
 
 export function ClipPreferences() {
-  const [auto, setAuto] = useState(()=>localStorage.getItem(autoKey)==="yes");
+  const [auto, setAuto] = useState(automatic);
   const [policy,setPolicy]=useState(readPermissions);
   const [drafts, setDrafts] = useState<DraftOptions>();
   const [pending, setPending] = useState(false);
@@ -29,14 +29,14 @@ export function ClipPreferences() {
 
   async function load(){
     setError("");
-    try { setDrafts(await invoke<DraftOptions>("draft_options")); }
+    try { setDrafts(await draftHost.options()); }
     catch(e){ setError(String(e)); }
   }
   useEffect(()=>{ void load(); },[]);
 
   function changeAuto(enabled:boolean){
     try {
-      localStorage.setItem(autoKey,enabled?"yes":"no");
+      setAutomatic(enabled);
       setAuto(enabled);
       setError("");
     } catch { setError("未能保存，请检查本机存储空间。"); }
@@ -54,7 +54,7 @@ export function ClipPreferences() {
     setPending(true);
     setError("");
     try {
-      setDrafts(await invoke<DraftOptions>("draft_options",{enabled,identity:drafts.identity}));
+      setDrafts(await draftHost.configure(enabled,drafts.identity));
     } catch(e){ setError(String(e)); }
     finally { setPending(false); }
   }

@@ -1,9 +1,8 @@
-import {invoke} from "@tauri-apps/api/core";
-import {requestAI,describeProgress} from "./ai-request.js";
+import {runBatch} from "../core/batch.js";
+import {generate,describeProgress} from "./ai-request.js";
+import {desktop} from "../desktop/library.js";
 import {failedRow} from "./ai-batch-ui.js";
-import {metadataPrompt,parseMetadata} from "../shared/clipMetadata";
 import {getOptions} from "../shared/organizeOptions";
-import {key,split} from "./notes";
 import "./organize.css";
 
 const $=id=>document.getElementById(id);
@@ -20,33 +19,6 @@ function checkbox(label,checked,onChange){
   box.onchange=()=>onChange(box.checked);
   wrap.append(box,label);
   return wrap;
-}
-
-// 每次请求只发送这一条正文。模型产生的标注只能由本地匹配原文后应用。
-export async function generate(note,options,model,signal,onProgress,onOutput){
-  const output=await requestAI({model,task:options.polish?"polish":"organize",signal,onProgress,messages:[
-    {role:"system",content:metadataPrompt(options)},
-    {role:"user",content:Array.from(note.body.slice(0,32000)).slice(0,16000).join("")}
-  ]});
-  onOutput?.(output);
-  try{
-    const data=parseMetadata(output,note.body,options);
-    const changes={};
-    if(options.title&&data.title&&data.title!==note.title)changes.title=data.title;
-    if(options.summary&&data.summary&&(data.summary!==note.summary||options.position!==(note.summaryPosition||"top"))){
-      changes.summary=data.summary;
-      changes.summaryPosition=options.position;
-    }
-    if((options.layout||options.polish||options.bold||options.highlight)&&data.body&&data.body!==note.body)changes.body=data.body;
-    if(options.tags&&data.tags?.length){
-      const tags=Array.isArray(note.tags)?note.tags:split(note.tags||"");
-      const known=new Set(tags.map(key)),more=data.tags.filter(tag=>!known.has(key(tag)));
-      if(more.length)changes.tags=[...tags,...more];
-    }
-    return changes;
-  }catch{
-    throw Object.assign(Error("模型结果格式无效"),{partial:output});
-  }
 }
 
 function describe(note,changes){
@@ -93,7 +65,7 @@ function open(rows,apply,editing){
     const id=++token;
     confirm.disabled=true;model=null;
     try{
-      const next=await invoke("library_model",{task:options.polish?"polish":"organize"});
+      const next=await desktop.model(options.polish?"polish":"organize");
       if(id!==token||phase!=="setup")return;
       model=next;
       notice.textContent=!targets.length?"所选摘录没有正文。可先识别图片文字。":model?.ready?
@@ -137,12 +109,12 @@ function open(rows,apply,editing){
   const defaults=el("button","设置默认选项");
   defaults.className="link";
   defaults.title="设置以后每次整理的默认选项，不改变本次选择";
-  defaults.onclick=()=>invoke("open_settings",{page:"organize"}).catch(e=>{notice.textContent=reason(e);});
+  defaults.onclick=()=>desktop.settings("organize").catch(e=>{notice.textContent=reason(e);});
   choices.append(position,density,defaults,warning);
   warning.hidden=true;
   preview.replaceChildren(choices);
   settings.hidden=false;cancel.disabled=false;cancel.textContent="取消";
-  settings.onclick=()=>invoke("open_settings",{page:"model"}).catch(e=>{notice.textContent=reason(e);});
+  settings.onclick=()=>desktop.settings("model").catch(e=>{notice.textContent=reason(e);});
   cancel.onclick=stop;
   dialog.oncancel=e=>{e.preventDefault();stop();};
   dialog.onclose=()=>{phase="closed";preview.replaceChildren();controller?.abort();window.removeEventListener("focus",inspect);};
@@ -164,30 +136,29 @@ function open(rows,apply,editing){
     cancel.textContent="停止生成";
     preview.replaceChildren();
     let failed=0,unchanged=0;
-    for(const [index,note] of targets.entries()){
-      if(controller.signal.aborted)break;
-      const prefix="正在整理 "+(index+1)+" / "+targets.length+" · "+note.title;
+    const signal=controller.signal;
+    for await(const response of runBatch(targets,{signal,run:(note,index)=>{
+      const prefix="正在整理 "+index+" / "+targets.length+" · "+note.title;
       notice.textContent=prefix;
-      try{
-        const changes=await generate(note,options,model,controller.signal,
-          progress=>{notice.textContent=prefix+" · "+describeProgress(progress);});
-        if(controller.signal.aborted)break;
-        if(!Object.keys(changes).length){unchanged++;continue;}
-        const result={note,changes};
-        selected.add(result);
-        const panel=describe(note,changes);
-        if(targets.length===1)preview.append(panel);
-        else{
-          const row=el("div"),detail=el("details");
-          row.className="aiReview";
-          detail.append(el("summary","预览修改"),panel);
-          row.append(checkbox(note.title,true,on=>{if(on)selected.add(result);else selected.delete(result);update();}),detail);
-          preview.append(row);
-        }
-      }catch(e){
-        if(controller.signal.aborted)break;
-        failed++;
-        preview.append(failedRow(note.title,e));
+      return generate(note,options,model,signal,
+        progress=>{notice.textContent=prefix+" · "+describeProgress(progress);});
+    }})){
+      const note=response.item;
+      if("error" in response){
+        failed++;preview.append(failedRow(note.title,response.error));continue;
+      }
+      const changes=response.value;
+      if(!Object.keys(changes).length){unchanged++;continue;}
+      const result={note,changes};
+      selected.add(result);
+      const panel=describe(note,changes);
+      if(targets.length===1)preview.append(panel);
+      else{
+        const row=el("div"),detail=el("details");
+        row.className="aiReview";
+        detail.append(el("summary","预览修改"),panel);
+        row.append(checkbox(note.title,true,on=>{if(on)selected.add(result);else selected.delete(result);update();}),detail);
+        preview.append(row);
       }
     }
     if(phase==="closed")return;

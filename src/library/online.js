@@ -1,5 +1,6 @@
+import {deviceStorage} from "../desktop/storage.js";
 import {createOnline} from "../core/online.js";
-import {invoke} from "@tauri-apps/api/core";
+import {desktop} from "../desktop/library.js";
 import {permissions,permissionsKey} from "../clip/permissions.js";
 import {uid} from "./research-store.js";
 import {analysisDialog} from "./research-ai.js";
@@ -32,16 +33,16 @@ const names=keys=>keys.map(k=>sources[k]).join("、");
 const online=()=>permissions().network;
 let app,clock;
 const client=createOnline({
-  storage:()=>localStorage,context:()=>app,online,uid,
-  fetchResults:args=>invoke("search_work",args),
-  cancel:request=>invoke("cancel_search",{request}),
+  storage:deviceStorage,context:()=>app,online,uid,
+  fetchResults:desktop.fetchResults,
+  cancel:desktop.cancelSearch,
 });
 const {search,stop,subscriptions}=client;
 
 export function resultCard(row){
   const card=el("article",null,"onlineItem");
   const url=allowedUrl(row.url);
-  if(url)card.append(button(row.title,()=>invoke("open_url",{url})));
+  if(url)card.append(button(row.title,()=>desktop.openUrl(url)));
   else card.append(el("strong",row.title));
   const note=row.excerpt?(row.source==="paper"?"仅摘要":"仅简介"):"仅标题";
   card.append(el("small",[row.kind,row.author,row.date,note].filter(Boolean).join(" · ")));
@@ -72,7 +73,7 @@ export function comparePanel(query,rows){
   titles.append(el("th","公开来源"));details.append(el("th","可核对的片段"));
   for(const r of rows){
     const td=el("td");
-    td.append(button(r.title,()=>invoke("open_url",{url:r.url})),el("p",[r.author,r.date].filter(Boolean).join(" · ")));
+    td.append(button(r.title,()=>desktop.openUrl(r.url)),el("p",[r.author,r.date].filter(Boolean).join(" · ")));
     titles.append(td);details.append(el("td",r.excerpt||"仅有标题，需查看原文"));
   }
   table.append(titles,details);
@@ -149,7 +150,7 @@ export function openStudy({query="",topics=[],root:r,accept}){
     }catch(e){status.textContent=String(e).replace(/^Error: /,"");}
     finally{active=null;cancel.hidden=true;}
   },"primary");
-  const settings=button("打开联网设置",()=>invoke("open_settings",{page:"clips"}));
+  const settings=button("打开联网设置",()=>desktop.settings("clips"));
   function refresh(){
     hint.textContent=online()?"仅发送输入框中的检索词。课题名、原笔记和附件不会随检索发送。":
       "联网检索已关闭。在「摘录与草稿」中关闭仅本地处理并开启联网检索后再试。";

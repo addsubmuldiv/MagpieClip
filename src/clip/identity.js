@@ -1,3 +1,4 @@
+import {deviceStorage} from "../desktop/storage.js";
 import {createDuplicateHints} from "../core/identity.js";
 export {bodyKey,sourceKey} from "../core/identity.js";
 
@@ -18,5 +19,5 @@ async function imageHash(image) {
 }
 
 export const {cacheIdentities,checkIdentity}=createDuplicateHints({
-  storage:()=>localStorage,digest,imageHash,
+  storage:deviceStorage,digest,imageHash,
 });

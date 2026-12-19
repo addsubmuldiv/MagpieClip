@@ -1,3 +1,4 @@
+import {preferences} from "../desktop/storage.js";
 // 导航采用同一套线宽和当前文字颜色，按钮文字保留给辅助功能。
 const paths={
   feed:"M3 12h4l3-8 4 16 3-8h4",
@@ -37,7 +38,7 @@ export function decorate(){
       target.hidden=!open;
     }
     const initial=toggle.getAttribute("aria-expanded");
-    try{set((localStorage.getItem("expanded:"+id)??initial)!=="false");}catch{set(initial!=="false");}
+    set(preferences.expanded(id,initial));
     toggle.onclick=()=>{
       set(target.hidden);
       if(!target.hidden){
@@ -46,7 +47,7 @@ export function decorate(){
         const space=toggle.getBoundingClientRect().top-scroller.getBoundingClientRect().top;
         scroller.scrollTop+=Math.max(0,Math.min(overflow,space));
       }
-      try{localStorage.setItem("expanded:"+id,toggle.getAttribute("aria-expanded"));}catch{}
+      preferences.setExpanded(id,toggle.getAttribute("aria-expanded"));
     };
   }
 }

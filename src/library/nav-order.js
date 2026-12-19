@@ -1,23 +1,10 @@
+import {preferences} from "../desktop/storage.js";
 import {icon} from "./icons.js";
 
-const storage=key=>"library.order."+key;
-function read(key){
-  try{
-    const {pins,order}=JSON.parse(localStorage.getItem(storage(key))||"{}");
-    if(Array.isArray(pins)&&Array.isArray(order))return {pins,order};
-  }catch{}
-  return {pins:[],order:[]};
-}
+const {orderNav,readOrder:read}=preferences;
+export {orderNav};
 function save(key,state,redraw){
-  try{localStorage.setItem(storage(key),JSON.stringify(state));}
-  catch{return;}
-  redraw();
-}
-export function orderNav(items,key){
-  const {pins,order}=read(key),top=new Set(pins);
-  const rank=new Map(order.map((id,i)=>[id,i]));
-  const index=item=>rank.get(item.id)??order.length;
-  return [...items].sort((a,b)=>Number(top.has(b.id))-Number(top.has(a.id))||index(a)-index(b));
+  if(preferences.saveOrder(key,state))redraw();
 }
 
 // 原生文件拖放由 Tauri 接管。使用指针事件在同一分组内排序，普通单击仍打开条目。

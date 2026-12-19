@@ -6,6 +6,10 @@ import {createDuplicateHints,createPermissions,createCapture,createDraftWriter,c
   createLibrary,searchNotes,createSync,createResearchStorage,createResearchSession,createSessionBook} from "../src/core/index.js";
 import {desktopLibrary} from "../src/library/desktop-library.js";
 
+import {createPreferences,restoredTemplate,createLibraryPreferences,createDraftLibrary,resolveEdit,
+  updateTopic,removeTopic,assignTopics,addClaim,createClassification,unassigned,recommend,applyClassification,
+  recordExperiment,addEvidence,reviseEvidence,acceptSignal,createOrganizer,runBatch} from "../src/core/index.js";
+
 const row={name:"local:a.md",version:"v1",date:"2026-12-01",
   raw:'---\ntitle: "协作成本"\ntags: ["实验"]\n---\n\n## 摘录\n\n等待慢节点会增加成本。'};
 function result(identity="A",mode="local"){
@@ -277,4 +281,114 @@ test("重新建立查重索引时忽略迟到的旧结果，设备存储不可�
   assert.match(await hints.checkIdentity({body:"新正文",source:""}),/相同正文/);
   const guest=createDuplicateHints({...host,storage:()=>{throw Error("不可用");}});
   assert.equal(await guest.checkIdentity({body:"新正文",source:""},true),"");
+});
+
+test("设置沿用旧键，模板跨窗更新核对快照，恢复旧草稿不修改当前模板",()=>{
+  const db=deviceStore(),prefs=createPreferences(()=>db),library=createLibraryPreferences(()=>db);
+  db.setItem("clip.auto","yes");
+  assert.equal(prefs.automatic(),true);
+  const template={name:"论文",domain:"EXAMPLE.org",pattern:"{{正文}}",tags:"原文"};
+  const initial=prefs.updateTemplate([],"",template);
+  assert.equal(initial[0].domain,"example.org");
+  prefs.updateTemplate(initial,"论文",{...template,tags:"新标签"});
+  assert.throws(()=>prefs.updateTemplate(initial,"论文"),/其他窗口/);
+  assert.equal(restoredTemplate(prefs.templates(),JSON.stringify(initial[0])).tags,"原文");
+  assert.equal(prefs.templates()[0].tags,"新标签");
+  assert.throws(()=>prefs.updateTemplate([],"",{...template,name:"另一篇"}),/已使用/);
+  library.saveBookmark("A","old",{ratio:0.5});
+  library.moveBookmark("A","old","new");
+  assert.equal(library.bookmark("A","new").ratio,0.5);
+  assert.deepEqual(library.bookmark("B","new"),{});
+  db.setItem("magpieclip.collections.v1",'[{"name":"旧查询","query":"论文"}]');
+  assert.equal(library.searches()[0].id,"legacy:旧查询");
+  library.saveOrder("topics",{order:["b","a"],pins:["a"]});
+  assert.equal(library.orderNav([{id:"b"},{id:"a"}],"topics")[0].id,"a");
+});
+
+test("草稿切库丢弃过期列表和预览，保留版本冲突供核对，导出需验证当前库",async()=>{
+  const old=Promise.withResolvers(),key={identity:"A",id:"one"};
+  const entry={...key,name:"a.md",version:"1",values:{body:"段落",tags:"一，二"}};
+  let content;
+  const drafts=createDraftLibrary({list:summary=>summary?old.promise:{identity:"A",rows:[{updated:1},{updated:2}]},
+    resume:async()=>entry,exportText:text=>{content=text;},remove:()=>assert.fail()});
+  const early=drafts.refresh(true);
+  assert.equal((await drafts.refresh()).rows[0].updated,2);
+  old.resolve({identity:"B"});assert.equal(await early,undefined);
+  const preview=await drafts.preview(key);await preview.exportCopy();
+  assert.match(content,/tags: \["一","二"\]/);
+  const note={name:"a.md",version:"2"};
+  assert.equal(resolveEdit(entry,{identity:"A",notes:[note]}).conflict,true);
+  assert.throws(()=>resolveEdit(entry,{identity:"A",notes:[note],readOnly:true}),/连接/);
+  const pending=drafts.resume(key);drafts.reset();
+  await assert.rejects(pending,/切换/);
+  assert.throws(()=>preview.exportCopy(),/切换/);
+  await assert.rejects(drafts.remove(key),/切换/);
+});
+
+test("课题编辑、手动清空、自动匹配和 AI 核对共用规则，预览与发送内容一致",async()=>{
+  const rules={topics:[],assign:{}},doc={id:"d",title:"论文",tags:[],body:"延迟",topicIds:[],
+    date:new Date(),directIds:["t"],classificationKey:"v1"};
+  const docs=[doc],topic={id:"t",title:"延迟",terms:"调度，调度"};
+  updateTopic(rules,docs,{...topic,history:false});
+  assert.deepEqual(rules.topics[0].skipIds,["d"]);
+  assert.throws(()=>updateTopic(rules,docs,{...topic,id:"b"}),/已存在/);
+  updateTopic(rules,docs,{...topic,auto:false});
+  assert.deepEqual(rules.topics[0].includeIds,["d"]);
+  removeTopic(rules,"t");
+  updateTopic(rules,docs,topic);
+  assignTopics(rules,"d",[]);
+  assert.deepEqual(unassigned(docs,rules),[]);
+  assignTopics(rules,"d",null);
+  const plan=createClassification(unassigned(docs,rules),rules.topics);
+  assert.deepEqual(plan.filter({scope:"?",fresh:true}),docs);
+  const preview=plan.preview(doc);
+  const rec=await recommend(async({messages})=>{
+    assert.equal(JSON.parse(messages[1].content).note.body,preview.note.body);
+    return '{"numbers":[1],"reason":"正文涉及延迟"}';
+  },{},preview);
+  assert.deepEqual(rec.matches.map(t=>t.id),["t"]);
+  await assert.rejects(recommend(async()=>'{"numbers":[2],"reason":"越界"}',{},preview),/编号/);
+  applyClassification(rules,[],docs);
+  assert.equal(rules.classified.d,"v1");
+  assert.equal(rules.assign.d,undefined);
+  applyClassification(rules,[{id:"d",topicIds:["t"]}],docs);
+  removeTopic(rules,"t");assert.equal(rules.assign.d,undefined);
+});
+
+test("研究证据必须来自对应原文，反证已读、判断变化和实验写入同一份历史",()=>{
+  const note={id:"n",body:"延迟增加",title:"实测",version:"v2"},hypothesis={id:"h",doc:"d",status:"待验证",text:"延迟降低"};
+  const data={hypotheses:[hypothesis],actions:{},claims:[]};
+  assert.throws(()=>addClaim(data,{id:"c",text:"观点",refs:[{note,quote:"编造"}]}),/逐字/);
+  addClaim(data,{id:"c",text:"观点",refs:[{note,quote:"延迟增加"}]});
+  assert.equal(data.claims[0].sources[0].version,"v2");
+  const signal={hypothesis,note,quote:"延迟增加",kind:"反对",id:"e",key:"feed",docs:[{id:"d",version:"v1"}]};
+  acceptSignal(data,signal);
+  assert.equal(data.actions["假设出现反证:d:v1:h:e"].state,"read");
+  assert.throws(()=>acceptSignal(data,signal),/已变化/);
+  reviseEvidence(data,"h","e","待判断");
+  assert.equal(hypothesis.evidence[0].kind,"待判断");
+  const work={url:"https://example.org",title:"已有工作"};
+  addEvidence(data,"h",{work,id:"w",kind:"支持"});
+  assert.throws(()=>addEvidence(data,"h",{work,id:"w2",kind:"支持"}),/已收录/);
+  const experiment={id:"x",fields:{title:"实验"},comparable:false};
+  assert.throws(()=>recordExperiment(data,"h",experiment),/不可比较/);
+  experiment.fields.reason="环境不同";recordExperiment(data,"h",experiment);
+  assert.equal(hypothesis.experiments.length,1);
+  assert.equal(hypothesis.history.length,4);
+});
+
+test("批量整理逐项隔离错误，取消后不应用迟到响应，整理只追加新标签",async()=>{
+  const organizer=createOrganizer({metadataPrompt:()=>"整理",send:async args=>{
+    assert.equal(args.task,"organize");assert.equal(Array.from(args.messages[1].content).length,16000);
+    return "示例";
+  },parseMetadata:()=>({tags:["AI","延迟"],summary:"摘要"})});
+  const {signal}=new AbortController();
+  const changes=await organizer.generate({body:"段".repeat(17000),tags:["ai"]},{tags:true,summary:true,position:"top"},null,signal);
+  assert.deepEqual(changes,{tags:["ai","延迟"],summary:"摘要",summaryPosition:"top"});
+  const controller=new AbortController(),calls=[],rows=[];
+  for await(const row of runBatch([1,2,3,4],{signal:controller.signal,run:async n=>{
+    calls.push(n);if(n===1)throw Error("单项错误");if(n===3)controller.abort();return n;
+  }}))rows.push(row);
+  assert.deepEqual(calls,[1,2,3]);assert.equal(rows.length,2);
+  assert.match(rows[0].error.message,/单项/);assert.equal(rows[1].value,2);
 });

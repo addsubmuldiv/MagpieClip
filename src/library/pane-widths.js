@@ -1,3 +1,4 @@
+import {preferences} from "../desktop/storage.js";
 // 只保存用户选定的宽度。窗口临时变窄时由 CSS 限制实际宽度，放大后还原。
 const body=document.body;
 const nav=body.querySelector("nav"),list=body.querySelector("main");
@@ -16,22 +17,17 @@ function divider(pane,name,min,label){
   body.appendChild(bar);
 
   const prop="--"+name+"-choice";
-  const key=()=>"library.width."+(pane===nav?"nav":layout());
+  const key=()=>pane===nav?"nav":layout();
   const width=()=>pane.getBoundingClientRect().width;
   const maximum=()=>Math.max(min,Math.floor(innerWidth-300-(pane===nav?
     Math.max(255,list.getBoundingClientRect().width):nav.getBoundingClientRect().width)));
   function restore(){
-    let px;
-    try{px=Number(localStorage.getItem(key()));}catch{}
+    const px=preferences.width(key());
     if(Number.isFinite(px)&&px>=min)body.style.setProperty(prop,px+"px");
     else body.style.removeProperty(prop);
   }
   function save(){
-    try{
-      const value=body.style.getPropertyValue(prop);
-      if(value)localStorage.setItem(key(),String(parseFloat(value)));
-      else localStorage.removeItem(key());
-    }catch{} // 禁用本机存储时仍可调整当前窗口。
+    preferences.setWidth(key(),body.style.getPropertyValue(prop));
   }
   function set(px,max){
     body.style.setProperty(prop,Math.max(min,Math.min(max,Math.round(px)))+"px");

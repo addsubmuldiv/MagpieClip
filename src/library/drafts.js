@@ -1,6 +1,6 @@
-import {invoke} from "@tauri-apps/api/core";
-import {listen} from "@tauri-apps/api/event";
-import {autoDraft,queryDrafts,watchClose,closeWindow,confirmClose} from "../clip/draft-guard";
+import {clipHost,draftHost} from "../desktop/clip";
+import {createDraftLibrary,draftMarkdown} from "../core/draft-library.js";
+import {autoDraft,watchClose,closeWindow,confirmClose} from "../clip/draft-guard";
 import "./drafts.css";
 
 const $=id=>document.getElementById(id);
@@ -10,18 +10,14 @@ function node(tag,text,cls) {
   if(cls)el.className=cls;
   return el;
 }
-function markdown(v) {
-  const front=["title","source","summary","tags"].map(k=>k+": "+JSON.stringify(k==="tags"?v.tags.split(/[,，、]/).map(t=>t.trim()).filter(Boolean):v[k]||""));
-  return "---\n"+front.join("\n")+"\n---\n\n"+(v.thought?"## 我的想法\n\n"+v.thought+"\n\n":"")+"## 摘录\n\n"+v.body;
-}
-
 export function mountDrafts({notify,resume,page}){
   const link=$("drafts"),d=page(link,"本机草稿");
   const settings=node("button","摘录与草稿设置","link"),box=node("div"),error=node("section");
   settings.id="draftSettings";error.setAttribute("role","alert");
   d.content.id="draftBox";
   d.content.append(settings,error,box);
-  let identity="", editing, readValues, request=0, closing=false;
+  const drafts=createDraftLibrary(draftHost);
+  let editing,readValues,closing=false;
   const state=$("draftState");
   const editor=$("write");
   const report=e=>{error.textContent=String(e).replace(/^Error: /,"");};
@@ -37,10 +33,10 @@ export function mountDrafts({notify,resume,page}){
     };
     return b;
   };
-  function draw(rows){
+  function draw(rows,identity){
     box.replaceChildren();
     if(!rows.length)box.append(node("p","还没有未完成的草稿。"));
-    for(const item of rows.sort((a,b)=>b.updated-a.updated)){
+    for(const item of rows){
       const args={identity,id:item.id};
       const line=node("div",null,"draftLine");
       const heading=node("div");
@@ -51,20 +47,20 @@ export function mountDrafts({notify,resume,page}){
       else {
         if(item.editing)line.append(action("查看",async b=>{
           if(body.hasChildNodes()){body.replaceChildren();b.textContent="查看";return;}
-          const row=await invoke("draft_resume",args);
-          const raw=markdown(row.values);
-          body.append(node("pre",raw),action("导出修改内容",async()=>{
-            if(await invoke("draft_export",{content:raw}))error.textContent="已导出修改内容。";
+          const preview=await drafts.preview(args);
+          if(!preview||!d.open)return;
+          body.append(node("pre",preview.content),action("导出修改内容",async()=>{
+            if(await preview.exportCopy())error.textContent="已导出修改内容。";
           }));
           b.textContent="收起";
         }));
         line.append(action("继续编辑",async()=>{
-          const row=await invoke("draft_resume",args);
+          const row=await drafts.resume(args);
           if(row&&d.open)await resume(row);
           await refresh();
         },"link"),action("删除",async b=>{
           if(b.textContent==="删除"){b.textContent="确认删除";error.textContent="仅删除这份本机草稿，无法撤销。";return;}
-          await invoke("draft_delete",args);
+          await drafts.remove(args);
           await refresh();
         },"danger"));
       }
@@ -72,17 +68,15 @@ export function mountDrafts({notify,resume,page}){
     }
   }
   async function refresh(){
-    const seq=++request;
     try{
-      const info=await invoke("draft_list",{summary:!d.open});
-      if(seq!==request)return;
-      identity=info.identity;
-      link.querySelector("small").textContent=(info.count??info.rows.length)||"";
+      const info=await drafts.refresh(!d.open);
+      if(!info)return;
+      link.querySelector("small").textContent=info.count||"";
       if(d.open){
         error.textContent=info.skipped?"有 "+info.skipped+" 份草稿无法读取。":"";
-        draw(info.rows);
+        draw(info.rows,info.identity);
       }
-    }catch(e){if(seq===request&&d.open)report(e);}
+    }catch(e){if(d.open)report(e);}
   }
   link.onclick=()=>{
     error.textContent="";
@@ -90,7 +84,7 @@ export function mountDrafts({notify,resume,page}){
     d.show();
     refresh();
   };
-  $("draftSettings").onclick=()=>invoke("open_settings",{page:"clips"}).catch(report);
+  $("draftSettings").onclick=()=>clipHost.settings("clips").catch(report);
 
   async function close(){
     if(closing||$("writeSave").disabled||document.querySelector(".draftConfirm[open]")){
@@ -100,11 +94,11 @@ export function mountDrafts({notify,resume,page}){
     }
     if(!editor.open||!editing?.dirty){await closeWindow();return;}
     closing=true;
-    try{await confirmClose(editing,()=>markdown(readValues()),()=>editor.querySelector("form").requestSubmit());}
+    try{await confirmClose(editing,()=>draftMarkdown(readValues()),()=>editor.querySelector("form").requestSubmit());}
     finally{closing=false;}
   }
   void watchClose(close).catch(e=>notify(String(e)));
-  void listen("drafts-changed",refresh);
+  void draftHost.onChanged(refresh);
   refresh();
   editor.querySelector("form").addEventListener("input",()=>editing?.changed());
   editor.addEventListener("close",()=>{editing=undefined;readValues=undefined;});
@@ -112,16 +106,12 @@ export function mountDrafts({notify,resume,page}){
     edit(n,values,previousId){
       readValues=values;
       state.textContent="";
-      const scope=async()=>{
-        const opts=await queryDrafts();
-        if(n.identity&&n.identity!==opts.identity)throw Error("知识库已切换，请先导出修改内容。");
-        return opts;
-      };
+      const scope=()=>drafts.scope(n.identity);
       editing=autoDraft(state,values,scope,n.name,n.version,previousId);
     },
     changed(){ editing?.changed(); },
     async clear(){ await editing?.clear(); },
     async keep(){ await editing?.keep(); await refresh(); },
-    refresh
+    refresh,reset(){drafts.reset();box.replaceChildren();link.querySelector("small").textContent="";}
   };
 }
