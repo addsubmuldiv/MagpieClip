@@ -2,6 +2,7 @@
 export function researchGateway(invoke){
   return ({identity,nas,check,saving,acceptReplicaLinks})=>({
     acceptReplicaLinks,
+    digest:crypto.subtle?undefined:text=>invoke("research_digest",{text}),
     read(file){
       check();
       return invoke("research_read",{identity,nas,file});

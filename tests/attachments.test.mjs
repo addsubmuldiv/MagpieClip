@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parse,patchNote} from "../src/library/notes.js";
-import {buildIndex,queryIndex,savedQuery} from "../src/library/search.js";
+import {buildIndex,queryIndex,savedQuery} from "../src/core/search.js";
 
 const a="a".repeat(64)+".png",b="b".repeat(64)+".jpg";
 const line=file=>"![MagpieClip](../attachments/"+file+")";

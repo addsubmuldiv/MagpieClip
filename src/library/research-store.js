@@ -71,13 +71,13 @@ export function mapDocuments(notes,previous){
   }
   return {records,docs};
 }
-async function digest(text){
-  if(!crypto.subtle)return (await import("@tauri-apps/api/core")).invoke("research_digest",{text});
+async function webDigest(text){
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
 }
 
 export async function loadResearch(notes,io){
+  const digest=io.digest??webDigest;
   const [oldState,oldRules]=await Promise.all([io.read("state.md"),io.read("schema.md")]);
   if(oldState&&!oldRules)throw Error("找不到已有课题规则，请检查 schema.md。");
   const state=decode(oldState,{format:1,records:[],pages:{}});

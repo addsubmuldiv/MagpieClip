@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildIndex,queryIndex,savedQuery,splitQuery,semanticSearch} from "../src/library/search.js";
+import {buildIndex,queryIndex,savedQuery,splitQuery,semanticSearch} from "../src/core/search.js";
 import {parse,groupReplicas} from "../src/library/notes.js";
 
 function row(name,body,fields={}){

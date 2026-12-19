@@ -111,7 +111,7 @@ function launchQuestion(task,live,restore){
   const valid=()=>task.valid(live());
   const reselect=()=>restore({selection,question:title});
   analysisDialog({
-    ...task.request,session:{question:title,valid,reselect},
+    ...task.request,session:{question:title,valid,reselect,selection,refs,prior},
     progress:"正在分析，请稍候。",review:"模型推断，点击编号核对原文。",
     render(raw,output,dialog){
       const {items,claim}=task.result(raw);

@@ -1,7 +1,6 @@
 import {feedStore,actionState,eventsFor,stages,jobKey} from "./feed-store.js";
 import {relationDraft,hypothesisIndex,saveDecision} from "./feed-hypotheses.js";
-import {createJobs,cite} from "./feed-jobs.js";
-import {generate} from "./organize.js";
+import {cite} from "./ai-batch.js";
 import {outputPreview} from "./ai-batch-ui.js";
 import {uid} from "./research-store.js";
 import {replicaPair,visibleFeed} from "./research-replicas.js";
@@ -42,13 +41,13 @@ function drawSources(parent,r,sources,visit){
   }
 }
 
-export function mountFeed({research,notify,directory,reload,openSettings}){
+export function mountFeed({research,notify,directory,reload,openSettings,createJobs}){
   const nav=document.getElementById("feed"),roots=research.list;
   let current={},d,body,tabs,error,selected="动态",pageSize=30;
   let currentStatus,priority;
   const first=row=>Number(row.r===priority?.r&&
     (row.h?row.h.id===priority.h?.id:row.event.key===priority.event?.key));
-  const jobs=createJobs({roots,context:()=>current,directory,reload,render,generate,
+  const jobs=createJobs({roots,context:()=>current,directory,reload,render,
     progress:task=>{if(currentStatus?.isConnected)currentStatus.textContent=task.status;}
   });
   const study=studyTools({el,button,dialog,visit,change,reload,notify,openStudy,drawSources});

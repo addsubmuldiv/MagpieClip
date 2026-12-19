@@ -2,15 +2,18 @@ import {aiFailure} from "../shared/aiResult.js";
 import {instructions,collect,parseAnalysis} from "../shared/researchAnalysis.js";
 import {desktopResearchAI,describeProgress} from "./ai-request.js";
 import {outputPreview} from "./ai-batch-ui.js";
-import {createResearchSession} from "./research-session.js";
+import {createResearchSession,createSessionBook} from "./research-session.js";
 import "./research-ai.css";
 
 const analyses=new Set();
-const sessions=new Map();
+const sessions=createSessionBook();
+const openSession=new WeakMap();
 let entry,menu;
 export function resetAnalyses(){
   menu?.close();
+  sessions.reset();
   for(const dispose of analyses)dispose();
+  refreshSessions();
 }
 function el(tag,text,cls){
   const node=document.createElement(tag);
@@ -27,14 +30,15 @@ function button(label,click,cls){
 
 // 长任务完成后只占用侧栏一行，打开单条结果无需先选会话。
 function refreshSessions(){
-  if(!sessions.size){
+  const rows=sessions.list();
+  if(!rows.length){
     entry?.remove();entry=null;
     return;
   }
-  const rows=[...sessions.keys()].reverse();
   if(!entry){
     entry=button("研究会话",()=>{
-      if(sessions.size===1){sessions.values().next().value.open();return;}
+      const available=sessions.list();
+      if(available.length===1){openSession.get(available[0].task)();return;}
       const list=menu=el("dialog",null,"studySessionList");
       list.append(el("h2","研究会话"),el("p","仅保留到关闭知识库窗口或切换知识库。"),
         el("div"),button("关闭",()=>list.close(),"link"));
@@ -53,9 +57,9 @@ function refreshSessions(){
   if(menu){
     const choices=menu.querySelector("div");
     choices.replaceChildren(...rows.map(s=>{
-      const record=sessions.get(s);
-      const open=button("",()=>{menu.close();record.open();});
-      open.append(el("span",s.state.question),el("small",record.time+" · "+labels[s.state.phase]));
+      const time=new Date(s.at).toLocaleTimeString("zh-CN");
+      const open=button("",()=>{menu.close();openSession.get(s.task)();});
+      open.append(el("span",s.state.question),el("small",time+" · "+labels[s.state.phase]));
       return open;
     }));
   }
@@ -196,7 +200,7 @@ export function analysisDialog({title,instructions,rows,progress,review,render,p
     }
     dialog.classList.add("studyRunning");
     if(session){
-      sessions.set(task,{open:reopen,time:new Date().toLocaleTimeString("zh-CN")});refreshSessions();
+      sessions.remember(task,session);openSession.set(task,reopen);refreshSessions();
       discard.hidden=confirm.hidden=keep.hidden=stale.hidden=true;
     }
     version++;
@@ -205,27 +209,21 @@ export function analysisDialog({title,instructions,rows,progress,review,render,p
     later.hidden=false;
     cancel.textContent="停止并关闭";
     status.textContent=progress;
-    let raw="";
     try{
-      raw=await service.request({model,messages:[
-        {role:"system",content:instructions},{role:"user",content:JSON.stringify(input)}
-      ],signal,timeout:plan?180000:60000,onProgress:p=>{
+      const result=await task.execute(signal,{model,instructions,input,plan},args=>service.request(args),p=>{
         status.textContent=describeProgress(p);
         resume.textContent=title+" · "+p.phase+" "+p.seconds+" 秒";
-      }});
-      if(signal.aborted||!dialog.open&&!background)return;
-      try{render(raw,output,dialog);}
-      catch{throw Error("模型结果格式或引用无效");}
-      task.finish(signal,raw);
-      info.textContent=model.name+" · "+model.model;
-      sources.hidden=run.hidden=true;
-      status.textContent=review;
-    }catch(error){
-      if(signal.aborted)return;
-      output.replaceChildren();
-      task.finish(signal,raw||error?.partial,aiFailure(error).message);
-      if(task.state.partial)output.append(outputPreview(task.state.partial));
-      status.textContent=task.state.error+" 重新发送可能再次计费。";
+      },raw=>{if(dialog.open||background)render(raw,output,dialog);});
+      if(signal.aborted||!result)return;
+      if(result.phase==="complete"){
+        info.textContent=model.name+" · "+model.model;
+        sources.hidden=run.hidden=true;
+        status.textContent=review;
+      }else{
+        output.replaceChildren();
+        if(result.partial)output.append(outputPreview(result.partial));
+        status.textContent=result.error+" 重新发送可能再次计费。";
+      }
     }finally{
       dialog.classList.remove("studyRunning");
       if(!signal.aborted){
@@ -256,8 +254,8 @@ export function analysisDialog({title,instructions,rows,progress,review,render,p
     analyses.delete(dispose);
     dialog.onclose=null;
     resume.remove();
-    task.dispose();
-    if(sessions.delete(task))refreshSessions();
+    openSession.delete(task);
+    if(sessions.remove(task))refreshSessions();
     window.removeEventListener("focus",inspect);
     dialog.remove();
   }

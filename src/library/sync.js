@@ -1,7 +1,6 @@
 import {attachmentImage} from "./attachments.js";
 import {parse} from "./notes.js";
-import {invoke} from "@tauri-apps/api/core";
-import {listen} from "@tauri-apps/api/event";
+import {createSync} from "../core/sync.js";
 import "./sync.css";
 
 const timestamp=time=>new Date(time).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -28,26 +27,36 @@ function difference(text,other){
   ];
 }
 
-export function mountSync({$,directory,command,notify,el,openStorage,load,requestRefresh,notes}){
+export function mountSync({$,storage,command,notify,el,openStorage,load,requestRefresh,notes}){
   const button=$("sync"),details=$("report"),banner=$("connection");
   const action=(label,fn,style="")=>{
     const b=el("button",label,style);
     b.type="button";b.onclick=fn;
     return b;
   };
-  let state={},issues=[],count=0,progress="",manual=false,failed=false;
-  const context=()=>({dir:directory(),identity:state.identity});
-  const current=target=>target.dir===directory()&&target.identity===state.identity;
-  const dual=()=>!!state.mode?.endsWith("First");
-  const offline=()=>state.nas==="offline"||state.nas==="login";
-  const incomplete=()=>failed||offline()||state.nas==="partial"||!!issues.length;
-  const frozen=()=>failed||!!state.readonly||(state.mode==="nas"&&offline());
+  function progressText(progress){
+    return progress?.total?"同步中 · "+progress.done+"/"+progress.total:progress?"正在同步…":"";
+  }
+  const service=createSync({storage,refresh:load,requestRefresh,
+    changed(onlyProgress){
+      if(!onlyProgress)return render();
+      button.disabled=true;
+      button.textContent=progressText(service.view.progress);
+    },
+    completed(result){
+      const r=result.Ok;
+      if(r)notify("上传 "+r.uploaded+" 条，下载 "+r.downloaded+" 条"+(r.research_synced?"，研究数据已同步":"")+(r.conflicts.length||r.skipped.length?"，请查看同步详情":""));
+      else notify(result.Err);
+    }
+  });
+  const {context,current,dual,offline,incomplete,frozen,sync,failure}=service;
   const refresh=()=>load();
   banner.setAttribute("role","status");
   details.setAttribute("aria-live","polite");
 
   // 一次完整读取、一次完整同步和密码是否在内存里是三个不同状态。
   function render(){
+    const {state,count,failed,progress}=service.view;
     const result=state.report?.Ok;
     const pending=result?result.conflicts.length+result.skipped.length:0;
     let status="",message="",tone="",cta="重新读取",handle=refresh;
@@ -81,7 +90,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
     if(message)tone="warn";
     button.hidden=!dual()||offline()||failed;
     button.disabled=!!progress;
-    button.textContent=progress||"立即同步";
+    button.textContent=progressText(progress)||"立即同步";
     details.hidden=!status;
     details.textContent=status;
     details.dataset.state=tone;
@@ -94,24 +103,16 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
     text.append(el("b",status),el("small",message));
     banner.append(text,action(cta,handle));
   }
-  function reset(enabled){
-    state={};issues=[];failed=false;manual=false;progress="";
-    button.hidden=!enabled;details.hidden=banner.hidden=true;
+  function reset(){
+    service.reset();
+    button.hidden=details.hidden=banner.hidden=true;
     compare.close();
   }
   function update(result){
-    const next=result.status;
-    if(next.identity!==state.identity)reset(next.mode.endsWith("First"));
-    state=next;failed=false;
-    count=result.rows.filter(n=>!n.trash&&n.name.startsWith("local:")).length;
-    issues=[...result.errors];
-    if(result.skipped)issues.push("有 "+result.skipped+" 项未能读取，请检查文件大小和访问权限。");
-    render();
-  }
-  function failure(error){
-    failed=true;issues=[String(error)];render();
+    if(service.update(result))compare.close();
   }
   function showReport(){
+    const {state,issues}=service.view;
     const target=context(),result=state.report?.Ok,params=[];
     const summary=[
       state.lastRead&&"上次完整读取 "+timestamp(state.lastRead),
@@ -141,7 +142,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
     command("存储与同步",summary,params,"关闭",()=>{});
   }
   async function compareResearch(target,file){
-    const {local,nas,localVersion,nasVersion}=await invoke("compare_research",{...target,file});
+    const {local,nas,localVersion,nasVersion}=await storage.compareResearch({...target,file});
     if(!current(target))return;
     const items=[],choice=el("select");
     choice.setAttribute("aria-label","保留的版本");
@@ -157,56 +158,20 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
       "选择后将用这份完整文件替换另一份，原有版本会备份到本地 .magpieclip-sync 文件夹。",
       [...items,choice],"保留所选版本并同步",async()=>{
         if(!choice.value)throw Error("请选择要保留的版本。");
-        if(!current(target)||progress)throw Error("状态已变化，请重新查看。");
-        await invoke("resolve_research",{...target,file,localVersion,nasVersion,winner:choice.value});
+        if(!current(target)||service.view.progress)throw Error("状态已变化，请重新查看。");
+        await storage.resolveResearch({...target,file,localVersion,nasVersion,winner:choice.value});
         if(current(target))void sync(target);
       });
   }
-  async function finish(target,result){
-    if(!current(target))return;
-    progress="";
-    state.report=result;
-    render();
-    const r=result.Ok;
-    if(r)notify("上传 "+r.uploaded+" 条，下载 "+r.downloaded+" 条"+(r.research_synced?"，研究数据已同步":"")+(r.conflicts.length||r.skipped.length?"，请查看同步详情":""));
-    else notify(result.Err);
-    await load();
-  }
-  async function sync(target){
-    manual=true;progress="正在同步…";render();
-    let result;
-    try{result={Ok:await invoke("sync_library",target)};}
-    catch(error){result={Err:String(error)};}
-    try{await finish(target,result);}
-    finally{if(current(target))manual=false;}
-  }
   button.onclick=()=>{
     const target=context();
-    command("双向同步","同步本地和 NAS 的摘录和图片"+(state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
-      if(!current(target)||progress)throw Error("状态已变化，请重新查看。");
+    command("双向同步","同步本地和 NAS 的摘录和图片"+(service.view.state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
+      if(!current(target)||service.view.progress)throw Error("状态已变化，请重新查看。");
       void sync(target);
     });
   };
-  listen("sync-progress",({payload})=>{
-    if(payload.automatic||!current(payload))return;
-    progress=payload.total?"同步中 · "+payload.done+"/"+payload.total:"正在同步…";
-    // 进度逐文件上报，只更新按钮，不重建已聚焦的连接提示。
-    button.disabled=true;
-    button.textContent=progress;
-  });
-  listen("sync-finished",({payload})=>{
-    if(!payload.automatic){
-      if(!manual)void finish(payload,payload.result);
-      return;
-    }
-    // 自动同步只更新状态栏。离线恢复时即使文件未变，也要重新读取存储状态。
-    if(!state.identity){requestRefresh();return;}
-    if(!current(payload))return;
-    state.report=payload.result;
-    if(payload.lastSync!=null)state.lastSync=payload.lastSync;
-    render();
-    if(payload.refresh||payload.result.Ok&&(offline()||failed||state.nas==="partial"))requestRefresh();
-  });
+  storage.onProgress(service.onProgress);
+  storage.onFinished(service.onFinished);
 
   function picture(n){
     const pictures=document.createDocumentFragment();
@@ -261,10 +226,8 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
     const message=el("p"),bar=el("footer"),cancel=action("稍后处理",()=>compare.close());
     cancel.autofocus=true;
     let saving=false;
-    const blocked=()=>!current(target)||!dual()||incomplete()||progress||
-      !state.report?.Ok?.conflicts.includes(path)||(!local&&!nas)||
-      find("local")?.version!==local?.version||find("nas")?.version!==nas?.version||
-      (both&&local.version===nas.version);
+    const blocked=()=>!service.canResolve(target,path,local,nas)||
+      find("local")?.version!==local?.version||find("nas")?.version!==nas?.version;
     compare.oncancel=e=>{if(saving)e.preventDefault();};
     compare.replaceChildren(title,el("b",name),el("small",path));
     function unavailable(){
@@ -278,7 +241,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
       for(const b of bar.children)b.disabled=true;
       message.textContent="正在核对两边的版本并保存…";
       try{
-        const copy=await invoke("resolve_sync",{...target,path,winner,localVersion:local?.version??null,nasVersion:nas?.version??null});
+        const copy=await storage.resolve({...target,path,winner,localVersion:local?.version??null,nasVersion:nas?.version??null});
         compare.close();
         await load();
         if(current(target))notify(copy?"已保留两份，副本为 "+copy:"已处理这条摘录");
@@ -319,7 +282,7 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
   async function history(n){
     const target=context();
     try{
-      const versions=await invoke("library_history",{...target,name:n.name});
+      const versions=await storage.history({...target,name:n.name});
       if(!current(target)||document.querySelector("dialog[open]"))return;
       if(!versions.length)return notify("这条摘录还没有历史版本。");
       const select=el("select"),preview=el("div",null,"syncPreview");
@@ -332,10 +295,10 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,reques
       select.onchange();
       command("历史版本","高亮显示与当前版本不同的内容。请核对后恢复。",[select,preview],"恢复此版本",async()=>{
         if(!current(target)||frozen())throw Error("存储状态已变化，请重新读取。");
-        await invoke("restore_version",{...target,item:{name:n.name,version:n.version},id:select.value});
+        await storage.restore({...target,item:{name:n.name,version:n.version},id:select.value});
         await load();notify("已恢复历史版本");
       });
     }catch(error){notify(String(error));}
   }
-  return {reset,history,update,failure,get unavailable(){return incomplete();},get readOnly(){return frozen();}};
+  return {reset,history,update,failure,dual,get unavailable(){return incomplete();},get readOnly(){return frozen();}};
 }

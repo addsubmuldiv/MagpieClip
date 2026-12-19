@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {requestAI} from "../src/shared/aiRequest.js";
 import {classificationPayload,researchRows,validResearchRows,bindCitations} from "../src/library/ai-batch.js";
-import {createJobs} from "../src/library/feed-jobs.js";
+import {createJobs} from "../src/core/jobs.js";
 import {textDigest} from "../src/clip/permissions.js";
 import {jobKey} from "../src/library/feed-store.js";
 
@@ -102,7 +102,7 @@ async function queue(send){
   const root={data,insights,feed};
   const prefs={research:true,cross:true};
   const jobs=createJobs({storage,roots:()=>[root],context:()=>({identity:"id"}),policy:()=>prefs,
-    render(){},send,call:async()=>({id:"p",model:"m",ready:true})});
+    render(){},send,textDigest,modelFor:async()=>({id:"p",model:"m",ready:true})});
   return {a,b,root,jobs,storage,prefs,feed};
 }
 test("后台生成完毕但写回失败，可重试保存且不再次请求模型，输出不落盘",async()=>{

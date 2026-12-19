@@ -1,7 +1,8 @@
 import {resultScopes} from "./research-query.js";
 import {progressView} from "./progress-view.js";
 import {digestView} from "./digest-view.js";
-import {loadResearch,uid} from "./research-store.js";
+import {uid} from "./research-store.js";
+import {createResearchStorage} from "../core/research-storage.js";
 import {replicaPair,visibleTopics} from "./research-replicas.js";
 import {classify,evidence,mergeTopics,related,suggestTopics,sourceGroups,sourceCount} from "./research-engine.js";
 import {combineRelations,dismissLink,prepareInsights} from "./research-insights.js";
@@ -46,7 +47,8 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   const button=$("research"),list=$("researchTopics"),workspace=el("div",null,"researchWorkspace");
   workspace.hidden=true;workspace.setAttribute("role","main");
   document.body.append(workspace);
-  let roots=new Map(),epoch=0,queue=Promise.resolve(),targetName="",feedback=null,hub=null,libraryId="";
+  const repository=createResearchStorage(storage,refresh);
+  let roots=new Map(),targetName="",feedback=null,hub=null,libraryId="";
   const progress=progressView({visit,notify,storage:localStorage,
     openTopic:(r,t,tab)=>center(r,topicFile(t),tab),
     refresh:()=>{if(hub)center(hub.root,hub.page,hub.tab,true);}
@@ -144,44 +146,15 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     if(rootOf(targetName)===r.key||!r.busy)drawFeedback();
   }
   function load(result,notes,repair=false){
-    const token=++epoch;
     const last=libraryId===result.status?.identity?hub:null;
     if(!last)close();
     document.querySelectorAll("dialog.researchDialog,dialog.researchClassify").forEach(d=>d.close());
-    roots=new Map();
-    const {identity,nas:connection,readonly,sharedResearch,mode,report}=result.status||{};
+    roots=repository.replace(result,notes,repair);
+    const identity=result.status?.identity;
     progress.context(identity);
     semantic.research(identity,[]);
-    const shared=sharedResearch===true,conflict=!!report?.Ok?.research_conflicts?.length;
     if(libraryId!==identity){resetAnalyses();libraryId=identity;}
     if(!identity){close();drawSide();window.dispatchEvent(new Event("research-updated"));return;}
-    for(const k of shared&&mode==="nasFirst"?["nas","local"]:["local","nas"]){
-      if(!result.folders.includes(k+":"))continue;
-      const nas=k==="nas", rows=notes.filter(n=>!n.trash&&rootOf(n.name)===k);
-      const r={key:k,shared,conflict,busy:true,status:"正在读取课题…",error:"",data:null};
-      roots.set(k,r);
-      const check=()=>{if(token!==epoch)throw Error("已重新加载");};
-      const io=storage({
-        identity,nas,check,saving:delta=>{r.saving=(r.saving||0)+delta;},
-        acceptReplicaLinks:shared||!mode?.endsWith("First"),
-      });
-      const run=async()=>{
-        try{
-          check();
-          if(readonly||nas&&connection!=="online")throw Error("NAS 未完整连接，暂不写入。");
-          r.data=await loadResearch(rows,io);
-          check();
-          if(result.status.completeRoots?!result.status.completeRoots.includes(k):result.skipped||result.errors?.length)throw Error("有资料未读完整，暂停更新 Wiki。");
-          if(!(nas&&result.status.service===true)){
-            r.status="已归类，正在保存快照和 Wiki…";refresh(r);
-            await r.data.publish(repair);
-          }
-          r.status="已整理 "+rows.length+" 条资料";
-        }catch(e){r.error=msg(e);}
-        finally{r.busy=false;refresh(r);}
-      };
-      queue=queue.then(run,run);
-    }
     if(last){
       const next=roots.get(last.root.key);
       if(next)center(next,last.page,last.tab,true);
@@ -191,10 +164,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     window.dispatchEvent(new Event("research-updated"));
   }
   async function save(r,edit){
-    if(r.busy||r.error||r!==roots.get(r.key))throw Error("请等待整理完成或刷新后再试。");
-    const next=structuredClone(r.data.rules);
-    edit(next);
-    await r.data.saveRules(next);
+    await repository.save(r,edit);
     notify("已保存研究规则，正在更新 Wiki");
     await reload();
   }

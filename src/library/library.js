@@ -2,6 +2,8 @@ import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks"
 import "./pane-widths.js";
 import "../shared/documentLinks.css";
 import {attachmentImage,clearAttachments} from "./attachments.js";
+import {createLibrary} from "../core/library.js";
+import {desktopLibrary} from "./desktop-library.js";
 import {mountSync} from "./sync.js";
 import {backgroundRefresh} from "./background-refresh.js";
 import {mountSearch} from "./search.js";
@@ -15,38 +17,40 @@ import {listen} from "@tauri-apps/api/event";
 
 import {mountResearch} from "./research.js";
 import {researchGateway} from "./research-gateway.js";
+import {desktopJobs} from "./feed-jobs.js";
 import {mountFeed} from "./feed.js";
 import {mountDrafts} from "./drafts.js";
 import {organize,organizeBatch} from "./organize.js";
 import {trackReading,moveBookmark} from "./reading.js";
 import {orderNav,arrangeNav} from "./nav-order.js";
 import {decorate,icon} from "./icons.js";
-import {key,split,parse,patchNote,groupReplicas} from "./notes.js";
+import {key,split,patchNote} from "./notes.js";
 
-let revision=0,folders=[],folder="",scope="all",anchor="",checked=new Set();
+let folders=[],folder="",scope="all",anchor="",checked=new Set();
 const isTrash=()=>scope==="trash";
-const directory=()=>$("location").title;
+const storage=desktopLibrary(invoke,listen);
+const semantic=createClient(openTransport);
+const library=createLibrary(storage,semantic);
+const directory=()=>library.current?.dir||"";
 const place=path=>path.replace(/^nas:/,"NAS / ").replace(/^local:/,"本地 / ").replace(/ \/ $/,"");
-let identity="",loading=true,foregroundRead=false;
+let identity="",loading=true;
 async function post(cmd,data={}){
   if(cmd==="new"||cmd==="link"){
     try{return await (cmd==="new"?invoke("new_clip",{target:folder||null}):invoke("open_url",data));}
     catch(error){notify(String(error));}
     return;
   }
-  const id=++revision;
-  foregroundRead=!data.canApply;
   try{
-    const result=await invoke("load_library");
-    if(id!==revision||data.canApply&&!data.canApply())return;
+    const value=await library.load(data.canApply);
+    if(!value)return;
     loading=false;
-    const next=result.status.identity;
-    const changed=identity!==next;
+    const {result,changed,snapshot}=value;
+    const next=snapshot.identity;
     feed.context(next,result.status.service===true);
-    if(identity!==next){
+    if(changed){
       clearAttachments();
       identity=next;
-      sync.reset(result.dir.includes(" → "));
+      sync.reset();
       folder="";scope="all";selected=anchor="";checked.clear();filters.clear();untagged=false;
       search.set("");
       hideUndo();$("message").hidden=true;
@@ -54,10 +58,9 @@ async function post(cmd,data={}){
     }
     $("location").title=$("location").textContent=result.dir;
     sync.update(result);
-    folders=result.folders||[];
+    folders=snapshot.folders;
     if(!folders.includes(folder))folder="";
-    incoming=result.rows.map(parse);
-    semantic.replace(identity,incoming);
+    const incoming=snapshot.notes;
     research.load(result,incoming,data.repair);
     let focus;
     try{focus=localStorage.getItem("research.focus");}catch{}
@@ -71,15 +74,14 @@ async function post(cmd,data={}){
     finish(result);
     if(changed&&!target)research.start();
   }catch(error){
-    if(id!==revision||data.canApply&&!data.canApply())return;
     if(data.canApply){sync.failure(error);return;}
     loading=false;
-    semantic.replace("",[]);
+    library.reset();
+    feed.context("",false);
+    identity="";
     research.load({},[]);
     sync.failure(error);
-    incoming=[];folders=[];finish({});
-  }finally{
-    if(id===revision)foregroundRead=false;
+    folders=[];finish({});
   }
 }
 function openSettings(page){
@@ -87,8 +89,8 @@ function openSettings(page){
 }
 $("settings").onclick=()=>openSettings();
 listen("storage-changed",()=>{
-  ++revision;semantic.replace("",[]);research.load({},[]);sync.reset(false);
-  loading=true;incoming=[];folders=[];finish({});
+  library.reset();identity="";feed.context("",false);research.load({},[]);sync.reset();
+  loading=true;folders=[];finish({});
   void post("load");
 });
 function el(tag,text,cls){
@@ -102,7 +104,7 @@ function button(label,action,cls){
   e.type="button";e.onclick=action;
   return e;
 }
-let notes=[],grouped=[],visible=[],incoming=[],selected="",filters=new Set(),untagged=false,desc=true;
+let notes=[],grouped=[],visible=[],selected="",filters=new Set(),untagged=false,desc=true;
 let counts=new Map(),timer,words=[],similar=new Map(),limit=80,titleSort=0;
 function notify(s){
   clearTimeout(timer);$("message").textContent=s;$("message").hidden=false;
@@ -242,10 +244,7 @@ function drawTags(full=false){
 function refresh(preserve=false,matchesOnly=false){
   const previous=selected;
   const query=search.text();
-  const rows=folder||/(?:^|\s)-?(?:folder|location|topic):/i.test(query)?notes:grouped;
-  const result=search.run(rows,query);words=result.words;similar=result.similar;
-  visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(scope!=="pictures"||n.image)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&result.matches(n));
-  visible.sort((a,b)=>result.compare(a,b)||(isTrash()?0:Number(b.pinned)-Number(a.pinned))||(titleSort&&titleSort*a.title.localeCompare(b.title,"zh-CN"))||(desc?1:-1)*((b.trash?.deletedAt||b.date)-(a.trash?.deletedAt||a.date)));
+  ({visible,words,similar}=search.run({notes,grouped},query));
   if(!matchesOnly)menu.hidden=true;
   const shown=new Set(visible.map(n=>n.name));
   checked=new Set([...checked].filter(id=>shown.has(id)));
@@ -441,7 +440,7 @@ function read(){
 function edit(note,tag){
   const d=$("editor"),input=$("labels");
   if(sync.readOnly)return;
-  const dir=$("location").title,editingIdentity=identity;
+  const dir=directory(),editingIdentity=identity;
   $("heading").textContent=note?"编辑摘录标签":"管理标签 · "+tag.label;
   $("hint").textContent=note?"用逗号分隔，留空可移除全部标签。":"将影响 "+tag.total+" 条摘录。输入已有标签名会合并。";
   input.value=note?note.tags.join("，"):tag.label;
@@ -478,7 +477,7 @@ function edit(note,tag){
     submit(changes);
   }
   function submit(changes){
-    if(dir!==$("location").title||editingIdentity!==identity){d.close();notify("存储位置已变化，请刷新后重试。");return;}
+    if(dir!==directory()||editingIdentity!==identity){d.close();notify("存储位置已变化，请刷新后重试。");return;}
     d.close();manageNotes("tags",changes).catch(e=>notify(String(e)));
   }
   d.querySelector("form").onsubmit=e=>{e.preventDefault();save(false);};
@@ -538,13 +537,7 @@ document.onkeydown=e=>{
 };
 function finish(m){
       if(sync.readOnly)checked.clear();
-      notes=incoming;grouped=groupReplicas(notes);const map=new Map();
-      for(const n of grouped)if(!n.trash)for(const t of n.tags){
-        const id=key(t);
-        if(!map.has(id))map.set(id,{label:t,total:0});
-        map.get(id).total++;
-      }
-      counts=new Map([...map].sort((a,b)=>b[1].total-a[1].total||a[1].label.localeCompare(b[1].label,"zh-CN")));
+      ({notes,grouped,counts}=library.current??{notes:[],grouped:[],counts:new Map()});
       filters=new Set([...filters].filter(t=>counts.has(t)));
       refresh(true);
       if(m.skipped)notify("跳过 "+m.skipped+" 个无法读取或超过 4 MB 的文件。");
@@ -686,22 +679,9 @@ function showFailures(action,items,target,results){
 }
 async function manageNotes(action,items,target=""){
   if(sync.readOnly||loading)throw Error("请先重新连接并读取知识库。");
-  const args={identity,dir:directory(),action,items,target};
-  const multi=items.length>1;
-  let results=[];
-  if(multi){
-    results=await invoke("library_batch",args);
-    if(!results.length)return;
-  }else if(action==="tags"){
-    await invoke("update_tags",{identity,dir:directory(),changes:items});
-    results=[{name:items[0].name,result:{Ok:items[0].name}}];
-  }else{
-    const keys=await invoke("manage_library",args);
-    if(!keys.length)return;
-    results=keys.map((value,i)=>({name:items[i]?.name,result:{Ok:value}}));
-  }
-  if(args.identity!==identity)return;
-  const done=results.filter(r=>r.result.Ok!=null);
+  const outcome=await library.manage(action,items,target);
+  if(!outcome)return;
+  const {results,done}=outcome,multi=items.length>1;
   if(action!=="export"){
     if(done.length&&["edit","move"].includes(action))selected=done[0].result.Ok;
     if(action==="move"||action==="renameFolder"){
@@ -714,7 +694,7 @@ async function manageNotes(action,items,target=""){
     checked.clear();
     await post("load");
   }
-  if(args.identity!==identity)return;
+  if(!outcome.current())return;
   if(action==="trash"&&done.length){
     const versions=new Map(items.map(i=>[i.name,i.version]));
     offerUndo(done.map(r=>({name:r.result.Ok,version:versions.get(r.name)})));
@@ -744,7 +724,7 @@ function removeNotes(rows){
     line.append(el("b",n.title),el("small",place(n.trash?.original||n.name)));
     summary.append(line);
   }
-  const dual=directory().includes(" → ");
+  const dual=sync.dual();
   const mirror=rows.some(n=>n.replica)?"　另一处副本会保留，下次同步时可决定如何处理。":dual?"　只处理清单中的文件，不会直接删除其他位置的副本。":"";
   const label=purge?"彻底删除":"移入回收站";
   const detail=purge?"无法撤销，已保存的历史版本不会一并清除。":"30 天内可从回收站恢复。";
@@ -922,21 +902,20 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
-const semantic=createClient(openTransport);
 const research=mountResearch({semantic,storage:researchGateway(invoke),notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
   const n=grouped.find(row=>row.name===name||row.replica===name);
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();
 }});
-const feed=mountFeed({research,notify,directory,reload:()=>post("load"),openSettings});
+const feed=mountFeed({createJobs:desktopJobs(storage.manage),research,notify,directory,reload:()=>post("load"),openSettings});
 const drafts=mountDrafts({notify,resume:resumeEdit});
 const requestRefresh=backgroundRefresh(
-  ()=>loading||foregroundRead||!menu.hidden||!!document.querySelector("dialog[open],.studyRunning,.researchWorkspace textarea")||
+  ()=>loading||library.reading||!menu.hidden||!!document.querySelector("dialog[open],.studyRunning,.researchWorkspace textarea")||
     feed.busy()||research.list().some(r=>r.busy||r.saving||r.feedLoading&&!r.feed&&!r.feedError),
   canApply=>post("load",{canApply})
 );
-const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
-const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{
+const sync=mountSync({$,storage,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
+const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged,desc,titleSort}),{
   onAsk(question,filtered){
     if(searchTimer){clearTimeout(searchTimer);searchTimer=null;refresh();}
     if(loading||search.pending)return notify("正在查找原文，请稍后再试。");
