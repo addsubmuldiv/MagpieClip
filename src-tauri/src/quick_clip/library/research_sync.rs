@@ -23,7 +23,7 @@ impl Pair {
         if !FILES.contains(&file) || !loc.prefs.sync_research || loc.order().len() != 2 {
             return Err("请先启用研究数据同步".into());
         }
-        let key = version(&format!("{}\n{}", loc.prefs.address, loc.prefs.user));
+        let key = version(&loc.prefs.sync_key());
         let baseline = format!(".magpieclip-sync/{key}-{file}");
         let path = format!(".magpieclip-research/{file}");
         Ok(Self {

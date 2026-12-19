@@ -181,7 +181,7 @@ impl Baseline {
             return Err("本地目录不可用，请先选择文件夹".into());
         }
         local::mkdir(&loc.local, STATE)?;
-        let key = version(&format!("{}\n{}", loc.prefs.address, loc.prefs.user));
+        let key = version(&loc.prefs.sync_key());
         let file = join(STATE, &format!("{key}.md"));
         let before = if local::missing(&loc.local, &file)? {
             None

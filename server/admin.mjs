@@ -5,35 +5,54 @@ import {X509Certificate} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {createService} from "./http.mjs";
+import {parseArgs} from "node:util";
+import {changeDirectory,devices,directory,issue,openSpace,revoke,userInfo} from "./access.mjs";
 
 const dir=path.resolve(process.env.MAGPIE_DATA||"/data");
-const [cmd,arg,flag]=process.argv.slice(2);
+const {positionals,values:options}=parseArgs({allowPositionals:true,options:{
+  user:{type:"string"},library:{type:"string"},readonly:{type:"boolean"},
+  append:{type:"boolean"},qr:{type:"boolean"},apply:{type:"boolean"}
+}});
+const [cmd,arg,flag]=positionals;
+const backup=cmd==="import"||cmd==="export";
+if(options.user!==undefined&&cmd!=="pair"&&!backup||
+   options.library!==undefined&&(!backup||options.user!==undefined)||
+   options.apply&&!backup||(options.readonly||options.append||options.qr)&&cmd!=="pair")
+  throw Error("请检查命令参数");
+const args={serve:[0],users:[0],libraries:[0],devices:[0],"add-user":[1,2],"add-library":[1],
+  grant:[2],remove:[2],revoke:[1],"revoke-user":[1],pair:[1],export:[1],import:[1]};
+if(Object.hasOwn(args,cmd)&&!args[cmd].includes(positionals.length-1))throw Error("请检查参数个数，含空格的名称请加引号");
 if(!fs.existsSync(path.join(dir,"private/info.json")))throw Error("请先初始化独立目录");
-const store=init(dir);
+const admin=init(dir);
 if(cmd==="serve"){
   const {server}=createService(dir);
   server.listen(17643,process.env.MAGPIE_BIND||"127.0.0.1",()=>console.log("MagpieClip ready"));
   process.once("SIGTERM",()=>server.close(()=>process.exit(0)));
+}else if(["add-user","add-library","grant","remove"].includes(cmd)){
+  console.log(changeDirectory(admin,cmd,arg,flag));
+}else if(cmd==="users"){
+  for(const [id,v] of Object.entries(directory(admin).users))console.log(id,v.name);
+}else if(cmd==="libraries"){
+  for(const [id,v] of Object.entries(directory(admin).shared))console.log(id,v.name,v.members.join(","));
 }else if(cmd==="pair"){
-  if(!arg||arg.length>60)throw Error("请提供设备名称");
-  const code=random(),expires=Date.now()+300000;
-  const info=store.read("info.json");
-  const ca=new X509Certificate(fs.readFileSync(store.file("ca.crt"))).raw.toString("base64");
-  const ticket="mc1."+Buffer.from(JSON.stringify({...info,ca,code})).toString("base64url");
-  store.save("pair.json",{hash:digest(code),expires,label:arg,readonly:process.argv.includes("--readonly"),appendOnly:process.argv.includes("--append")});
-  if(process.argv.includes("--qr")){
+  if(options.readonly&&options.append)throw Error("只读和仅追加不能同时选择");
+  const {code,user}=issue(admin,options.user??"owner",arg,!!options.readonly,!!options.append);
+  const info=admin.read("info.json");
+  const ca=new X509Certificate(fs.readFileSync(admin.file("ca.crt"))).raw.toString("base64");
+  const ticket=(user.id==="owner"?"mc1.":"mc2.")+Buffer.from(JSON.stringify({...info,ca,code,user})).toString("base64url");
+  if(options.qr){
     const {default:qr}=await import("qrcode-generator");
     const q=qr(0,"L");q.addData(ticket);q.make();console.log(q.createAscii(1,4));
   }
   console.log(ticket);
-}else if(cmd==="devices"||cmd==="revoke"){
-  const devices=store.read("devices.json",{});
-  if(cmd==="revoke"){
-    if(!Object.hasOwn(devices,arg))throw Error("设备不存在");
-    delete devices[arg];store.save("devices.json",devices);
-  }
-  for(const [id,d] of Object.entries(devices))console.log(id,d.label,d.readonly?"read":d.appendOnly?"append":"write");
-}else if(cmd==="export"||cmd==="import"){
+}else if(["devices","revoke","revoke-user"].includes(cmd)){
+  if(cmd!=="devices")revoke(admin,arg,cmd==="revoke-user");
+  for(const [id,d] of Object.entries(devices(admin)))console.log(id,d.label,d.readonly?"read":d.appendOnly?"append":"write",d.user??"owner");
+}else if(backup){
+  const access=directory(admin);
+  const user=userInfo(access,options.user??"owner");
+  if(options.library!==undefined&&!Object.hasOwn(access.shared,options.library))throw Error("共享库不存在");
+  const store=options.library===undefined&&user.id==="owner"?admin:openSpace(dir,options.library??access.users[user.id].space);
   // 停服后对完整库做快照。恢复只写入空库，外部目录不会被修改。
   const source=cmd==="export"?store.root:path.resolve(arg);
   const dest=cmd==="export"?path.resolve(arg):store.root;
@@ -63,7 +82,7 @@ if(cmd==="serve"){
   const hash=digest(JSON.stringify(files.map(p=>[p,digest(fs.readFileSync(path.join(source,p)))])));
   console.log(JSON.stringify({documents:files.filter(note),attachments:files.filter(p=>attachment.test(p)),topics:rules?.topics.map(t=>t.title),
     assignments:Object.keys(rules?.assign||{}),hypotheses:feed?.hypotheses?.map(h=>h.text),missing:[...missing],conflicts,occupied,hash}));
-  if(flag==="--apply"){
+  if(options.apply){
     if(occupied||conflicts.length||missing.size||!files.length)throw Error("请先解决预览中列出的问题或使用空目录");
     const staging=dest+".staging-"+random();
     fs.mkdirSync(staging,{mode:0o700});
@@ -75,4 +94,4 @@ if(cmd==="serve"){
     if(fs.existsSync(dest))fs.renameSync(dest,dest+".before-"+random());
     fs.renameSync(staging,dest);
   }
-}else throw Error("serve | pair NAME [--readonly] [--qr] | devices | revoke ID | export DIR [--apply] | import DIR [--apply]");
+}else throw Error("serve | add-user ID [NAME] | users | add-library NAME | libraries | grant LIBRARY USER | remove LIBRARY USER | pair NAME [--user ID] [--readonly | --append] [--qr] | devices | revoke ID | revoke-user USER | export DIR | import DIR [--user ID | --library ID] [--apply]");

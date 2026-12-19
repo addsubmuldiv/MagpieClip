@@ -9,7 +9,7 @@ use base64::{
     Engine,
 };
 use reqwest::{Certificate, Client};
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tauri::{AppHandle, WebviewWindow};
@@ -24,6 +24,42 @@ struct Ticket {
 struct Device {
     id: String,
     token: String,
+    user: Option<Account>,
+}
+
+#[derive(Deserialize,Serialize)]
+pub struct Account {
+    pub(super) id: String,
+    name: String,
+}
+#[derive(Deserialize,Serialize)]
+pub struct Library {
+    pub(super) id: String,
+    pub(super) name: String,
+    kind: String,
+}
+#[derive(Deserialize,Serialize)]
+pub struct Catalog {
+    pub(super) user: Account,
+    pub(super) libraries: Vec<Library>,
+}
+pub(super) fn valid_library(id:&str)->bool{
+    id=="personal" || (id.starts_with("s_") && (3..=64).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')))
+}
+impl Catalog {
+    pub(super) fn validate(&self)->Result<(),String>{
+        let mut ids=std::collections::HashSet::new();
+        for lib in &self.libraries{
+            let expected=if lib.id=="personal" {"private"} else {"shared"};
+            if !valid_library(&lib.id) || !ids.insert(lib.id.as_str()) || lib.kind!=expected
+                || lib.name.trim().is_empty() || lib.name.chars().any(char::is_control){
+                return Err("知识库列表无效。".into());
+            }
+        }
+        if !ids.contains("personal") {return Err("找不到个人知识库。".into());}
+        Ok(())
+    }
 }
 const INVALID: &str = "配对码无效，请在 NAS 上重新生成。";
 const VAULT: &str = "无法使用系统凭据库，请解锁后重新配对。";
@@ -66,12 +102,14 @@ pub(super) fn restore(_: &str, _: &str) -> Result<Dav, String> {
     Err(VAULT.into())
 }
 
-pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav), String> {
+pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav, String), String> {
     if ticket.len() > 4096 {
         return Err(INVALID.into());
     }
+    let ticket=ticket.trim();
+    let member=ticket.starts_with("mc2.");
     let bytes = URL_SAFE_NO_PAD
-        .decode(ticket.trim().strip_prefix("mc1.").ok_or(INVALID)?)
+        .decode(ticket.strip_prefix(if member {"mc2."}else{"mc1."}).ok_or(INVALID)?)
         .map_err(|_| INVALID)?;
     let t: Ticket = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let base = endpoint(&t.address)?;
@@ -81,7 +119,7 @@ pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav), S
     let client = client(&t.ca)?;
     let reply = client
         .post(base.join("/v1/pair").unwrap())
-        .json(&serde_json::json!({"code":t.code}))
+        .json(&serde_json::json!({"code":t.code,"version":if member {2}else{1}}))
         .send()
         .await
         .map_err(|_| "无法连接知识服务，请检查网络、服务器地址和证书。")?;
@@ -89,7 +127,9 @@ pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav), S
         return Err("配对码已使用或过期，请重新生成。".into());
     }
     let d: Device = reply.json().await.map_err(|_| INVALID)?;
-    if !is_device(&d.id) || d.token.len() != 32 {
+    // 配对码只携带临时授权，实际账号必须以来自已验证服务的响应为准。
+    let account=d.user.map(|u|u.id).unwrap_or_else(||"owner".to_string());
+    if !is_device(&d.id) || d.token.len() != 32 || account.is_empty() || (account!="owner")!=member {
         return Err(INVALID.into());
     }
     let dav = Dav::paired(client, address, &d.id, &d.token)?;
@@ -98,7 +138,23 @@ pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav), S
     vault(address, &d.id)?
         .set_password(&format!("{}:{}", t.ca, d.token))
         .map_err(|_| VAULT)?;
-    Ok((d.id, dav))
+    Ok((d.id, dav, account))
+}
+
+#[tauri::command]
+pub async fn service_libraries(app:AppHandle, window:WebviewWindow, identity:String)->Result<Option<Catalog>,String>{
+    locations::check_settings(&window)?;
+    let loc=locations::current(&app)?;
+    if loc.identity()!=identity || !is_device(&loc.prefs.user){
+        return Err("请先连接知识服务。".into());
+    }
+    let dav=match loc.nas {
+        Some(dav)=>dav,
+        None=>restore(&loc.prefs.address,&loc.prefs.user)?,
+    };
+    let result=dav.libraries().await?;
+    if locations::current(&app)?.identity()!=identity {return Err("知识库已切换，请刷新。".into());}
+    Ok(result)
 }
 
 #[tauri::command]
@@ -169,13 +225,60 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "使用临时回环服务验证桌面端的私有库隔离、共享读写和撤权"]
+    fn live_spaces() {
+        let scratch = std::path::PathBuf::from(std::env::var_os("MAGPIE_DATA").unwrap());
+        assert_eq!(scratch.parent().unwrap().canonicalize().unwrap(), std::env::temp_dir().canonicalize().unwrap());
+        assert!(scratch.file_name().unwrap().to_string_lossy().starts_with("MagpieSyncTest-"));
+        let address = std::env::var("MAGPIE_TEST_ADDRESS").unwrap();
+        assert_eq!(endpoint(&address).unwrap().host_str(), Some("127.0.0.1"));
+        let ticket = std::fs::read_to_string(scratch.join("ticket")).unwrap();
+        let admin = |args: &[&str]| {
+            let out = std::process::Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/admin.mjs"))
+                .args(args).output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        tauri::async_runtime::block_on(async {
+            let (id, owner, account) = pair(&ticket, &address).await.unwrap();
+            vault(&address, &id).unwrap().delete_credential().unwrap();
+            assert_eq!(account, "owner");
+            admin(&["add-user", "alice"]);
+            let member_ticket = admin(&["pair", "test", "--user", "alice"]);
+            let (id, _, account) = pair(&member_ticket, &address).await.unwrap();
+            let member = restore(&address, &id).unwrap();
+            vault(&address, &id).unwrap().delete_credential().unwrap();
+            assert_eq!(account, "alice");
+            let name = "same.md";
+            owner.put(name, "owner", None).await.unwrap();
+            member.put(name, "alice", None).await.unwrap();
+            let shared = admin(&["add-library", "test"]);
+            admin(&["grant", &shared, "owner"]);
+            let colleague = member.clone().in_library(&shared).unwrap();
+            assert!(colleague.list().await.is_err());
+            admin(&["grant", &shared, "alice"]);
+            assert_eq!(member.libraries().await.unwrap().unwrap().libraries[1].id, shared);
+            let team = owner.clone().in_library(&shared).unwrap();
+            colleague.put(name, "team", None).await.unwrap();
+            assert_eq!(team.read(name).await.unwrap().0, "team");
+            assert_eq!(owner.read(name).await.unwrap().0, "owner");
+            assert_eq!(member.read(name).await.unwrap().0, "alice");
+            admin(&["remove", &shared, "alice"]);
+            assert!(colleague.read(name).await.is_err());
+            assert_eq!(colleague.libraries().await.unwrap().unwrap().libraries.len(), 1);
+            assert_eq!(colleague.in_library("personal").unwrap().read(name).await.unwrap().0, "alice");
+        });
+    }
+
+    #[test]
     #[ignore = "使用回环地址的全新空测试库，模拟两台桌面离线编辑后同步研究数据"]
     fn live_research_sync() {
         let ticket = std::fs::read_to_string(std::env::var("MAGPIE_TEST_TICKET").unwrap()).unwrap();
         let address = std::env::var("MAGPIE_TEST_ADDRESS").unwrap();
         assert_eq!(endpoint(&address).unwrap().host_str(), Some("127.0.0.1"));
         tauri::async_runtime::block_on(async {
-            let (id, dav) = pair(&ticket, &address).await.unwrap();
+            let (id, dav, _) = pair(&ticket, &address).await.unwrap();
             vault(&address, &id).unwrap().delete_credential().unwrap();
             assert!(!dav.manages_research());
             crate::quick_clip::library::research_sync::roundtrip(dav).await;
@@ -188,7 +291,7 @@ mod tests {
         let ticket = std::fs::read_to_string(std::env::var("MAGPIE_TEST_TICKET").unwrap()).unwrap();
         let address = std::env::var("MAGPIE_TEST_ADDRESS").unwrap();
         tauri::async_runtime::block_on(async {
-            let (id, dav) = pair(&ticket, &address).await.unwrap();
+            let (id, dav, _) = pair(&ticket, &address).await.unwrap();
             let recovered = restore(&address, &id).unwrap();
             vault(&address, &id).unwrap().delete_credential().unwrap();
             assert!(pair(&ticket, &address).await.is_err());

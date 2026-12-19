@@ -34,7 +34,14 @@ export function atomic(file,data) {
   const fd=fs.openSync(tmp,"wx",0o600);
   try {
     try {fs.writeFileSync(fd,data);fs.fsyncSync(fd);} finally { fs.closeSync(fd); }
-    fs.renameSync(tmp,file);
+    // Windows 后台扫描可能短暂占用刚写入的授权文件。只重试原子替换，不能先删旧文件。
+    for(let attempt=0;;attempt++){
+      try{fs.renameSync(tmp,file);break;}
+      catch(e){
+        if(process.platform!=="win32"||!["EPERM","EBUSY"].includes(e.code)||attempt>=4)throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10*(2**attempt));
+      }
+    }
   } finally { fs.rmSync(tmp,{force:true}); }
 }
 export const readJSON=(file,otherwise)=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):otherwise;

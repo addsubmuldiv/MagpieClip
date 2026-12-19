@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Clone)]
 pub(super) struct Dav {
+    library: Option<String>,
     storage_only: std::sync::Arc<std::sync::atomic::AtomicBool>,
     client: Client,
     base: Url,
@@ -89,7 +90,33 @@ pub(super) fn strong_etag(value: &str) -> Result<&str, String> {
 
 impl Dav {
     pub(super) fn paired(client: Client, address: &str, id:&str, token:&str)->Result<Self,String>{
-        Ok(Self{client,base:endpoint(address)?,user:id.into(),password:token.into(),storage_only:Default::default()})
+        Ok(Self{client,base:endpoint(address)?,user:id.into(),password:token.into(),storage_only:Default::default(),library:None})
+    }
+
+    pub(super) fn in_library(mut self, id: &str) -> Result<Self, String> {
+        if !self.is_service() || !super::service::valid_library(id) {
+            return Err("知识库无效，请重新选择。".into());
+        }
+        self.library = (id != "personal").then(|| id.to_owned());
+        self.storage_only = Default::default();
+        Ok(self)
+    }
+
+    // 即便原共享库已撤权，仍可用原设备身份列出有权访问的库。
+    pub(super) async fn libraries(&self) -> Result<Option<super::service::Catalog>, String> {
+        if !self.is_service() { return Err("请先配对。".into()); }
+        let res = self.client.get(self.base.join("/v1/libraries").unwrap())
+            .basic_auth(&self.user,Some(&self.password)).send().await
+            .map_err(|_|"无法连接 NAS，请稍后重试。")?;
+        match res.status().as_u16() {
+            400 | 404 | 405 => return Ok(None),
+            200 => {}
+            _ => return Err("无法获取知识库，请检查设备访问权限。".into()),
+        }
+        let catalog: super::service::Catalog = serde_json::from_slice(&response_bytes(res,524288).await?)
+            .map_err(|_|"无法读取知识库列表。")?;
+        catalog.validate()?;
+        Ok(Some(catalog))
     }
 
     pub(super) fn is_service(&self)->bool {
@@ -160,6 +187,7 @@ impl Dav {
             .build()
             .map_err(|_| "无法创建 NAS 连接")?;
         Ok(Self {
+            library: None,
             storage_only: Default::default(),
             client,
             base: endpoint(address)?,
@@ -247,9 +275,14 @@ impl Dav {
     }
 
     fn request(&self, method: Method, url: Url) -> RequestBuilder {
-        self.client
-            .request(method, url)
-            .basic_auth(&self.user, Some(&self.password))
+        let req = self.client.request(method, url);
+        // 旧服务会忽略新请求头，额外限定设备名，防止降级后将共享内容写入个人库。
+        if let Some(id) = &self.library {
+            req.header("X-Magpie-Library",id)
+                .basic_auth(format!("{}~{id}",self.user),Some(&self.password))
+        } else {
+            req.basic_auth(&self.user, Some(&self.password))
+        }
     }
     async fn properties(&self, url: &Url, depth: &str) -> Result<Vec<Resource>, String> {
         let r = self
@@ -510,6 +543,7 @@ impl Dav {
     pub(super) fn mock(base: Url) -> Self {
         assert_eq!(base.host_str(), Some("127.0.0.1"));
         Self {
+            library: None,
             storage_only: Default::default(),
             base,
             client: Client::builder()
@@ -732,6 +766,7 @@ mod integration {
         });
         tauri::async_runtime::block_on(async {
             let dav = Dav {
+                library: None,
                 storage_only: Default::default(),
                 base,
                 client: Client::builder()

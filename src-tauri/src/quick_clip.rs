@@ -219,7 +219,7 @@ pub async fn save_clip(
         return Err("保存目录不匹配".into());
     }
     if let Ok(active) = locations::current(&app) {
-        if active.prefs.address == dir.prefs.address && active.prefs.user == dir.prefs.user {
+        if active.prefs.sync_key() == dir.prefs.sync_key() {
             dir.nas = active.nas;
         }
     }

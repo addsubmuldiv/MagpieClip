@@ -7,12 +7,21 @@ use tauri::{AppHandle,Emitter,Manager,WebviewWindow};
 #[derive(Default,Clone,Copy,Serialize,Deserialize,PartialEq)]
 #[serde(rename_all="camelCase")]
 pub enum Mode { #[default] Local, Nas, LocalFirst, NasFirst }
+fn personal()->String{"personal".into()}
 #[derive(Default,Clone,Serialize,Deserialize)]
 pub struct Preferences {
     pub mode:Mode,
     pub address:String,
     pub user:String,
     pub local:Option<PathBuf>,
+    #[serde(default)]
+    pub account:String,
+    #[serde(default="personal")]
+    pub library:String,
+    #[serde(default)]
+    pub library_name:String,
+    #[serde(default)]
+    pub personal_local:Option<PathBuf>,
     #[serde(default)]
     pub sync_minutes:u32,
     #[serde(default)]
@@ -21,6 +30,23 @@ pub struct Preferences {
     pub sync_research:bool,
     #[serde(default)]
     pub offline_cache:bool,
+}
+impl Preferences {
+    pub(super) fn shared(&self)->bool {
+        !self.library.is_empty() && self.library!="personal"
+    }
+    fn managed(&self)->bool {
+        self.shared() || (!self.account.is_empty() && self.account!="owner")
+    }
+    fn private_path(&self)->Option<PathBuf>{
+        if self.shared(){self.personal_local.clone()}else{self.local.clone()}
+    }
+    // 旧版个人库保留原来的同步基线和草稿标识。
+    pub(super) fn sync_key(&self)->String{
+        let mut key=format!("{}\n{}",self.address,self.user);
+        if self.shared(){key.push('\n');key.push_str(&self.library);}
+        key
+    }
 }
 #[derive(Clone)]
 pub struct Locations {
@@ -63,7 +89,7 @@ pub fn current(app:&AppHandle)->Result<Locations,String>{
             Err(e)=>return Err(e.to_string())
         };
         let nas=if prefs.mode!=Mode::Local && super::service::is_device(&prefs.user) {
-            super::service::restore(&prefs.address,&prefs.user).ok()
+            super::service::restore(&prefs.address,&prefs.user).and_then(|d|d.in_library(&prefs.library)).ok()
         }else{None};
         *state=Some(Locations{local:local_dir(app,&prefs).unwrap_or_default(),prefs,nas});
     }
@@ -84,6 +110,10 @@ impl Locations {
             key.update(self.prefs.address.as_bytes());
             key.update(b"\0");
             key.update(self.prefs.user.as_bytes());
+            if self.prefs.shared(){
+                key.update(b"\0library\0");
+                key.update(self.prefs.library.as_bytes());
+            }
         }
         format!("{:x}",key.finalize())
     }
@@ -98,7 +128,10 @@ impl Locations {
         match self.prefs.mode{Mode::Local=>&[false],Mode::Nas=>&[true],Mode::LocalFirst=>&[false,true],Mode::NasFirst=>&[true,false]}
     }
     pub fn label(&self)->String{
-        self.order().iter().map(|nas|if *nas{format!("NAS · {}",self.prefs.address)}else{if self.local.is_absolute(){format!("本地 · {}",self.local.display())}else{"本地目录不可用".into()}}).collect::<Vec<_>>().join(" → ")
+        let location=self.order().iter().map(|nas|if *nas{format!("NAS · {}",self.prefs.address)}else{if self.local.is_absolute(){format!("本地 · {}",self.local.display())}else{"本地目录不可用".into()}}).collect::<Vec<_>>().join(" → ");
+        if self.prefs.shared(){format!("共享库「{}」 · {location}",self.prefs.library_name)}
+        else if self.prefs.managed(){format!("个人库 · {location}")}
+        else{location}
     }
     pub(super) fn remote(&self)->Result<&Dav,String>{self.nas.as_ref().ok_or_else(||"请打开「设置」中的「存储与同步」连接 NAS".into())}
     #[cfg(test)]
@@ -150,32 +183,87 @@ pub async fn choose_folder(window:WebviewWindow)->Result<Option<PathBuf>,String>
     check_settings(&window)?;
     Ok(rfd::AsyncFileDialog::new().set_title("选择摘录文件夹").pick_folder().await.map(|f|f.path().to_owned()))
 }
+// 每个成员的个人库和每个共享库各自拥有本地根目录。切换库时忽略界面携带的旧路径。
+// 设备撤权后保留已下载的文件，新配对的设备不能自动沿用旧设备的目录。
+fn select_folder(root:&std::path::Path,prefs:&mut Preferences,prev:&Preferences)->Result<(),String>{
+    let same=prefs.address==prev.address && prefs.user==prev.user;
+    prefs.personal_local=if prefs.shared() && same {prev.private_path()}else{None};
+    if prefs.managed(){
+        if !super::service::is_device(&prefs.user) || !super::service::valid_library(&prefs.library){
+            return Err("请重新配对后选择知识库。".into());
+        }
+        let name=format!("{:x}",Sha256::digest(prefs.sync_key()));
+        fs::create_dir_all(root).map_err(|_|"无法创建独立的本地目录。")?;
+        super::local::mkdir(root,&name)?;
+        prefs.local=Some(root.join(name));
+    }else{
+        if same && prev.shared(){prefs.local=prev.private_path();}
+        if let Some(path)=&prefs.local{
+            if !path.is_absolute() || (!path.is_dir() && prefs.mode!=Mode::Nas){
+                return Err("请选择现有的本地目录".into());
+            }
+            if root.exists() && path.exists(){
+                let folder=fs::canonicalize(path).map_err(|_|"无法确认本地目录")?;
+                let reserved=fs::canonicalize(root).map_err(|_|"无法确认独立目录")?;
+                if folder.starts_with(&reserved) || reserved.starts_with(&folder){
+                    return Err("请为个人资料选择独立的文件夹，避免与其他库混用。".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Preferences,password:String)->Result<(),String>{
     check_settings(&window)?;
     let prev=current(&app)?;
-    if prefs.mode!=Mode::Nas { if let Some(path)=&prefs.local{
-        if !path.is_absolute() || !path.is_dir(){return Err("请选择现有的本地目录".into())}
-    }
-    }
+    if prefs.library.is_empty(){ prefs.library=personal(); }
+    prefs.account.clear();
+    prefs.library_name.clear();
     let nas=if prefs.mode==Mode::Local {
+        prefs.library=personal();
+        prefs.account=prev.prefs.account.clone();
         prefs.address=prev.prefs.address.clone(); prefs.user=prev.prefs.user.clone(); None
     }else{
         prefs.address=super::dav::endpoint(&prefs.address)?.to_string();
         let dav=if prefs.user=="@pair" {
-            let (id,dav)=super::service::pair(&password,&prefs.address).await?;
+            let (id,dav,account)=super::service::pair(&password,&prefs.address).await?;
+            prefs.library=personal();
+            prefs.account=account;
             prefs.user=id;
             dav
         }else if password.is_empty() && prefs.address==prev.prefs.address && prefs.user==prev.prefs.user {
-            match prev.nas.clone(){
+            prefs.account=prev.prefs.account.clone();
+            let dav=match prev.nas.clone(){
                 Some(dav)=>dav,
                 None if super::service::is_device(&prefs.user)=>super::service::restore(&prefs.address,&prefs.user)?,
                 None=>return Err("请填写 NAS 账号和密码".into())
+            };
+            if dav.is_service(){
+                if prefs.shared(){
+                    let catalog=dav.libraries().await?.ok_or("请先更新 NAS 服务。")?;
+                    let expected=if prefs.account.is_empty(){"owner"}else{&prefs.account};
+                    if catalog.user.id!=expected{return Err("配对账号已变化，请重新配对。".into());}
+                    let lib=catalog.libraries.into_iter().find(|item|item.id==prefs.library)
+                        .ok_or("此账号无法访问所选知识库，请刷新列表。")?;
+                    prefs.library_name=lib.name;
+                }
+                dav.in_library(&prefs.library)?
+            }else{
+                prefs.library=personal();
+                dav
             }
-        } else {Dav::new(&prefs.address,&prefs.user,password)?};
+        } else {
+            if super::service::is_device(&prefs.user){return Err("更换设备请使用配对码。".into());}
+            prefs.library=personal();
+            Dav::new(&prefs.address,&prefs.user,password)?
+        };
         dav.list().await?;
         Some(dav)
     };
+    let spaces=app.path().app_local_data_dir().map_err(|_|"无法定位应用目录")?.join(".magpieclip-spaces");
+    select_folder(&spaces,&mut prefs,&prev.prefs)?;
     prefs.offline_cache &= prefs.mode == Mode::Nas;
     let loc=Locations{local:local_dir(&app,&prefs).unwrap_or_default(),prefs,nas};
     let _sync=super::library::sync::SYNC.try_lock().ok_or("同步进行中，请稍后更改存储位置")?;
@@ -210,4 +298,45 @@ fn persist(app:&AppHandle,loc:Locations)->Result<(),String>{
     *ACTIVE.lock().unwrap()=Some(loc);
     let _=app.emit_to("library","storage-changed",());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_spaces_restores_original_directory_and_sync_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spaces");
+        let original = tmp.path().join("notes");
+        fs::create_dir(&original).unwrap();
+        let owner: Preferences = serde_json::from_value(serde_json::json!({
+            "mode":"localFirst","local":original,"address":"https://nas/library/",
+            "user":format!("mc1_{}", "a".repeat(32))
+        })).unwrap();
+        assert_eq!(owner.sync_key(), format!("{}\n{}",owner.address,owner.user));
+        let mut a = Preferences {library:"s_a".into(), ..owner.clone()};
+        select_folder(&root,&mut a,&owner).unwrap();
+        assert!(a.local.as_ref().unwrap().starts_with(&root));
+        let mut b = Preferences {library:"s_b".into(), personal_local:a.local.clone(), ..a.clone()};
+        select_folder(&root,&mut b,&a).unwrap();
+        assert_ne!(a.local,b.local);
+        let identity = |prefs:Preferences| Locations {
+            prefs:Preferences {mode:Mode::Nas,..prefs}, local:PathBuf::new(), nas:None
+        }.identity();
+        assert_ne!(identity(a.clone()),identity(b.clone()));
+        let mut back = Preferences {library:personal(), ..b.clone()};
+        select_folder(&root,&mut back,&b).unwrap();
+        assert_eq!(back.local,owner.local);
+        assert_eq!(identity(back.clone()),identity(owner.clone()));
+        let mut other = Preferences {account:"alice".into(),user:format!("mc1_{}", "b".repeat(32)),..back};
+        select_folder(&root,&mut other,&owner).unwrap();
+        assert_ne!(other.local,owner.local);
+        let mut shared = Preferences {library:"s_a".into(),..other.clone()};
+        select_folder(&root,&mut shared,&other).unwrap();
+        assert_ne!(shared.local,other.local);
+        assert_ne!(shared.local,a.local);
+        let mut unsafe_path = Preferences {local:shared.local.clone(), ..owner.clone()};
+        assert!(select_folder(&root,&mut unsafe_path,&owner).is_err());
+    }
 }

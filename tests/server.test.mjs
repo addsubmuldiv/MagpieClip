@@ -30,7 +30,26 @@ async function pair(dir,address,flags=[]){
   return {...connect({ca,address,...device}),device};
 }
 const create={"If-None-Match":"*"};
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6UAAAAASUVORK5CYII=","base64");
 const revision=async client=>JSON.parse((await client.request("GET","/v1/sync-revision")).data).revision;
+const libraries=async client=>JSON.parse((await client.request("GET","/v1/libraries")).data);
+const scoped=(client,id)=>({
+  request:(method,p,body="",headers={})=>client.request(method,p,body,{...headers,"X-Magpie-Library":id})
+});
+function invitation(dir,address,user,...flags){
+  const ticket=admin(dir,"pair","test","--user",user,...flags);
+  assert.ok(ticket.startsWith("mc2."));
+  const {ca,code,user:target}=JSON.parse(Buffer.from(ticket.slice(4),"base64url"));
+  assert.equal(target.id,user);
+  return async (version=2)=>{
+    const payload=version===null?{code}:{code,version};
+    const reply=await connect({ca,address}).request("POST","/v1/pair",JSON.stringify(payload));
+    const device=JSON.parse(reply.data);
+    assert.equal(device.user.id,user);
+    const forLibrary=libraryId=>connect({ca,address,...device,libraryId});
+    return {...connect({ca,address,...device}),device,forLibrary};
+  };
+}
 const start=async (dir,storageOnly)=>{
   const svc=createService(dir,{storageOnly});
   svc.server.listen(0,"127.0.0.1");await once(svc.server,"listening");
@@ -51,7 +70,6 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   const r=await pair(dir,address,["--readonly"]);
   const a=await pair(dir,address,["--append"]);
   const file="example.md",op="test-operation-00000001";
-  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6UAAAAASUVORK5CYII=","base64");
   const image="attachments/"+digest(png)+".png";
   const raw="---\nmagpieId: \"ab123456789012345678901234567890\"\n---\n\n任务可拆分性影响协作。\n\n![MagpieClip]("+image+")\n";
   await c.request("MKCOL","attachments/","",create);
@@ -212,4 +230,135 @@ test("Storage-only NAS keeps desktop-generated research and history without runn
   await c.request("DELETE","done/one.md","",{"If-Match":'"'+digest("second")+'"'});
   assert.notEqual(await revision(r),moved);
   for(const file of legacy)assert.equal(fs.readFileSync(file,"utf8"),"unreadable");
+});
+
+test("Legacy owner, private libraries and pairing tickets stay separate on the same NAS",{skip},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-private-"));
+  init(dir);
+  const {address,server,store,jobs}=await start(dir,false);
+  t.after(async()=>{if(server.listening)await stop(server);fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=await pair(dir,address);
+  // 复现升级前的设备记录和已有资料，旧设备无需重新配对或迁移文件。
+  const id=owner.device.id,{hash,created}=store.read("devices.json")[id];
+  store.save("devices.json",{[id]:{hash,created,label:"legacy"}});
+  const file="same.md",raw="机主已有资料";
+  fs.writeFileSync(store.target(file),raw);
+  jobs.control("pause");
+  store.save("model.json",{enabled:true,dailyRequests:0});
+  await owner.request("POST","/v1/analyze",JSON.stringify({path:file,version:digest(raw)}));
+  assert.equal((await libraries(owner)).user.id,"owner");
+  assert.equal((await owner.read(file)).raw,raw);
+
+  admin(dir,"add-user","alice","小明");
+  admin(dir,"add-user","bob","小红");
+  const replaced=invitation(dir,address,"alice");
+  const aliceCode=invitation(dir,address,"alice"),bobCode=invitation(dir,address,"bob");
+  await assert.rejects(replaced(),/403/);
+  await assert.rejects(aliceCode(null),/403/);
+  const alice=await aliceCode(),bob=await bobCode();
+  await assert.rejects(aliceCode(),/403/);
+  const a=await libraries(alice),b=await libraries(bob);
+  assert.deepEqual(a.user,{id:"alice",name:"小明"});
+  assert.deepEqual(b.user,{id:"bob",name:"小红"});
+  for(const account of [a,b])assert.deepEqual(account.libraries.map(l=>[l.id,l.kind]),[["personal","private"]]);
+  for(const client of [alice,bob]){
+    await assert.rejects(client.read(file),/404/);
+    assert.deepEqual(await client.search("机主"),[]);
+    const tasks=JSON.parse((await client.request("GET","/v1/tasks")).data);
+    assert.ok(tasks.storageOnly&&!tasks.model&&!tasks.jobs.length);
+    await assert.rejects(client.request("POST","/v1/tasks",JSON.stringify({action:"resume"})),/403/);
+  }
+  assert.ok(jobs.report().paused);
+  assert.equal(jobs.report().jobs.length,1);
+  const before=await revision(bob);
+  await alice.request("PUT",file,"小明私有",create);
+  assert.equal(await revision(bob),before);
+  await bob.request("PUT",file,"小红私有",create);
+  assert.equal((await scoped(alice,"personal").request("GET",file)).data.toString(),"小明私有");
+  assert.equal((await bob.read(file)).raw,"小红私有");
+  assert.equal((await owner.read(file)).raw,raw);
+  for(const other of ["owner","alice","missing"])await assert.rejects(scoped(bob,other).request("GET",file),/403/);
+  const alice2=await invitation(dir,address,"alice")();
+  assert.equal((await alice2.read(file)).raw,"小明私有");
+  const pending=invitation(dir,address,"alice");
+  admin(dir,"revoke-user","alice");
+  for(const client of [alice,alice2])await assert.rejects(libraries(client),/401/);
+  await assert.rejects(pending(),/403/);
+  assert.equal((await bob.read(file)).raw,"小红私有");
+  const rejoined=await invitation(dir,address,"alice")();
+  assert.equal((await rejoined.read(file)).raw,"小明私有");
+});
+
+test("Only named members see shared documents, attachments, research, history and sync state",{skip},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-shared-"));
+  init(dir);
+  const {address,server}=await start(dir,true);
+  t.after(async()=>{if(server.listening)await stop(server);fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=await pair(dir,address);
+  admin(dir,"add-user","alice","小明");
+  admin(dir,"add-user","bob","小红");
+  const alice=await invitation(dir,address,"alice")(),bob=await invitation(dir,address,"bob")();
+  const readOnly=await invitation(dir,address,"bob","--readonly")();
+  const team=admin(dir,"add-library","课题协作");
+  assert.match(team,/^s_[a-zA-Z0-9_-]+$/);
+  admin(dir,"grant",team,"alice");
+  const write=scoped(alice,team),peer=scoped(bob,team),viewer=scoped(readOnly,team);
+  assert.deepEqual((await libraries(alice)).libraries.find(l=>l.id===team),{id:team,name:"课题协作",kind:"shared"});
+  for(const client of [owner,bob]){
+    assert.ok(!(await libraries(client)).libraries.some(l=>l.id===team));
+    await assert.rejects(revision(scoped(client,team)),/403/);
+  }
+  const file="report.md",raw="共享实验资料",op="same-operation-0000000001",headers={...create,"X-Magpie-Operation":op};
+  const receipt="/v1/operations/"+op;
+  const image="attachments/"+digest(png)+".png";
+  const archive=history+digest(file)+"/"+Date.now()+"-"+"b".repeat(32)+"-"+digest(raw)+".md";
+  const schema=research+"schema.md",rules=md("课题规则",{format:1,topics:[],assign:{}});
+  const privateMark=await revision(alice),sharedMark=await revision(write);
+  await write.request("PUT",file,raw,headers);
+  for(const folder of ["attachments/",history,history+digest(file)+"/",research])await write.request("MKCOL",folder,"",create);
+  await write.request("PUT",image,png,create);
+  await write.request("PUT",archive,raw,create);
+  await write.request("PUT",schema,rules,create);
+  assert.equal(await revision(alice),privateMark);
+  assert.notEqual(await revision(write),sharedMark);
+  for(const p of [file,image,archive,schema,receipt])await assert.rejects(alice.request("GET",p),/404/);
+  assert.deepEqual(await alice.search("共享实验"),[]);
+  assert.deepEqual(JSON.parse((await alice.request("GET","/v1/changes?after=-1")).data).changes,{});
+  await alice.request("PUT",file,"小明私有",headers);
+  assert.equal(JSON.parse((await alice.request("GET",receipt)).data).version,digest("小明私有"));
+  const search=JSON.stringify({term:"共享实验"});
+  const forbidden=async()=>{
+    for(const p of [file,image,archive,schema,receipt,"/v1/sync-revision","/v1/changes?after=-1","/v1/tasks"])
+      await assert.rejects(peer.request("GET",p),/403/);
+    await assert.rejects(peer.request("POST","/v1/search",search),/403/);
+    await assert.rejects(peer.request("PROPFIND","","",{Depth:"1"}),/403/);
+    await assert.rejects(peer.request("PUT","peer.md","test",create),/403/);
+  };
+  await forbidden();
+  admin(dir,"grant",team,"bob");
+  // 桌面同时在登录名和请求头中指定共享库。缺失或不一致时不可退回个人库。
+  const auth={Authorization:"Basic "+Buffer.from(bob.device.id+"~"+team+":"+bob.device.token).toString("base64")};
+  await assert.rejects(bob.request("GET",file,"",auth),/403/);
+  await assert.rejects(scoped(bob,"personal").request("GET",file,"",auth),/403/);
+  assert.equal((await peer.request("GET",file,"",auth)).data.toString(),raw);
+  const desktop=bob.forLibrary(team);
+  assert.equal((await desktop.read(file)).raw,raw);
+  assert.equal(await revision(write),await revision(peer));
+  assert.equal((await peer.request("GET",file)).data.toString(),raw);
+  assert.equal((await peer.request("GET",archive)).data.toString(),raw);
+  assert.equal((await peer.request("GET",schema)).data.toString(),rules);
+  assert.deepEqual((await viewer.request("GET",image)).data,png);
+  assert.equal(JSON.parse((await peer.request("GET",receipt)).data).version,digest(raw));
+  assert.equal(JSON.parse((await peer.request("POST","/v1/search",search)).data)[0].path,file);
+  assert.equal(JSON.parse((await peer.request("GET","/v1/changes?after=-1")).data).changes[file],digest(raw));
+  await assert.rejects(viewer.request("PUT","peer.md","test",create),/403/);
+  await peer.request("PUT","peer.md","协作补充",create);
+  assert.equal((await write.request("GET","peer.md")).data.toString(),"协作补充");
+  admin(dir,"remove",team,"bob");
+  await forbidden();
+  await assert.rejects(desktop.read(file),/403/);
+  await assert.rejects(viewer.request("GET",file),/403/);
+  assert.ok(!(await libraries(bob)).libraries.some(l=>l.id===team));
+  assert.equal((await write.request("GET",file)).data.toString(),raw);
+  await assert.rejects(bob.read(file),/404/);
 });

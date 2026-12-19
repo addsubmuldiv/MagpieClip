@@ -9,6 +9,9 @@ type Preferences = {
   local: string | null;
   address: string;
   user: string;
+  account: string;
+  library: string;
+  library_name: string;
   sync_minutes: number;
   scheduled_only: boolean;
   sync_research: boolean;
@@ -30,12 +33,68 @@ const size = (n: number) => n < 1024 ? n + " B" :
 function paired(user: string) { return /^mc1_[\w-]{32}$/.test(user); }
 function pairingAddress(value: string) {
   try {
-    if (!value.startsWith("mc1.") || value.length > 4096) return "";
+    if (!/^mc[12]\./.test(value) || value.length > 4096) return "";
     const ticket = JSON.parse(atob(value.slice(4).replaceAll("-", "+").replaceAll("_", "/")));
     const url = new URL(ticket.address);
     return url.protocol === "https:" && !url.username && !url.password && url.pathname === "/library/" &&
       !url.search && !url.hash ? url.href : "";
   } catch { return ""; }
+}
+type Library = { id:string; name:string; kind:"private"|"shared" };
+type Membership = { user:{id:string;name:string}; libraries:Library[] };
+const personal:Library = { id:"personal",name:"个人知识库",kind:"private" };
+
+// 只展示当前设备获准使用的库。即使原共享库被移除，也能选回个人库。
+function LibraryChoice({saved,prefs,onSelect}:{
+  saved:StorageInfo; prefs:Preferences; onSelect:(library:Library)=>void;
+}){
+  const [list,setList]=useState<Membership|null>();
+  const [refresh,setRefresh]=useState(0);
+  const [loading,setLoading]=useState(true);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    let cancelled=false;
+    setLoading(true);
+    invoke<Membership|null>("service_libraries",{identity:saved.identity}).then(data=>{
+      if(cancelled)return;
+      setList(data);
+      setFailed(false);
+    }).catch(()=>{
+      if(!cancelled)setFailed(true);
+    }).finally(()=>{if(!cancelled)setLoading(false);});
+    return ()=>{cancelled=true;};
+  },[saved.identity,refresh]);
+  // 旧版单库服务返回 null。
+  if(list===null && saved.prefs.library===personal.id)return null;
+  const libraries=list?.libraries??[personal];
+  const missing=!libraries.some(l=>l.id===prefs.library);
+  const denied=!!list&&!failed&&!list.libraries.some(l=>l.id===saved.prefs.library);
+  return <>
+    <div className="row-between sep">
+      <div>
+        <div className="row-title">知识库</div>
+        {list&&<div className="row-sub">当前用户 · {list.user.name}</div>}
+      </div>
+      <button type="button" className="btn sm" disabled={loading}
+        onClick={()=>setRefresh(n=>n+1)}>{loading?"正在读取…":"刷新列表"}</button>
+    </div>
+    <label className="row-between">
+      <span className="row-title">使用的库</span>
+      <select className="model-choice" aria-label="使用的库" value={prefs.library}
+        onChange={e=>{
+          const lib=libraries.find(l=>l.id===e.target.value);
+          if(lib)onSelect(lib);
+        }}>
+        {missing&&<option disabled value={prefs.library}>{prefs.library_name || "共享库"}</option>}
+        {libraries.map(l=><option key={l.id} value={l.id}>{l.kind==="shared"?"共享 · ":"私有 · "}{l.name}</option>)}
+      </select>
+    </label>
+    {failed?<div className="row-sub warn" role="status">暂时无法更新列表，请检查 NAS 连接后刷新。</div>:
+      (denied||list&&missing)&&<div className="row-sub warn" role="status">已无法访问原共享库，请切换到个人库或联系管理员。</div>}
+    <div className="row-sub">{prefs.library===personal.id
+      ?"个人库仅供自己使用。管理员添加你后，刷新列表即可选择共享库。"
+      :"共享库的成员可以查看和修改库内资料。"}保存后只同步当前库，不会搬移其他库的资料。</div>
+  </>;
 }
 const taskText = { pending:"排队中", running:"分析中", budget:"已达每日限额", failed:"请求失败",
   uncertain:"费用待核对，重试可能再次计费", cancelled:"已取消", done:"已完成" };
@@ -61,7 +120,7 @@ function ServerTasks({identity}: {identity:string}) {
   </div>;
   return <div className="card">
     <div className="row-between">
-      <span className="row-title">共享库后台任务</span>
+      <span className="row-title">知识库后台任务</span>
       <button type="button" className="btn sm" disabled={busy} onClick={()=>void run()}>刷新</button>
     </div>
     {message && <p role="alert" className="row-sub bad">{message}</p>}
@@ -97,6 +156,7 @@ export default function StoragePage() {
     setError("");
     try {
       const info = await invoke<StorageInfo>("storage_info");
+      info.prefs.library ||= personal.id;
       setSaved(info);
       setPrefs(info.prefs);
       setService(paired(info.prefs.user));
@@ -117,7 +177,15 @@ export default function StoragePage() {
   const dual = prefs.mode.endsWith("First");
   const remote = prefs.mode !== "local";
   const pairing = remote && service && !paired(prefs.user);
-  const same = saved.prefs.address === prefs.address.trim() && saved.prefs.user === prefs.user.trim();
+  const sameDevice = saved.prefs.address === prefs.address.trim() && saved.prefs.user === prefs.user.trim();
+  const same = sameDevice && saved.prefs.library===prefs.library;
+  const changingLibrary = sameDevice && !same;
+  const shared = prefs.library!==personal.id;
+  const managed = shared || (pairing ? password.startsWith("mc2.") : !!prefs.account && prefs.account!=="owner");
+  const replacing = !sameDevice && (paired(saved.prefs.user) || (service && !!saved.prefs.address));
+  const folderLabel = changingLibrary ? (shared?"保存后使用该共享库的独立文件夹":"保存后恢复个人库的文件夹") :
+    managed ? (pairing?"保存后为此用户创建独立文件夹":saved.local) :
+    prefs.local || (replacing?"请为新连接选择文件夹":saved.local);
   const cached = !!saved.cachedAt || saved.prefs.offline_cache;
   const patch = (changes: Partial<Preferences>) => {
     setNotice("");
@@ -143,10 +211,12 @@ export default function StoragePage() {
         await invoke("clear_offline_cache", { identity: saved.identity });
       } else {
         if (pairing && !pairingAddress(password)) throw Error("请粘贴 NAS 生成的完整配对码。");
+        if (dual && replacing && !managed && !prefs.local) throw Error("请为新连接选择本地文件夹。");
         await invoke("configure_storage", {
           prefs: {
             ...prefs, address: pairing ? pairingAddress(password) : prefs.address.trim(),
             user: pairing ? "@pair" : prefs.user.trim(),
+            local: managed || changingLibrary ? null : prefs.local,
             offline_cache: prefs.mode === "nas" && prefs.offline_cache,
             sync_minutes: dual ? prefs.sync_minutes : 0,
           },
@@ -170,7 +240,13 @@ export default function StoragePage() {
         <div className="card">
           <label className="row-between">
             <span className="row-title">保存顺序</span>
-            <select className="model-choice" value={prefs.mode} onChange={e => patch({ mode: e.target.value as Mode })}>
+            <select className="model-choice" value={prefs.mode} onChange={e => {
+              const mode=e.target.value as Mode;
+              if(mode==="local" && (shared||replacing)){
+                setPassword("");setService(paired(saved.prefs.user));
+                patch({...saved.prefs,mode,library:personal.id,library_name:personal.name});
+              }else patch({mode});
+            }}>
               <option value="local">仅本地</option>
               <option value="nas">仅 NAS</option>
               <option value="localFirst">本地优先，失败时保存到 NAS</option>
@@ -178,8 +254,8 @@ export default function StoragePage() {
             </select>
           </label>
           {prefs.mode !== "nas" && <div className="row-between sep">
-            <div><div className="row-title">本地文件夹</div><div className="row-sub">{prefs.local || saved.local}</div></div>
-            <button type="button" className="btn sm" onClick={pick}>选择文件夹</button>
+            <div><div className="row-title">本地文件夹</div><div className="row-sub">{folderLabel}</div></div>
+            {!managed&&!changingLibrary&&<button type="button" className="btn sm" onClick={pick}>选择文件夹</button>}
           </div>}
           <div className="row-sub">新摘录按此顺序保存。已打开的摘录窗口沿用原来的位置。</div>
         </div>
@@ -188,8 +264,9 @@ export default function StoragePage() {
             <select className="model-choice" value={service?"service":"webdav"} onChange={e=>{
               const useService=e.target.value==="service";
               setPassword("");setService(useService);
-              patch(useService===paired(saved.prefs.user)?{address:saved.prefs.address,user:saved.prefs.user,sync_research:saved.prefs.sync_research}:
-                {address:"",user:"",offline_cache:false,sync_minutes:0,sync_research:useService});
+              patch(useService===paired(saved.prefs.user)?{...saved.prefs,mode:prefs.mode}:
+                {address:"",user:"",account:"",library:personal.id,library_name:personal.name,
+                  local:saved.prefs.address?null:prefs.local,offline_cache:false,sync_minutes:0,sync_research:useService});
             }}>
               <option value="webdav">WebDAV 文件夹</option>
               <option value="service">MagpieClip 知识服务</option>
@@ -203,9 +280,15 @@ export default function StoragePage() {
             <div className="row-sub">{pairingAddress(password)||"配对码 5 分钟内有效。请核对地址，只使用自己 NAS 上生成的配对码。"}</div>
           </> : <div className="row-between sep">
             <div className="row-sub">{prefs.address} · 已配对</div>
-            <button type="button" className="btn sm" onClick={()=>{setPassword("");patch({address:"",user:"",offline_cache:false,sync_minutes:0});}}>重新配对</button>
+            <button type="button" className="btn sm" onClick={()=>{setPassword("");patch({address:"",user:"",account:"",library:personal.id,library_name:personal.name,local:null,offline_cache:false,sync_minutes:0});}}>重新配对</button>
           </div>)}
           {service && <div className="row-sub">配对信息由系统保管。首次同步前，请确认本地文件夹和同步范围。</div>}
+          {service && sameDevice && !pairing &&
+            <LibraryChoice key={saved.identity} saved={saved} prefs={prefs} onSelect={l=>{
+              const original=l.id===saved.prefs.library;
+              patch({library:l.id,library_name:l.name,local:original?saved.prefs.local:null,
+                offline_cache:original&&saved.prefs.offline_cache});
+            }}/>}
         </div>}
         {remote && service && same && !pairing && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
         {remote && !service && <div className="card nas-fields">
