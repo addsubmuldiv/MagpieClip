@@ -16,4 +16,11 @@
 .progressLine small{color:var(--sec);font-size:12px}
 .progressLine span{white-space:normal;overflow-wrap:anywhere}
 .progressLine:hover span{color:var(--accent)}
+.digestBody .progressCard :is(del,ins){display:block;margin:8px 0;line-height:1.6}
+.digestBody ins{color:var(--accent);text-decoration:none}
+.digestBody del{color:var(--sec)}
+.digestBody pre{white-space:pre-wrap;font:inherit;line-height:1.65}
+.digestBody li,.digestBody blockquote{line-height:1.65;margin:6px 0}
+.digestBody blockquote{padding-left:12px;border-left:2px solid var(--line);color:var(--sec)}
+.digestBody .progressCard label{margin:4px 0}
 @media(max-width:900px){.progressLine{grid-template-columns:1fr;gap:4px}}

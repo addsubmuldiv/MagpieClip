@@ -149,5 +149,5 @@ export function progressView({visit,openTopic,notify,refresh,storage}){
     feed=data;show=open;
     return changed;
   }
-  return {today,overview,context,start,remember,update};
+  return {today,overview,context,start,remember,update,showStudy:(r,h)=>show({r,h})};
 }

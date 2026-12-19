@@ -54,7 +54,7 @@ async function search(query,channels,token){
   }finally{requests.delete(token);}
 }
 
-function resultCard(row){
+export function resultCard(row){
   const card=el("article",null,"onlineItem");
   const url=allowedUrl(row.url);
   if(url)card.append(button(row.title,()=>invoke("open_url",{url})));
@@ -69,7 +69,7 @@ function summary(run){
   return el("p",date(run.time)+" · "+names(run.sources)+" · "+run.rows.length+" 条。"+extra+
     "未覆盖付费全文和未公开资料。"+(run.errors.length?"\n"+run.errors.join("\n"):""));
 }
-function comparePanel(query,rows){
+export function comparePanel(query,rows){
   const d=el("dialog",null,"onlineStudy");
   const content=el("div",null,"onlineScroll"),table=el("table");
   d.append(button("关闭",()=>d.close()),el("h2","对照已有工作"),el("p","问题　"+query),

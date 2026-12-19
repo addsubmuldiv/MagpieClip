@@ -12,7 +12,7 @@ body.research-open #navScroll>:not(#researchTopics) .active small,body.research-
 .researchWorkspace header .link{flex:none}
 .researchWorkspace .wikiPage{border-top:none;padding-top:0}
 .researchWorkspace .topicName{min-width:0;text-align:left}
-.topicTabs{display:flex;gap:clamp(8px,2vw,24px);border-bottom:1px solid var(--line);margin:12px 0 20px}
+.topicTabs{display:flex;flex-wrap:wrap;gap:0 clamp(8px,2vw,24px);border-bottom:1px solid var(--line);margin:12px 0 20px}
 .topicTabs button{color:var(--sec);border-radius:0;padding:9px 2px;border-bottom:2px solid transparent}
 .topicTabs button[aria-pressed=true]{color:var(--accent);border-bottom-color:currentColor;font-weight:600}
 .topicDay{color:var(--sec);font-size:13px;margin:20px 0 6px}

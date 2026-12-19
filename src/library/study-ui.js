@@ -2,6 +2,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {inspectLibrary,repairRules} from "./study-log.js";
 import {uid} from "./research-store.js";
 import {evidence} from "./research-engine.js";
+import {priorWork} from "./research-digest.js";
 
 const fields={
   input:"实验输入",env:"环境与版本",baseline:"对比基线",variables:"控制变量",
@@ -56,11 +57,27 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
   }
   function evidencePicker(r,h){
     const box=dialog("补充证据"),query=el("input"),select=el("select"),kind=el("select"),quote=el("textarea");
+    const saved=priorWork(r.feed.data.online,h.topics).filter(row=>!h.evidence?.some(e=>e.url===row.url));
+    const type=el("select"),source=el("div");
+    type.setAttribute("aria-label","资料类型");
+    type.add(new Option("知识库摘录","notes"));type.add(new Option("已保存的论文与已有工作","work"));
+    const paper=()=>type.value==="work"?saved[+select.value]:null;
     query.placeholder="搜索同一位置的资料";
     select.setAttribute("aria-label","证据出处");kind.setAttribute("aria-label","证据立场");
     for(const k of ["支持","反对","待判断"])kind.append(new Option(k,k));
     quote.rows=4;quote.placeholder="从资料复制一段原文";
     const save=button("保存证据",async()=>{
+      const row=paper();
+      if(row){
+        save.disabled=true;
+        const {title,url,excerpt}=row;
+        const ok=await update(r,h,item=>{
+          if(item.evidence?.some(e=>e.url===url))throw Error("这份资料已收录。");
+          (item.evidence??=[]).push({id:uid(),title,url,excerpt,kind:kind.value,updated:Date.now()});
+        },"添加"+kind.value+"证据「"+title+"」");
+        if(ok)box.close();else error.textContent="资料可能已更新，请核对后再试。";
+        save.disabled=false;return;
+      }
       const n=r.data.docs.find(n=>n.id===select.value),text=quote.value.trim();
       if(!text||!n?.body.includes(text)){error.textContent="请引用所选资料中的原文。";return;}
       save.disabled=true;
@@ -70,17 +87,26 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
     },"primary");
     const error=el("p",null,"danger");
     select.onchange=()=>{
+      const row=paper();
+      source.replaceChildren();quote.readOnly=!!row;error.textContent="";
+      if(row){
+        urlLink(source,row.url);quote.value=row.excerpt||"只有标题，请先打开来源核对。";
+        save.disabled=false;return;
+      }
       const n=r.data.docs.find(n=>n.id===select.value);
       quote.value=n?evidence(n):"";save.disabled=!n;
     };
     query.oninput=()=>{
       select.replaceChildren();
-      for(const n of r.data.docs.filter(n=>n.body.trim()&&n.search.includes(query.value.toLowerCase())).slice(0,80))
+      if(type.value==="work")saved.forEach((row,i)=>select.add(new Option(row.title,String(i))));
+      else for(const n of r.data.docs.filter(n=>n.body.trim()&&n.search.includes(query.value.toLowerCase())).slice(0,80))
         select.append(new Option(n.title,n.id));
       select.onchange();
     };
+    type.onchange=()=>{query.hidden=type.value==="work";kind.value="待判断";query.oninput();};
     quote.maxLength=1200;
-    box.append(query,select,quote,kind,error,save);
+    if(saved.length)box.append(type);
+    box.append(query,select,source,quote,kind,error,save);
     query.oninput();
   }
   function drawStudy(card,r,h){
@@ -94,7 +120,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
       if(item.excerpt)block.append(el("p",item.excerpt));
       urlLink(block,item.url);
       for(const kind of ["支持","反对","待判断"])if(kind!==item.kind)
-        block.append(button("改为"+kind,()=>update(r,h,current=>{current.evidence.find(e=>e.id===item.id).kind=kind;},
+        block.append(button("改为"+kind,()=>update(r,h,current=>{Object.assign(current.evidence.find(e=>e.id===item.id),{kind,updated:Date.now()});},
           "「"+item.title+"」从"+item.kind+"改为"+kind)));
       card.append(block);
     }

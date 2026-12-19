@@ -21,7 +21,7 @@ function check(label,value=false){
   input.type="checkbox";input.checked=value;
   l.append(input,label);return {l,input};
 }
-function sourceLink(n,doc,ref,visit,index){
+export function sourceLink(n,doc,ref,visit,index){
   const line=el("div",null,"researchBar");
   if(index)line.append(el("small","["+index+"]"));
   const title=doc?.title||ref.title||"原资料";
@@ -66,7 +66,7 @@ export function connections(parent,r,topic,visit,showTopic){
   kind.onchange=draw;draw();
 }
 
-function download(claim,stale){
+export function download(claim,stale){
   const blob=new Blob([reportMarkdown(claim,stale)],{type:"text/markdown;charset=utf-8"});
   const link=el("a");
   link.download="MagpieClip-"+claim.id+".md";link.href=URL.createObjectURL(blob);
@@ -379,6 +379,7 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
     launchQuestion(task,live,restore);
   }
   changeScope();
+  if(initial?.planSources)restored=initial.planSources;
   if(initial?.turns?.length){
     turns=initial.turns;
     follow.append(el("small","追问「"+turns.at(-1).title.slice(0,55)+"」 · 确认后会附带最近 "+turns.length+" 轮问答"),

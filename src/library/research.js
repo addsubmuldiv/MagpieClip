@@ -1,5 +1,6 @@
 import {resultScopes} from "./research-query.js";
 import {progressView} from "./progress-view.js";
+import {digestView} from "./digest-view.js";
 import {loadResearch,uid} from "./research-store.js";
 import {replicaPair,visibleTopics} from "./research-replicas.js";
 import {classify,evidence,mergeTopics,related,suggestTopics,sourceGroups,sourceCount} from "./research-engine.js";
@@ -358,7 +359,8 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     if(r.data&&!["today","log.md","ask"].includes(page)&&!Object.hasOwn(r.data.pages,page))page="home";
     const source=preserve?hub?.source:null;
     const content=el("div",null,"researchContent");
-    hub={root:r,page,tab,content,source,question:preserve?hub?.question:question};
+    hub={root:r,page,tab,content,source,question:preserve?hub?.question:question,
+      days:preserve?hub?.days??30:30};
     document.body.classList.add("research-open");
     workspace.hidden=false;workspace.replaceChildren(content);
     drawSide();
@@ -430,7 +432,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     content.append(title);
     if(r.busy||r.error)content.append(el("small",r.error||r.status,r.error?"danger":""));
     const tabs=el("div",null,"topicTabs");
-    for(const name of ["概览","相关资料","研究线索","关系图","问答与报告","时间线","Wiki"]){
+    for(const name of ["概览","相关资料","研究线索","关系图","问答与报告","进展报告","时间线","Wiki"]){
       const b=action(name+(name==="相关资料"?" · "+sourceCount(members):""),()=>center(r,topicFile(t),name));
       b.setAttribute("aria-pressed",String(tab===name));
       tabs.append(b);
@@ -442,11 +444,26 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       if(!r.feed&&!r.error)content.append(el("small",r.feedError||"正在读取研究进展…"));
       return progress.overview(content,r,t);
     }
-    if(tab==="关系图"||tab==="问答与报告"){
+    if(tab==="关系图"||tab==="问答与报告"||tab==="进展报告"){
       if(!r.feed&&!r.feedError&&!r.error){
         content.append(el("p","正在读取假设与实验…"));return;
       }
       if(r.feedError)content.append(el("p","假设与实验暂不可用，请刷新重试。","danger"));
+    }
+    if(tab==="进展报告"){
+      if(r.feed&&!r.error)hub.refreshDigest=digestView(content,r,t,{
+        visit,save:editable?save:null,onHypothesis:editable?onHypothesis:null,
+        showStudy:progress.showStudy,days:hub.days,setDays:days=>{hub.days=days;},
+        explore:({n,links,question,citations})=>{
+          const results=resultScopes([n,...links.map(link=>link.note)]).get(r.key);
+          if(!results?.length)return notify("原文已变化，请重新选择。");
+          center(r,"ask","概览",false,{
+            question:question.slice(0,380)+" 请逐项核对各课题的条件、反例和替代解释，给出可推翻判断的对照实验。",
+            selection:{mode:"results",results,checked:true},planSources:citations
+          });
+        }
+      });
+      return;
     }
     if(tab==="关系图")return connections(content,r,t,visit,other=>center(r,topicFile(other),"关系图"));
     if(tab==="问答与报告"){
@@ -728,13 +745,14 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     load,close,save,ask,
     start(){if(roots.size&&progress.start())today();},
     progress(data,open){
+      hub?.refreshDigest?.();
       if(!progress.update(data,open))return;
       if(hub?.page==="today"||hub?.page.startsWith("topics/")&&hub.tab==="概览")
         center(hub.root,hub.page,hub.tab,true);
     },
     list:()=>[...roots.values()],
     updateFeed(r){
-      if(hub?.page==="today"||hub?.root===r&&hub.page.startsWith("topics/")&&["概览","关系图","问答与报告"].includes(hub.tab))
+      if(hub?.page==="today"||hub?.root===r&&hub.page.startsWith("topics/")&&["概览","关系图","问答与报告","进展报告"].includes(hub.tab))
         center(hub.root,hub.page,hub.tab,true);
     },
     activate:name=>visit({name}),

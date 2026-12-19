@@ -68,9 +68,9 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
       return false;
     }
   }
-  async function editHypothesis(r,h,origin){
+  async function editHypothesis(r,h,origin,finish=false){
     const existing=r.feed.data.hypotheses.find(i=>i.id===h.id);
-    const box=dialog(existing?"编辑已有假设":"研究假设"),message=el("p",null,"danger");
+    const box=dialog(finish?"记录结论":existing?"编辑已有假设":"研究假设"),message=el("p",null,"danger");
     const form=el("form");
     box.append(form);
     function field(label,value,required=false){
@@ -88,7 +88,12 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     const status=el("select");
     status.setAttribute("aria-label","假设状态");
     for(const key of stages)status.append(new Option(key,key));
-    status.value=h.status;form.append(status);
+    status.value=finish?"已记录结果":h.status;form.append(status);
+    if(finish){
+      for(const run of h.experiments||[])form.append(el("p",run.title+" · "+(run.result||"尚无结果")+
+        (run.comparable?"":" · 不可比较，"+(run.reason||"请核对条件"))));
+      for(const e of h.evidence||[])form.append(el("small",e.kind+" · "+e.title));
+    }
     const result=field("结果或搁置原因",h.result);
     const restart=field("搁置后，同课题出现这些词时提醒我（逗号分隔）",h.restart);
     const mute=el("label","不再提醒重启这项研究"),silenced=el("input");
@@ -102,7 +107,8 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     const save=el("button","保存假设","primary");
     save.type="submit";
     const footer=el("footer");
-    footer.append(message,save);form.append(footer);text.focus();
+    footer.append(message,save);form.append(footer);
+    if(finish)result.focus();else text.focus();
     form.onsubmit=async event=>{
       event.preventDefault();
       if(!text.value.trim()){text.focus();return;}
@@ -306,6 +312,8 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
         if(h.result)card.append(el("p",h.result));
         drawSources(card,r,h.sources,visit);
         study.drawStudy(card,r,h);
+        if(h.status==="待验证")card.append(button("记录结论",()=>editHypothesis(r,h,null,true),"primary"));
+        if(h.status==="已记录结果")card.append(button("重新验证",()=>editHypothesis(r,{...h,status:"待验证",result:""})));
         card.append(button("编辑假设",()=>editHypothesis(r,h)));body.append(card);
       }
     }else{
