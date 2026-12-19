@@ -90,14 +90,14 @@ impl Store {
         save(&self.file("state"), &m).map_err(|_| "无法保存知识库状态，请检查本机可用空间")?;
         Ok(m)
     }
-    pub(super) fn record(&self, result: &Result<sync::Report, String>) -> Result<(), String> {
-        self.update(|m| {
+    pub(super) fn record(&self, result: &Result<sync::Report, String>) -> Result<Option<i64>, String> {
+        let saved = self.update(|m| {
             if matches!(result, Ok(r) if r.conflicts.is_empty() && r.skipped.is_empty()) {
                 m.last_sync = Some(chrono::Utc::now().timestamp_millis());
             }
             m.report = Some(result.clone());
         })?;
-        Ok(())
+        Ok(saved.last_sync)
     }
     pub(super) fn resolved(&self, path: &str) -> Result<(), String> {
         self.update(|m| {

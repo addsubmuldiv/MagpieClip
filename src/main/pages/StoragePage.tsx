@@ -10,6 +10,7 @@ type Preferences = {
   address: string;
   user: string;
   sync_minutes: number;
+  scheduled_only: boolean;
   sync_research: boolean;
   offline_cache: boolean;
 };
@@ -226,7 +227,16 @@ export default function StoragePage() {
               {[0,5,15,60,360].map((n,i) => <option key={n} value={n}>{["仅手动","每 5 分钟","每 15 分钟","每小时","每 6 小时"][i]}</option>)}
             </select>
           </label>
-          <div className="row-sub">两个文件夹中的摘录会互相复制。请使用专用目录，遇到冲突会保留双方内容。</div>
+          <div className="row-sub">{prefs.sync_minutes===0?"仅在点击「立即同步」时交换两边的摘录和图片。":"应用运行时按此间隔核对两边的摘录和图片。"}请使用专用目录。</div>
+          {prefs.sync_minutes>0 && <>
+            <label className="row-between sep"><span className="row-title">有变化时自动同步</span>
+              <span className="switch"><input type="checkbox" checked={!prefs.scheduled_only}
+                onChange={e=>patch({scheduled_only:!e.target.checked})}/><span className="knob"/></span>
+            </label>
+            <div className="row-sub">{service
+              ?"保存后自动同步，每 5 秒检查一次其他设备的变化。旧版 NAS 服务按上面的间隔检查。"
+              :"保存后自动同步。其他设备的变化按上面的间隔检查。"}</div>
+          </>}
           <label className="row-between sep"><span className="row-title">同步研究数据</span>
             <span className="switch"><input type="checkbox" aria-label="同步研究数据" checked={prefs.sync_research} onChange={e=>patch({sync_research:e.target.checked})}/><span className="knob"/></span>
           </label>

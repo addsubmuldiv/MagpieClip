@@ -19,7 +19,8 @@ export const research = ".magpieclip-research/";
 export const history = ".magpieclip-history/";
 const revision = /^\.magpieclip-history\/[a-f0-9]{64}\/[1-9]\d{0,18}-[a-f0-9]{32}-([a-f0-9]{64})\.md$/;
 export const attachment = /^attachments\/([a-f0-9]{64})\.(png|jpg)$/;
-export const note = p => /\.md$/i.test(p) && !p.split("/").some(s=>/^[.@]/.test(s)||s==="#recycle");
+const visible = p => !p.split("/").some(s=>/^[.@]/.test(s)||s==="#recycle");
+export const note = p => /\.md$/i.test(p) && visible(p);
 export function valid(p) {
   if(p.startsWith(".magpieclip-history"))
     return /^\.magpieclip-history(?:\/[a-f0-9]{64})?$/.test(p)||revision.test(p);
@@ -48,6 +49,12 @@ export function init(dir,{storageOnly=true}={}) {
   const file=name=>path.join(priv,name);
   const save=(name,data)=>atomic(file(name),JSON.stringify(data));
   const read=(name,otherwise)=>readJSON(file(name),otherwise);
+  // 每次启动都换一个标记。轮询只读内存，不遍历目录。生成页、快照和历史不参与双向同步。
+  let syncRevision=random();
+  function changed(p,folder=false){
+    if(folder?visible(p):note(p)||attachment.test(p)||p===research+"schema.md"||p===research+"feed.md")
+      syncRevision=random();
+  }
   // 所有用户路径都从库根逐段解析。拒绝软链、硬链、特殊文件和保留目录。
   function target(rel) {
     if(!rel)return root;
@@ -82,6 +89,7 @@ export function init(dir,{storageOnly=true}={}) {
     const f=target(research+p);
     fs.mkdirSync(path.dirname(f),{recursive:true});
     atomic(f,data);
+    changed(research+p);
   }
   if(!storageOnly&&!fs.existsSync(target(research+"schema.md"))&&!fs.existsSync(target(research+"state.md")))
     page("schema.md",md("课题规则",{format:1,topics:[],assign:{}}));
@@ -122,7 +130,7 @@ export function init(dir,{storageOnly=true}={}) {
     stamps=next;
     return Object.fromEntries([...next].map(([p,row])=>[p,row.hash]));
   }
-  return {root,priv,file,save,read,bytes,files,target,io,rebuild,manifest,storageOnly};
+  return {root,priv,file,save,read,bytes,files,target,io,rebuild,manifest,storageOnly,changed,syncRevision:()=>syncRevision};
 }
 
 export function validatePage(rel,text,storageOnly){

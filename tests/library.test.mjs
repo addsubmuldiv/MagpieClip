@@ -1,6 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parse, patchNote, groupReplicas} from "../src/library/notes.js";
+import {backgroundRefresh} from "../src/library/background-refresh.js";
+
+test("background changes coalesce and wait for edits opened before or during a slow read",async()=>{
+  const queue=[],displayed=[];
+  let editing=true,reads=0;
+  const refresh=backgroundRefresh(()=>editing,async canApply=>{
+    const snapshot=++reads;
+    if(snapshot===1)editing=true;
+    if(canApply())displayed.push(snapshot);
+  },fn=>queue.push(fn));
+  refresh();refresh();
+  await queue.shift()();
+  assert.equal(reads,0);
+  editing=false;
+  await queue.shift()();
+  assert.deepEqual(displayed,[]);
+  editing=false;
+  await queue.shift()();
+  assert.deepEqual(displayed,[2]);
+  assert.equal(queue.length,0);
+});
+
+test("changes arriving while a background read is in flight are picked up once more",async()=>{
+  const queue=[];
+  let reads=0;
+  const refresh=backgroundRefresh(()=>false,async canApply=>{
+    if(++reads===1){refresh();refresh();}
+    assert.ok(canApply());
+  },fn=>queue.push(fn));
+  refresh();
+  await queue.shift()();
+  await queue.shift()();
+  assert.equal(reads,2);
+  assert.equal(queue.length,0);
+});
 
 for (const nl of ["\n", "\r\n"]) {
   test("editing an excerpt preserves other fields, indentation and " + (nl.length === 2 ? "CRLF" : "LF"), () => {

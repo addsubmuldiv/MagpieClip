@@ -74,6 +74,7 @@ function put(store,jobs,p,data,headers){
     if(exists&&digest(store.bytes(p))===prior.version)return 204;
     fail(409);
   }
+  let modified=true;
   if(exists){
     const previous=store.bytes(p);
     if(headers["if-match"]!==tag(previous)){
@@ -81,9 +82,11 @@ function put(store,jobs,p,data,headers){
       fail(412);
     }
     if(p.startsWith(research+"originals/")||p.startsWith(history))fail(403);
+    modified=!previous.equals(data);
   }else if(headers["if-none-match"]!=="*")fail(412);
   if(!fs.existsSync(path.dirname(f)))fail(409);
   atomic(f,data);
+  if(modified)store.changed(p);
   if(!store.storageOnly&&note(p)&&headers["x-magpie-research"]==="yes")
     jobs.schedule(p,digest(data),headers["x-magpie-cross"]==="yes");
   if(receipt)store.save(receipt,{version:digest(data),path:p});
@@ -109,6 +112,7 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       checkDevice(store,req,write);
       const data=await body(req,method==="PUT"?4194304:8192);
       const device=checkDevice(store,req,write);
+      if(method==="GET"&&url==="/v1/sync-revision")return send(200,{revision:store.syncRevision()});
       if(write){
         const policy=store.read("devices.json")[device];
         if(policy.appendOnly&&(method!=="PUT"||headers["if-none-match"]!=="*"||headers["if-match"]||
@@ -157,6 +161,7 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
         if(p.startsWith(research)&&(!storageOnly||!["topics","concepts","originals"].includes(p.slice(research.length))))fail(403);
         if(p.startsWith(history)&&p.endsWith(".md"))fail(403);
         fs.mkdirSync(f,{mode:0o700});
+        store.changed(p,true);
         return send(201);
       }
       const s=fs.statSync(f),dir=s.isDirectory();
@@ -177,7 +182,7 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
         if(dest.origin!=="https://"+headers.host||headers.overwrite!=="F")fail(403);
         const to=rel(dest.pathname),out=store.target(to);
         if(!p||!to||[p,to].some(x=>x.split("/").some(n=>n.startsWith("."))||x==="attachments")||fs.existsSync(out))fail(412);
-        fs.renameSync(f,out);jobs.mark();return send(201);
+        fs.renameSync(f,out);store.changed(to,true);jobs.mark();return send(201);
       }
       if(dir||(!/\.md$/i.test(p)&&!attachment.test(p)))fail(403);
       const bytes=store.bytes(p);
@@ -189,7 +194,7 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       if(method==="DELETE"){
         if(p.startsWith(research)||p.startsWith(history)||attachment.test(p))fail(403);
         if(headers["if-match"]!==tag(bytes))fail(412);
-        fs.unlinkSync(f);jobs.mark();return send(204);
+        fs.unlinkSync(f);store.changed(p);jobs.mark();return send(204);
       }
       fail(405);
     }catch(e){send(e.status||(e.code==="ENOENT"?404:400),{error:"未完成请求"});}

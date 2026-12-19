@@ -228,6 +228,7 @@ pub async fn save_clip(
         Some(path) => library::save_at(&dir, &path, &content, allow).await?,
         None => dir.save_clip(&content, allow).await?,
     };
+    crate::clip_scheduler::changed(&dir);
     if research.unwrap_or(false) {
         library::show(&app);
     } else if background.unwrap_or(false) {

@@ -30,6 +30,7 @@ async function pair(dir,address,flags=[]){
   return {...connect({ca,address,...device}),device};
 }
 const create={"If-None-Match":"*"};
+const revision=async client=>JSON.parse((await client.request("GET","/v1/sync-revision")).data).revision;
 const start=async (dir,storageOnly)=>{
   const svc=createService(dir,{storageOnly});
   svc.server.listen(0,"127.0.0.1");await once(svc.server,"listening");
@@ -54,19 +55,24 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   const image="attachments/"+digest(png)+".png";
   const raw="---\nmagpieId: \"ab123456789012345678901234567890\"\n---\n\n任务可拆分性影响协作。\n\n![MagpieClip]("+image+")\n";
   await c.request("MKCOL","attachments/","",create);
+  const empty=await revision(r);
+  assert.match(empty,/^[\w-]{32}$/);
   await c.request("PUT",image,png,create);
+  assert.notEqual(await revision(r),empty);
   assert.deepEqual((await c.request("GET",image)).data,png);
   const schema=research+"schema.md";
   const version=(await c.request("GET",schema)).tag;
   const rules={format:1,topics:[{id:"team",title:"协作研究",question:"如何分工？",terms:["任务可拆分性"],exclude:[]}],assign:{}};
   await c.request("PUT",schema,md("课题规则",rules),{"If-Match":version});
   await c.request("PUT",file,raw,{...create,"X-Magpie-Operation":op});
+  const added=await revision(r);
   await c.request("PUT",file,raw,{...create,"X-Magpie-Operation":op});
   assert.equal(JSON.parse((await c.request("GET","/v1/operations/"+op)).data).version,digest(raw));
   await assert.rejects(c.request("PUT",file,raw+"!",{...create,"X-Magpie-Operation":op}),/409/);
   await assert.rejects(c.request("PUT",file,"new",{"If-Match":'"old"'}),/412/);
   await assert.rejects(r.request("PUT","new.md","test",create),/403/);
   await assert.rejects(a.request("PUT",file,"replace",{"If-Match":'"'+digest(raw)+'"'}),/403/);
+  assert.equal(await revision(c),added);
   await a.request("PUT","extra.md","other",create);
   await assert.rejects(c.request("PUT",research+"state.md","fake",create),/422/);
   fs.symlinkSync(store.priv,path.join(store.root,"linked"),"junction");
@@ -82,12 +88,14 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   assert.ok((await mcp(r,{method:"tools/call",id:3,params:{name:"read_note",arguments:{path:"../outside.md"}}})).result.isError);
   admin(dir,"revoke",r.device.id);
   await assert.rejects(r.read(file),/401/);
+  await assert.rejects(revision(r),/401/);
   jobs.control("pause");
   store.save("model.json",{enabled:true,dailyRequests:0});
   const req=JSON.stringify({path:file,version:digest(raw)});
   await c.request("POST","/v1/analyze",req);
   await c.request("POST","/v1/analyze",req);
   assert.equal(jobs.report().jobs.length,1);
+  const prior=await revision(c);
   await stop(svc.server);
   const before=fs.readFileSync(store.file("queue.json"));
   svc=await start(dir,true);
@@ -96,6 +104,9 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   assert.deepEqual(fs.readFileSync(store.file("queue.json")),before);
   await stop(svc.server);
   svc=await start(dir,false);
+  const restarted=await pair(dir,svc.address);
+  const current=await revision(restarted);
+  assert.notEqual(current,prior);
   assert.ok(svc.jobs.report().paused);
   svc.jobs.control("resume");await svc.jobs.tick();
   const job=svc.jobs.report().jobs[0];
@@ -107,6 +118,7 @@ test("NAS HTTPS pairing, versions, attachments, permissions, service restart and
   })}}]})}));
   await svc.jobs.tick();
   assert.equal(svc.jobs.report().jobs[0].status,"done");
+  assert.notEqual(await revision(restarted),current);
   assert.equal(decode(await store.io.read("feed.md")).analyses[0].version,digest(raw));
   fs.writeFileSync(store.target(file),raw+"外部变化");
   await svc.jobs.tick(true);
@@ -131,12 +143,21 @@ test("Storage-only NAS keeps desktop-generated research and history without runn
   const svc=await start(dir,true);
   t.after(async()=>{if(svc.server.listening)await stop(svc.server);fs.rmSync(dir,{recursive:true,force:true});});
   const {store,address}=svc,c=await pair(dir,address),r=await pair(dir,address,["--readonly"]);
+  const idle=await revision(r);
+  const scan=t.mock.method(store,"manifest");
+  assert.equal(await revision(c),idle);
+  assert.equal(scan.mock.callCount(),0);
+  scan.mock.restore();
   const tasks=JSON.parse((await r.request("GET","/v1/tasks")).data);
   assert.ok(tasks.storageOnly&&!tasks.model&&!tasks.jobs.length);
   assert.ok((await r.request("PROPFIND","","",{Depth:"1"})).storageOnly);
   await assert.rejects(c.request("POST","/v1/tasks",JSON.stringify({action:"resume"})),/403/);
   const file="example.md",raw="任务可拆分性影响协作。",version=digest(raw);
   await c.request("PUT",file,raw,{...create,"X-Magpie-Research":"yes"});
+  const added=await revision(r);
+  assert.notEqual(added,idle);
+  await c.request("PUT",file,raw,{"If-Match":'"'+version+'"'});
+  assert.equal(await revision(r),added);
   assert.equal((await c.request("POST","/v1/analyze",JSON.stringify({path:file,version}))).status,204);
   assert.equal((await r.search("可拆分性")).length,1);
   const manifest=async after=>JSON.parse((await r.request("GET","/v1/changes?after="+after)).data);
@@ -145,10 +166,15 @@ test("Storage-only NAS keeps desktop-generated research and history without runn
   for(const dir of [research,...["topics","concepts","originals"].map(p=>research+p+"/"),history,history+digest(file)+"/"])
     await c.request("MKCOL",dir,"",create);
   await assert.rejects(c.request("MKCOL",research+"custom/","",create),/403/);
+  assert.equal(await revision(r),added);
   const schema=research+"schema.md",rules=md("课题规则",{format:1,topics:[
     {id:"team",title:"协作研究",question:"如何分工？",terms:["任务可拆分性"],exclude:[]}],assign:{}});
   await c.request("PUT",schema,rules,create);
+  const rulesChanged=await revision(r);
+  assert.notEqual(rulesChanged,added);
   await c.request("PUT",research+"feed.md",md("研究动态",{format:1,actions:{},muted:[],hypotheses:[],analyses:[]}),create);
+  const feedChanged=await revision(r);
+  assert.notEqual(feedChanged,rulesChanged);
   await assert.rejects(r.request("PUT",research+"index.md","read only",create),/403/);
   await assert.rejects(c.request("PUT",research+"state.md","invalid",create),/422/);
   await assert.rejects(c.request("PUT",research+"custom.md","invalid",create),/422/);
@@ -173,5 +199,17 @@ test("Storage-only NAS keeps desktop-generated research and history without runn
   }
   const delta=await manifest(first.revision);
   assert.ok(!delta.reset&&delta.changes.some(change=>change.files[page]===digest("new")));
+  assert.equal(await revision(r),feedChanged);
+  await c.request("MKCOL","inbox/","",create);
+  await c.request("PUT","inbox/one.md","first",create);
+  const beforeEdit=await revision(r);
+  await c.request("PUT","inbox/one.md","second",{"If-Match":'"'+digest("first")+'"'});
+  const edited=await revision(r);
+  assert.notEqual(edited,beforeEdit);
+  await c.request("MOVE","inbox/","",{Destination:address+"done/",Overwrite:"F"});
+  const moved=await revision(r);
+  assert.notEqual(moved,edited);
+  await c.request("DELETE","done/one.md","",{"If-Match":'"'+digest("second")+'"'});
+  assert.notEqual(await revision(r),moved);
   for(const file of legacy)assert.equal(fs.readFileSync(file,"utf8"),"unreadable");
 });

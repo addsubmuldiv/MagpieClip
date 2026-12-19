@@ -16,6 +16,8 @@ pub struct Preferences {
     #[serde(default)]
     pub sync_minutes:u32,
     #[serde(default)]
+    pub scheduled_only:bool,
+    #[serde(default)]
     pub sync_research:bool,
     #[serde(default)]
     pub offline_cache:bool,
@@ -86,6 +88,12 @@ impl Locations {
         format!("{:x}",key.finalize())
     }
     pub fn connected(&self)->bool { self.nas.is_some() }
+    pub fn auto_sync(&self)->bool {
+        self.prefs.sync_minutes>0 && self.order().len()==2 && self.connected()
+    }
+    pub async fn sync_revision(&self)->Result<Option<String>,String>{
+        self.remote()?.sync_revision().await
+    }
     pub fn order(&self)->&'static [bool]{
         match self.prefs.mode{Mode::Local=>&[false],Mode::Nas=>&[true],Mode::LocalFirst=>&[false,true],Mode::NasFirst=>&[true,false]}
     }

@@ -99,6 +99,28 @@ impl Dav {
         self.is_service() && !self.storage_only.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    // 只把设备凭据发给配对服务。旧服务缺少此入口，仍可正常使用 WebDAV 同步。
+    pub(super) async fn sync_revision(&self) -> Result<Option<String>, String> {
+        if !self.is_service() { return Ok(None); }
+        let res = self.request(Method::GET, self.base.join("/v1/sync-revision").unwrap())
+            .timeout(Duration::from_secs(3)).send().await.map_err(|_| "暂时无法连接 NAS")?;
+        match res.status().as_u16() {
+            // 旧版服务把未知的非 /library/ 路径当作无效文件路径，返回 400。
+            400 | 404 | 405 => return Ok(None),
+            200 => {}
+            _ => return Err("暂时无法检查 NAS 变化".into()),
+        }
+        #[derive(serde::Deserialize)]
+        struct Signal { revision: String }
+        let signal: Signal = serde_json::from_slice(&response_bytes(res, 512).await?)
+            .map_err(|_| "无法读取 NAS 变化")?;
+        if signal.revision.len() != 32 || !signal.revision.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+            return Err("NAS 变化标记无效".into());
+        }
+        Ok(Some(signal.revision))
+    }
+
     pub(super) async fn analyze(&self,path:&str,version:&str,cross:bool)->Result<bool,String>{
         let req=self.request(Method::POST,self.base.join("/v1/analyze").unwrap())
             .json(&serde_json::json!({"path":path,"version":version,"cross":cross}));

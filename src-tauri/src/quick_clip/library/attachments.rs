@@ -186,6 +186,7 @@ pub(super) async fn migrate(
     if read(loc, nas, path).await?.0 != next {
         return Err("迁移后笔记校验失败，旧版已存入历史记录".into());
     }
+    crate::clip_scheduler::changed(loc);
     Ok(Some(next))
 }
 pub(super) async fn copy(loc: &Locations, source: bool, raw: &str) -> Result<(), String> {
@@ -198,16 +199,18 @@ pub(super) async fn copy(loc: &Locations, source: bool, raw: &str) -> Result<(),
     }
     Ok(())
 }
-pub(super) async fn reconcile(loc: &Locations, raw: &str) -> Result<(), String> {
+pub(super) async fn reconcile(loc: &Locations, raw: &str) -> Result<bool, String> {
+    let mut changed = false;
     for path in links(raw) {
         let here = !local::missing(&loc.local, path)?;
         let there = loc.remote()?.attachment_exists(path).await?;
         if !here || !there {
             let bytes = get(loc, !here, path).await?;
             store(loc, here, path, &bytes).await?;
+            changed = true;
         }
     }
-    Ok(())
+    Ok(changed)
 }
 pub(super) async fn export(loc: &Locations, n: &Note, root: &Path, to: &str) -> Result<(), String> {
     for path in links(&n.raw) {

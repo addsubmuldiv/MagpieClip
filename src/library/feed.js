@@ -268,6 +268,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
   };
   return {
     hypothesis,
+    busy:()=>!!jobs.active(),
     context(identity,service){
       if(identity!==current.identity)d?.close();
       current={identity,service};

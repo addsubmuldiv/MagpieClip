@@ -147,7 +147,15 @@ pub async fn research_write(
     let loc = current(&app)?;
     check_writable(&loc, &identity)?;
     let path = path_for(&loc, nas, &file, true)?;
-    write_page(&loc, nas, &path, before.as_deref(), &content).await
+    write_page(&loc, nas, &path, before.as_deref(), &content).await?;
+    // 索引、日志和 Wiki 会在刷新时重建，不能让这些派生写入再触发同步。
+    if loc.prefs.sync_research
+        && matches!(file.as_str(), "schema.md" | "feed.md")
+        && before.as_deref() != Some(content.as_str())
+    {
+        crate::clip_scheduler::changed(&loc);
+    }
+    Ok(())
 }
 
 #[tauri::command]

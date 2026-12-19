@@ -95,6 +95,8 @@ pub(super) async fn synchronize(
     }
     if report.research_conflicts.is_empty() {
         for (pair, local, remote) in plans {
+            report.changed |=
+                pair.local.as_ref() != Some(&local) || pair.remote.as_ref() != Some(&remote);
             pair.save(loc, &local, &remote).await?;
         }
         report.research_synced = true;
@@ -179,6 +181,44 @@ pub(in crate::quick_clip) async fn roundtrip(dav: crate::quick_clip::dav::Dav) {
     for path in [feed, rules] {
         assert!(dav.missing(path).await.unwrap());
     }
+    // 两个独立桌面库，完整核对间隔设为 15 分钟。只向写入端发送保存事件，
+    // 另一端必须从 HTTPS 变化标记发现新增，不能靠主动同步或定时兜底通过。
+    use std::{sync::mpsc, time::Duration};
+    let start = |mut loc: Locations| {
+        loc.prefs.sync_minutes = 15;
+        let (tx, rx) = mpsc::channel();
+        let (out, reports) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            crate::clip_scheduler::worker(
+                rx,
+                || Ok(loc.clone()),
+                |library| {
+                    let result =
+                        tauri::async_runtime::block_on(sync::synchronize(library, |_, _| {}));
+                    out.send(result.clone()).unwrap();
+                    result
+                },
+            );
+        });
+        (tx, reports, thread)
+    };
+    let (writer, sent, ta) = start(a.clone());
+    let (reader, received, tb) = start(b.clone());
+    let wait = Duration::from_secs(12);
+    for reports in [&sent, &received] {
+        assert!(reports.recv_timeout(wait).unwrap().unwrap().research_synced);
+    }
+    let raw = "---\ntitle: \"跨设备\"\n---\n\n自动同步验证";
+    assert_eq!(a.save(raw).await.unwrap(), "已保存到本地");
+    writer.send(a.identity()).unwrap();
+    assert_eq!(sent.recv_timeout(wait).unwrap().unwrap().uploaded, 1);
+    assert_eq!(received.recv_timeout(wait).unwrap().unwrap().downloaded, 1);
+    let names = dav.list().await.unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(local::read(&b.local, &names[0]).unwrap().0, raw);
+    drop((writer, reader));
+    ta.join().unwrap();
+    tb.join().unwrap();
     async fn sync_ok(loc: &Locations) {
         let report = sync::synchronize(loc, |_, _| {}).await.unwrap();
         assert!(report.research_synced, "{:?}", report.skipped);

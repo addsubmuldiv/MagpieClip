@@ -738,6 +738,10 @@ async fn apply(
     let _guard = WRITES.lock().await;
     if matches!(action, "mkdir" | "renameFolder") {
         change_folder(loc, action, &items, target).await?;
+        // 同步只跟踪活动摘录，创建空目录不会产生新的同步内容。
+        if action == "renameFolder" && items[0].name != target {
+            crate::clip_scheduler::changed(loc);
+        }
         return Ok(vec![target.to_owned()]);
     }
     if items.is_empty() {
@@ -793,6 +797,9 @@ async fn apply(
         }
         batch.push((n, to, next))
     }
+    // 单条、批量和 AI 编辑共用此处。只统计已确认且未回滚的活动摘录变更，
+    // 避免在同步本身复用的 replace / transfer 等底层操作里再次排队。
+    let mut changed = 0;
     let mut done = Vec::new();
     for (n, to, next) in &batch {
         let result = match action {
@@ -815,12 +822,18 @@ async fn apply(
             let mut rolled = 0;
             if action == "edit" {
                 for (old, _, content) in &batch[..done.len()] {
-                    if !old.nas
+                    if content.as_ref() == Some(&old.raw) {
+                        rolled += 1;
+                    } else if !old.nas
                         && local::put(&loc.local, &old.path, &old.raw, content.as_deref()).is_ok()
                     {
-                        rolled += 1
+                        rolled += 1;
+                        changed -= 1;
                     }
                 }
+            }
+            if changed > 0 {
+                crate::clip_scheduler::changed(loc);
             }
             return Err(format!(
                 "{}：{e}（已完成 {}/{}，请刷新核对）",
@@ -829,7 +842,19 @@ async fn apply(
                 batch.len()
             ));
         }
+        let modified = match action {
+            "edit" => next.as_ref() != Some(&n.raw),
+            "move" => key(n.nas, &n.path) != *to,
+            "trash" | "restore" => true,
+            _ => false,
+        };
+        if modified {
+            changed += 1;
+        }
         done.push(to.clone());
+    }
+    if changed > 0 {
+        crate::clip_scheduler::changed(loc);
     }
     Ok(done)
 }

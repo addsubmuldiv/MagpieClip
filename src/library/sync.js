@@ -28,7 +28,7 @@ function difference(text,other){
   ];
 }
 
-export function mountSync({$,directory,command,notify,el,openStorage,load,notes}){
+export function mountSync({$,directory,command,notify,el,openStorage,load,requestRefresh,notes}){
   const button=$("sync"),details=$("report"),banner=$("connection");
   const action=(label,fn,style="")=>{
     const b=el("button",label,style);
@@ -188,14 +188,24 @@ export function mountSync({$,directory,command,notify,el,openStorage,load,notes}
     });
   };
   listen("sync-progress",({payload})=>{
-    if(!current(payload))return;
+    if(payload.automatic||!current(payload))return;
     progress=payload.total?"同步中 · "+payload.done+"/"+payload.total:"正在同步…";
     // 进度逐文件上报，只更新按钮，不重建已聚焦的连接提示。
     button.disabled=true;
     button.textContent=progress;
   });
   listen("sync-finished",({payload})=>{
-    if(!manual)void finish(payload,payload.result);
+    if(!payload.automatic){
+      if(!manual)void finish(payload,payload.result);
+      return;
+    }
+    // 自动同步只更新状态栏。离线恢复时即使文件未变，也要重新读取存储状态。
+    if(!state.identity){requestRefresh();return;}
+    if(!current(payload))return;
+    state.report=payload.result;
+    if(payload.lastSync!=null)state.lastSync=payload.lastSync;
+    render();
+    if(payload.refresh||payload.result.Ok&&(offline()||failed||state.nas==="partial"))requestRefresh();
   });
 
   function picture(n){

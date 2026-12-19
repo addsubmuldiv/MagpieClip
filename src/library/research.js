@@ -129,7 +129,12 @@ export function mountResearch({notify,openNote,markdown,reload,onHypothesis}){
       const io={
         acceptReplicaLinks:shared||!mode?.endsWith("First"),
         read:file=>{check();return invoke("research_read",{identity,nas,file});},
-        write:(file,before,content)=>{check();return invoke("research_write",{identity,nas,file,before,content});},
+        write:async(file,before,content)=>{
+          check();
+          r.saving=(r.saving||0)+1;
+          try{await invoke("research_write",{identity,nas,file,before,content});}
+          finally{r.saving--;}
+        },
         snapshot:({name,version,id})=>{check();return invoke("research_snapshot",{identity,name,version,id});}
       };
       const run=async()=>{

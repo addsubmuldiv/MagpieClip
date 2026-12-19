@@ -2,6 +2,7 @@ import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks"
 import "../shared/documentLinks.css";
 import {attachmentImage,clearAttachments} from "./attachments.js";
 import {mountSync} from "./sync.js";
+import {backgroundRefresh} from "./background-refresh.js";
 import {mountSearch} from "./search.js";
 import "./search.css";
 import {marked} from "./vendor/marked.js";
@@ -22,7 +23,7 @@ let revision=0,folders=[],folder="",scope="all",anchor="",checked=new Set();
 const isTrash=()=>scope==="trash";
 const directory=()=>$("location").title;
 const place=path=>path.replace(/^nas:/,"NAS / ").replace(/^local:/,"本地 / ").replace(/ \/ $/,"");
-let identity="",loading=true;
+let identity="",loading=true,foregroundRead=false;
 async function post(cmd,data={}){
   if(cmd==="new"||cmd==="link"){
     try{return await (cmd==="new"?invoke("new_clip",{target:folder||null}):invoke("open_url",data));}
@@ -30,9 +31,10 @@ async function post(cmd,data={}){
     return;
   }
   const id=++revision;
+  foregroundRead=!data.canApply;
   try{
     const result=await invoke("load_library");
-    if(id!==revision)return;
+    if(id!==revision||data.canApply&&!data.canApply())return;
     loading=false;
     const next=result.status.identity;
     feed.context(next,result.status.service===true);
@@ -62,11 +64,14 @@ async function post(cmd,data={}){
     }
     finish(result);
   }catch(error){
-    if(id!==revision)return;
+    if(id!==revision||data.canApply&&!data.canApply())return;
+    if(data.canApply){sync.failure(error);return;}
     loading=false;
     research.load({},[]);
     sync.failure(error);
     incoming=[];folders=[];finish({});
+  }finally{
+    if(id===revision)foregroundRead=false;
   }
 }
 function openSettings(page){
@@ -901,7 +906,12 @@ const research=mountResearch({notify,markdown,onHypothesis:(...args)=>feed.hypot
 }});
 const feed=mountFeed({research,notify,directory,reload:()=>post("load"),openSettings});
 const drafts=mountDrafts({notify,resume:resumeEdit});
-const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),notes:()=>notes});
+const requestRefresh=backgroundRefresh(
+  ()=>loading||foregroundRead||!menu.hidden||!!document.querySelector("dialog[open],.studyResume,.researchWorkspace textarea")||
+    feed.busy()||research.list().some(r=>r.busy||r.saving||r.feedLoading&&!r.feed&&!r.feedError),
+  canApply=>post("load",{canApply})
+);
+const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
 const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{
   topics:()=>research.filterTopics(),refresh:()=>refresh(true),notify
 });
@@ -915,7 +925,7 @@ layout.onchange=()=>{
 };
 document.body.dataset.layout=layout.value;
 $("stats").textContent="读取中…";
-listen("clips-changed",()=>post("load"));
+listen("clips-changed",requestRefresh);
 post("load");
 
 function showImage(n,url){

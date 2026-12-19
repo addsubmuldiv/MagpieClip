@@ -133,7 +133,11 @@ async fn restore(loc: &Locations, item: &Item, id: &str) -> Result<(), String> {
     let note = checked(loc, item, "edit").await?;
     let previous = revision(loc, note.nas, &note.path, id).await?;
     let body = attachments::externalize(loc, note.nas, &note.path, &previous.raw).await?;
-    replace(loc, note.nas, &note.path, &note.raw, &note.etag, &body).await
+    replace(loc, note.nas, &note.path, &note.raw, &note.etag, &body).await?;
+    if note.raw != body {
+        crate::clip_scheduler::changed(loc);
+    }
+    Ok(())
 }
 #[tauri::command]
 pub async fn restore_version(
@@ -149,6 +153,8 @@ pub async fn restore_version(
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Report {
+    #[serde(skip)]
+    pub(super) changed: bool,
     #[serde(default)]
     pub research_synced: bool,
     #[serde(default)]
@@ -298,7 +304,7 @@ async fn reconcile(
     let hash = match action {
         Plan::Equal => {
             if let Some(note) = &local {
-                attachments::reconcile(loc, &note.raw).await?;
+                report.changed |= attachments::reconcile(loc, &note.raw).await?;
             }
             a
         }
@@ -365,7 +371,9 @@ pub(super) async fn synchronize(
                 report.skipped.push(format!("研究数据：{error}"));
             }
         } else {
-            report.skipped.push("请先处理摘录冲突或失败项，再同步研究数据。".into());
+            report
+                .skipped
+                .push("请先处理摘录冲突或失败项，再同步研究数据。".into());
         }
     }
     base.save(loc)?;
@@ -377,35 +385,60 @@ async fn run(loc: &Locations) -> Result<Report, String> {
 }
 
 // 由托盘和手动同步共用。报告按库写入，事件只负责刷新当前打开的窗口。
-pub async fn run_and_report(app: &AppHandle, loc: &Locations) -> Result<Report, String> {
+pub async fn run_and_report(
+    app: &AppHandle,
+    loc: &Locations,
+    automatic: bool,
+) -> Result<Report, String> {
     let _sync = SYNC.try_lock().ok_or("已有同步正在进行")?;
     let identity = loc.identity();
-    if current(app)?.identity() != identity {
+    let active = current(app)?;
+    // 探测和取同步锁之间可能已关闭自动同步或取消研究授权。
+    if active.identity() != identity
+        || active.label() != loc.label()
+        || active.prefs.sync_research != loc.prefs.sync_research
+        || (automatic
+            && (!active.auto_sync()
+                || active.prefs.scheduled_only != loc.prefs.scheduled_only
+                || active.prefs.sync_minutes != loc.prefs.sync_minutes))
+    {
         return Err("存储位置已变化，请刷新".into());
     }
     let dir = loc.label();
     let store = status::Store::new(app, loc)?;
     let progress = |done: usize, total: usize| {
+        if automatic { return; }
         let _ = app.emit_to(
             "library",
             "sync-progress",
             serde_json::json!({
-                "dir":dir,"identity":identity,"done":done,"total":total
+                "dir":dir,"identity":identity,"done":done,"total":total,"automatic":automatic
             }),
         );
     };
     progress(0, 0);
     let mut result = synchronize(loc, progress).await;
-    if let Err(e) = store.record(&result) {
-        if let Ok(report) = &mut result {
-            report.skipped.push(e);
+    let last_sync = match store.record(&result) {
+        Ok(time) => time,
+        Err(e) => {
+            if let Ok(report) = &mut result {
+                report.skipped.push(e);
+            }
+            None
         }
-    }
+    };
+    let refresh = result.as_ref().is_ok_and(|r| {
+        r.changed
+            || r.uploaded + r.downloaded > 0
+            || !r.conflicts.is_empty()
+            || !r.research_conflicts.is_empty()
+    });
     let _ = app.emit_to(
         "library",
         "sync-finished",
         serde_json::json!({
-            "dir":dir,"identity":identity,"result":result
+            "dir":dir,"identity":identity,"result":result,"automatic":automatic,
+            "lastSync":last_sync,"refresh":refresh
         }),
     );
     result
@@ -417,7 +450,7 @@ pub async fn sync_library(
     dir: String,
     identity: String,
 ) -> Result<Report, String> {
-    run_and_report(&app, &location(&app, &window, &dir, &identity)?).await
+    run_and_report(&app, &location(&app, &window, &dir, &identity)?, false).await
 }
 
 async fn side(
@@ -568,6 +601,7 @@ pub async fn resolve_sync(
     let loc = location(&app, &window, &dir, &identity)?;
     let store = status::Store::new(&app, &loc)?;
     let target = resolve(&loc, &path, local_version, nas_version, &winner).await?;
+    crate::clip_scheduler::changed(&loc);
     store
         .resolved(&path)
         .map_err(|_| "冲突已处理，状态记录失败，请重新同步")?;
