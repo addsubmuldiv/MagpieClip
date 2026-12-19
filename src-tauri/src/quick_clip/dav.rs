@@ -119,6 +119,41 @@ impl Dav {
         Ok(Some(catalog))
     }
 
+    // 管理的是整台服务的授权表。这里和列出可用库一样，始终按设备认证，
+    // 不附加当前共享库的编号，避免切换库或撤权影响管理入口。
+    pub(super) async fn admin(
+        &self,
+        request: &super::service::AdminRequest,
+    ) -> Result<super::service::Directory, String> {
+        if !self.is_service() {
+            return Err("请先配对 MagpieClip 知识服务。".into());
+        }
+        let url = self.base.join("/v1/admin").unwrap();
+        let req = match request {
+            super::service::AdminRequest::List => self.client.get(url),
+            _ => self.client.post(url).json(request),
+        };
+        let res = req.basic_auth(&self.user, Some(&self.password))
+            .send().await.map_err(|_| "无法确认操作结果，请检查 NAS 连接后刷新。")?;
+        let status = res.status().as_u16();
+        let bytes = response_bytes(res, 1024 * 1024).await?;
+        match status {
+            200 | 201 => serde_json::from_slice(&bytes)
+                .map_err(|_| "无法读取用户与共享库，请检查 NAS 服务版本。".into()),
+            401 | 403 => Err("当前设备没有管理权限，请刷新列表。".into()),
+            404 | 405 => Err("请先更新 NAS 上的 MagpieClip 服务。".into()),
+            400 | 409 => {
+                #[derive(serde::Deserialize)]
+                struct Problem { error: String }
+                let msg = serde_json::from_slice::<Problem>(&bytes).ok()
+                    .map(|v| v.error)
+                    .filter(|s| !s.is_empty() && s.len() <= 400 && !s.chars().any(char::is_control));
+                Err(msg.unwrap_or_else(|| "操作未完成，请检查填写的内容并刷新列表。".into()))
+            }
+            _ => Err("操作未完成，请刷新列表后重试。".into()),
+        }
+    }
+
     pub(super) fn is_service(&self)->bool {
         super::service::is_device(&self.user) && self.base.path()=="/library/"
     }

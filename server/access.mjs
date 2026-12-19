@@ -2,7 +2,7 @@
 // 保留旧版的 owner 文件。其他人的设备与配对码另存，避免旧服务把它们当作库主凭据。
 import fs from "node:fs";
 import path from "node:path";
-import {timingSafeEqual} from "node:crypto";
+import {timingSafeEqual,X509Certificate} from "node:crypto";
 import {digest,fail,init,random} from "./store.mjs";
 
 const OWNER="owner";
@@ -11,20 +11,41 @@ const memberPairs="member-pairs.json";
 const equal=(a,b)=>typeof a==="string"&&typeof b==="string"&&
   timingSafeEqual(Buffer.from(digest(a)),Buffer.from(digest(b)));
 const owns=(map,key)=>typeof key==="string"&&Object.hasOwn(map,key);
+// 只允许明确写给管理界面的提示返回客户端，文件路径和内部异常不外传。
+export class AccessError extends Error{
+  constructor(message,status=400){super(message);this.status=status;}
+}
+function invalid(message,status){throw new AccessError(message,status);}
 export function directory(admin){
   return admin.read("access.json",{users:{owner:{name:"库主"}},shared:{}});
 }
 export function userInfo(access,id){
-  if(!owns(access.users,id))throw Error("用户不存在");
+  if(!owns(access.users,id))invalid("用户不存在");
   return {id,name:access.users[id].name};
 }
-export function libraries(access,user){
-  const shared=Object.entries(access.shared).filter(([,v])=>v.members.includes(user.id));
-  return {user,libraries:[{id:"personal",kind:"private",name:"个人知识库"},
-    ...shared.map(([id,v])=>({id,kind:"shared",name:v.name}))]};
+// 旧版成员保留读写权限。只读授权单独保存，旧服务不会把这些成员当成可写成员。
+function role(library,user){
+  if(library.readers?.includes(user))return "read";
+  return library.members.includes(user)?"write":"none";
+}
+function mode(device){
+  return device.readonly?"read":device.appendOnly?"append":"write";
+}
+function isAdmin(device){
+  return device.admin===true&&(device.user??OWNER)===OWNER&&mode(device)==="write";
+}
+export function libraries(access,user,device){
+  const readonly=!!device.readonly;
+  const list=[{id:"personal",kind:"private",name:"个人知识库",readonly}];
+  for(const [id,lib] of Object.entries(access.shared)){
+    const permission=role(lib,user.id);
+    if(permission!=="none")list.push({id,kind:"shared",name:lib.name,readonly:readonly||permission==="read"});
+  }
+  return {user,canAdmin:isAdmin(device),libraries:list};
 }
 function name(value){
-  if(!value?.trim()||value.length>60||/[\x00-\x1f\x7f]/.test(value))throw Error("请提供 1 到 60 个字符的名称");
+  if(typeof value!=="string"||!value.trim()||value.length>60||/[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(value))
+    invalid("请提供 1 到 60 个字符的名称");
   return value.trim();
 }
 
@@ -33,34 +54,39 @@ function edit(admin,fn){
   const lock=admin.file("access.lock");
   try{fs.mkdirSync(lock,{mode:0o700});}
   catch(e){
-    if(e.code==="EEXIST")fail(409,"正在更新授权，请稍后重试");
+    if(e.code==="EEXIST")invalid("正在更新授权，请稍后重试",409);
     throw e;
   }
   try{return fn();}finally{fs.rmdirSync(lock);}
 }
-export function changeDirectory(admin,action,id,arg){
-  return edit(admin,()=>{
-    const access=directory(admin);
-    if(action==="add-user"){
-      if(!id||!/^[a-z][a-z0-9_-]{0,31}$/.test(id)||id in access.users)throw Error("请使用未占用的小写用户 ID，以字母开头，最多 32 位，可含数字、下划线和连字符");
-      access.users[id]={name:name(arg??id),space:"u_"+random()};
-    }else if(action==="add-library"){
-      const label=name(id);
-      if(Object.values(access.shared).some(row=>row.name===label))throw Error("已有同名共享库");
-      id="s_"+random();
-      access.shared[id]={name:label,members:[]};
-    }else{
-      if(!owns(access.shared,id))throw Error("共享库不存在");
-      userInfo(access,arg);
-      const members=new Set(access.shared[id].members);
-      if(action==="grant")members.add(arg);
-      else if(action==="remove")members.delete(arg);
-      else throw Error("不支持的成员操作");
-      access.shared[id].members=[...members];
-    }
-    admin.save("access.json",access);
-    return id;
-  });
+function change(admin,{action,user,library,name:label,role:permission}){
+  const access=directory(admin);
+  if(action==="add-user"){
+    if(typeof user!=="string"||!/^[a-z][a-z0-9_-]{0,31}$/.test(user))invalid("用户 ID 须以小写字母开头，最多 32 位，可含数字、下划线和连字符");
+    if(user in access.users)invalid("用户 ID 已占用",409);
+    access.users[user]={name:name(label),space:"u_"+random()};
+  }else if(action==="add-library"||action==="rename-library"){
+    const title=name(label);
+    if(action==="add-library")library="s_"+random();
+    else if(!owns(access.shared,library))invalid("共享库不存在");
+    if(Object.entries(access.shared).some(([id,row])=>id!==library&&row.name===title))invalid("已有同名共享库",409);
+    if(action==="add-library")access.shared[library]={name:title,members:[]};
+    else access.shared[library].name=title;
+  }else if(action==="set-role"){
+    if(!owns(access.shared,library))invalid("共享库不存在");
+    userInfo(access,user);
+    if(!["read","write","none"].includes(permission))invalid("请选择有效的成员权限");
+    const lib=access.shared[library];
+    lib.members=lib.members.filter(id=>id!==user);
+    lib.readers=(lib.readers??[]).filter(id=>id!==user);
+    if(permission==="read")lib.readers.push(user);
+    if(permission==="write")lib.members.push(user);
+  }else invalid("不支持的操作");
+  admin.save("access.json",access);
+  return library??user;
+}
+export function changeDirectory(admin,request){
+  return edit(admin,()=>change(admin,request));
 }
 
 // 新库只在服务自己的 spaces 下按内部编号创建，不能落入原库同步树。默认仅作存储。
@@ -72,18 +98,22 @@ export function openSpace(dir,key){
   return init(path.join(base,key));
 }
 
-export function issue(admin,id,label,readonly,appendOnly){
-  return edit(admin,()=>{
-    const user=userInfo(directory(admin),id),code=random();
-    const ticket={hash:digest(code),expires:Date.now()+300000,label:name(label),readonly,appendOnly};
-    if(id===OWNER)admin.save("pair.json",ticket);
-    else{
-      const pending=admin.read(memberPairs,{});
-      pending[id]=ticket;
-      admin.save(memberPairs,pending);
-    }
-    return {user,code};
-  });
+function createTicket(admin,id,label,mode){
+  if(!["read","write","append"].includes(mode))invalid("请选择有效的设备权限");
+  const user=userInfo(directory(admin),id),code=random();
+  const ticket={hash:digest(code),expires:Date.now()+300000,label:name(label),readonly:mode==="read",appendOnly:mode==="append"};
+  const {address,name:service}=admin.read("info.json");
+  const ca=new X509Certificate(fs.readFileSync(admin.file("ca.crt"))).raw.toString("base64");
+  if(id===OWNER)admin.save("pair.json",ticket);
+  else{
+    const pending=admin.read(memberPairs,{});
+    pending[id]=ticket;
+    admin.save(memberPairs,pending);
+  }
+  return (id===OWNER?"mc1.":"mc2.")+Buffer.from(JSON.stringify({address,name:service,ca,code,user})).toString("base64url");
+}
+export function issue(admin,id,label,mode){
+  return edit(admin,()=>createTicket(admin,id,label,mode));
 }
 export function pair(admin,payload){
   if(typeof payload?.code!=="string")fail(403);
@@ -109,25 +139,46 @@ export function pair(admin,payload){
     return {id,token,user,library:admin.read("info.json").name};
   });
 }
-export function devices(admin){
-  return {...admin.read("devices.json",{}),...admin.read(memberDevices,{})};
+export function devices(admin,current){
+  const records={...admin.read("devices.json",{}),...admin.read(memberDevices,{})};
+  return Object.entries(records).map(([id,d])=>({
+    id,label:d.label??id,user:d.user??OWNER,mode:mode(d),admin:isAdmin(d),current:id===current
+  }));
+}
+// 只有持有 NAS 文件管理权限的本机管理员可授予管理权，配对不会继承它。
+export function setAdmin(admin,id,enabled){
+  edit(admin,()=>{
+    const owners=admin.read("devices.json",{});
+    if(!owns(owners,id)||(owners[id].user??OWNER)!==OWNER||mode(owners[id])!=="write")
+      invalid("只能为库主的读写设备设置管理权限");
+    if(enabled)owners[id].admin=true;
+    else delete owners[id].admin;
+    admin.save("devices.json",owners);
+  });
+}
+function revokeDevice(admin,id,current){
+  const owners=admin.read("devices.json",{});
+  const file=owns(owners,id)?"devices.json":memberDevices;
+  const map=file===memberDevices?admin.read(file,{}):owners;
+  if(!owns(map,id))invalid("设备不存在");
+  if(current&&(id===current||isAdmin(map[id])))invalid("不能在此撤销管理设备",409);
+  delete map[id];
+  admin.save(file,map);
 }
 export function revoke(admin,id,byUser){
   edit(admin,()=>{
-    if(byUser){
-      userInfo(directory(admin),id);
-      if(id===OWNER)fs.rmSync(admin.file("pair.json"),{force:true});
-      else{
-        const pending=admin.read(memberPairs,{});
-        delete pending[id];
-        admin.save(memberPairs,pending);
-      }
+    if(!byUser)return revokeDevice(admin,id);
+    userInfo(directory(admin),id);
+    if(id===OWNER)fs.rmSync(admin.file("pair.json"),{force:true});
+    else{
+      const pending=admin.read(memberPairs,{});
+      delete pending[id];
+      admin.save(memberPairs,pending);
     }
-    const file=(byUser?id===OWNER:owns(admin.read("devices.json",{}),id))?"devices.json":memberDevices;
+    const file=id===OWNER?"devices.json":memberDevices;
     const map=admin.read(file,{});
-    if(!byUser&&!owns(map,id))throw Error("设备不存在");
     for(const [key,row] of Object.entries(map)){
-      if(byUser?(row.user??OWNER)===id:key===id)delete map[key];
+      if((row.user??OWNER)===id)delete map[key];
     }
     admin.save(file,map);
   });
@@ -150,12 +201,52 @@ export function authorize(admin,req,write){
   if(!owns(access.users,owner)||(!isOwner&&owner===OWNER))fail(401);
   if(write&&device.readonly)fail(403);
   const header=req.headers["x-magpie-library"];
+  if(req.url==="/v1/admin"&&(!isAdmin(device)||header!==undefined||bound!==undefined))fail(403);
   const space=header??"personal";
   // 共享库的桌面连接把库编号也绑定到登录名，旧版服务无法忽略请求头后回退到私有库。
   if(extra.length||!space||bound!==undefined&&bound!==header)fail(403);
   const self=space==="personal";
-  if(!self&&(!owns(access.shared,space)||!access.shared[space].members.includes(owner)))fail(403);
+  if(!self){
+    if(!owns(access.shared,space))fail(403);
+    const permission=role(access.shared[space],owner);
+    if(permission==="none"||write&&permission!=="write")fail(403);
+  }
   const key=self?access.users[owner].space:space;
   if(!(self&&isOwner)&&!key)fail(403);
   return {id,device,key,user:userInfo(access,owner),access};
+}
+
+function overview(admin,current){
+  const access=directory(admin);
+  return {
+    users:Object.keys(access.users).map(id=>userInfo(access,id)),
+    libraries:Object.entries(access.shared).map(([id,lib])=>({
+      id,name:lib.name,members:[...new Set([...lib.members,...(lib.readers??[])])].map(user=>({user,role:role(lib,user)}))
+    })),
+    devices:devices(admin,current)
+  };
+}
+const fields={
+  "add-user":["user","name"],"add-library":["name"],"rename-library":["library","name"],
+  "set-role":["library","user","role"],pair:["user","label","mode"],revoke:["device"]
+};
+export function manage(admin,req,request){
+  return edit(admin,()=>{
+    // 在与 CLI 共用的锁内重新鉴权，确保刚被降权的设备不能继续签发配对码。
+    const {id,device}=authorize(admin,req,req.method==="POST");
+    if(!isAdmin(device))fail(403);
+    if(req.method==="GET")return overview(admin,id);
+    if(req.method!=="POST")fail(405);
+    if(!request||!owns(fields,request.action))invalid("不支持的管理操作");
+    const keys=fields[request.action];
+    if(Object.keys(request).length!==keys.length+1||keys.some(k=>typeof request[k]!=="string"))
+      invalid("请检查管理操作参数");
+    let ticket;
+    if(request.action==="pair")ticket=createTicket(admin,request.user,request.label,request.mode);
+    else if(request.action==="revoke")revokeDevice(admin,request.device,id);
+    else change(admin,request);
+    const result=overview(admin,id);
+    if(ticket)result.ticket=ticket;
+    return result;
+  });
 }

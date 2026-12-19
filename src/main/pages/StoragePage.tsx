@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Confirm } from "../../shared/Modal";
+import { LibraryAdmin } from "./LibraryAdmin";
 
 type Mode = "local" | "nas" | "localFirst" | "nasFirst";
 type Preferences = {
@@ -40,9 +41,9 @@ function pairingAddress(value: string) {
       !url.search && !url.hash ? url.href : "";
   } catch { return ""; }
 }
-type Library = { id:string; name:string; kind:"private"|"shared" };
-type Membership = { user:{id:string;name:string}; libraries:Library[] };
-const personal:Library = { id:"personal",name:"个人知识库",kind:"private" };
+type Library = { id:string; name:string; kind:"private"|"shared"; readonly:boolean };
+type Membership = { user:{id:string;name:string}; libraries:Library[]; canAdmin:boolean };
+const personal:Library = { id:"personal",name:"个人知识库",kind:"private",readonly:false };
 
 // 只展示当前设备获准使用的库。即使原共享库被移除，也能选回个人库。
 function LibraryChoice({saved,prefs,onSelect}:{
@@ -52,6 +53,11 @@ function LibraryChoice({saved,prefs,onSelect}:{
   const [refresh,setRefresh]=useState(0);
   const [loading,setLoading]=useState(true);
   const [failed,setFailed]=useState(false);
+  const [admin,setAdmin]=useState(false);
+  useEffect(()=>{
+    const off=listen("settings://hidden",()=>setAdmin(false));
+    return ()=>{void off.then(f=>f());};
+  },[]);
   useEffect(()=>{
     let cancelled=false;
     setLoading(true);
@@ -67,7 +73,8 @@ function LibraryChoice({saved,prefs,onSelect}:{
   // 旧版单库服务返回 null。
   if(list===null && saved.prefs.library===personal.id)return null;
   const libraries=list?.libraries??[personal];
-  const missing=!libraries.some(l=>l.id===prefs.library);
+  const selected=libraries.find(l=>l.id===prefs.library);
+  const missing=!selected;
   const denied=!!list&&!failed&&!list.libraries.some(l=>l.id===saved.prefs.library);
   return <>
     <div className="row-between sep">
@@ -75,8 +82,12 @@ function LibraryChoice({saved,prefs,onSelect}:{
         <div className="row-title">知识库</div>
         {list&&<div className="row-sub">当前用户 · {list.user.name}</div>}
       </div>
-      <button type="button" className="btn sm" disabled={loading}
-        onClick={()=>setRefresh(n=>n+1)}>{loading?"正在读取…":"刷新列表"}</button>
+      <div className="library-actions">
+        {list?.canAdmin===true&&saved.connected&&!failed&&<button type="button" className="btn sm"
+          onClick={()=>setAdmin(true)}>用户与共享库</button>}
+        <button type="button" className="btn sm" disabled={loading}
+          onClick={()=>setRefresh(n=>n+1)}>{loading?"正在读取…":"刷新列表"}</button>
+      </div>
     </div>
     <label className="row-between">
       <span className="row-title">使用的库</span>
@@ -86,14 +97,17 @@ function LibraryChoice({saved,prefs,onSelect}:{
           if(lib)onSelect(lib);
         }}>
         {missing&&<option disabled value={prefs.library}>{prefs.library_name || "共享库"}</option>}
-        {libraries.map(l=><option key={l.id} value={l.id}>{l.kind==="shared"?"共享 · ":"私有 · "}{l.name}</option>)}
+        {libraries.map(l=><option key={l.id} value={l.id}>{l.kind==="shared"?"共享 · ":"私有 · "}{l.name}{l.readonly?"（只读）":""}</option>)}
       </select>
     </label>
     {failed?<div className="row-sub warn" role="status">暂时无法更新列表，请检查 NAS 连接后刷新。</div>:
       (denied||list&&missing)&&<div className="row-sub warn" role="status">已无法访问原共享库，请切换到个人库或联系管理员。</div>}
+    {selected?.readonly&&<div className="row-sub warn" role="status">你只能查看此库。建议将保存顺序设为「仅 NAS」，避免双向同步时上传失败。</div>}
     <div className="row-sub">{prefs.library===personal.id
-      ?"个人库仅供自己使用。管理员添加你后，刷新列表即可选择共享库。"
-      :"共享库的成员可以查看和修改库内资料。"}保存后只同步当前库，不会搬移其他库的资料。</div>
+      ?"个人库不会共享给其他成员。管理员添加你后，刷新列表即可选择共享库。"
+      :"共享库的成员按授权查看或编辑资料。"}保存后只同步当前库，不会搬移其他库的资料。</div>
+    {admin&&list?.canAdmin===true&&<LibraryAdmin identity={saved.identity}
+      onChanged={()=>setRefresh(n=>n+1)} onClose={()=>setAdmin(false)}/>}
   </>;
 }
 const taskText = { pending:"排队中", running:"分析中", budget:"已达每日限额", failed:"请求失败",

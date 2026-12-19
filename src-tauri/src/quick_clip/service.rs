@@ -37,11 +37,15 @@ pub struct Library {
     pub(super) id: String,
     pub(super) name: String,
     kind: String,
+    #[serde(default)]
+    readonly: bool,
 }
 #[derive(Deserialize,Serialize)]
 pub struct Catalog {
     pub(super) user: Account,
     pub(super) libraries: Vec<Library>,
+    #[serde(default, rename = "canAdmin")]
+    can_admin: bool,
 }
 pub(super) fn valid_library(id:&str)->bool{
     id=="personal" || (id.starts_with("s_") && (3..=64).contains(&id.len())
@@ -157,6 +161,89 @@ pub async fn service_libraries(app:AppHandle, window:WebviewWindow, identity:Str
     Ok(result)
 }
 
+// 管理请求只接受固定的操作，服务地址和设备身份取自已配对连接。
+// 不能让界面传入任意 URL、用户凭据或授予设备管理权的字段。
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum AdminRequest {
+    List,
+    AddUser { user: String, name: String },
+    AddLibrary { name: String },
+    RenameLibrary { library: String, name: String },
+    SetRole { library: String, user: String, role: String },
+    Pair { user: String, label: String, mode: String },
+    Revoke { device: String },
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Directory {
+    users: Vec<Account>,
+    libraries: Vec<SharedLibrary>,
+    devices: Vec<PairedDevice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SharedLibrary {
+    id: String,
+    name: String,
+    members: Vec<Member>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Member {
+    user: String,
+    role: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PairedDevice {
+    id: String,
+    label: String,
+    user: String,
+    mode: String,
+    admin: bool,
+    current: bool,
+}
+
+#[tauri::command]
+pub async fn service_admin(
+    app: AppHandle,
+    window: WebviewWindow,
+    identity: String,
+    request: AdminRequest,
+) -> Result<Directory, String> {
+    locations::check_settings(&window)?;
+    let loc = locations::current(&app)?;
+    if loc.identity() != identity || loc.prefs.mode == locations::Mode::Local {
+        return Err("连接已变化，请重新打开存储与同步。".into());
+    }
+    let result = loc.remote()?.admin(&request).await?;
+    if locations::current(&app)?.identity() != identity {
+        return Err("连接已变化，请刷新并核对操作结果。".into());
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn copy_pair_ticket(window: WebviewWindow, ticket: String) -> Result<(), String> {
+    locations::check_settings(&window)?;
+    let encoded = ticket.strip_prefix("mc1.").or_else(|| ticket.strip_prefix("mc2.")).ok_or(INVALID)?;
+    if ticket.len() > 4096 || URL_SAFE_NO_PAD.decode(encoded).ok()
+        .and_then(|bytes| serde_json::from_slice::<Ticket>(&bytes).ok()).is_none() {
+        return Err(INVALID.into());
+    }
+    let error = "无法复制，请显示配对码后手动复制。";
+    let mut clipboard = arboard::Clipboard::new().map_err(|_| error)?;
+    let writer = clipboard.set();
+    #[cfg(windows)]
+    let writer = arboard::SetExtWindows::exclude_from_monitoring(writer);
+    #[cfg(target_os = "macos")]
+    let writer = arboard::SetExtApple::exclude_from_history(writer);
+    writer.text(ticket).map_err(|_| error.into())
+}
+
 #[tauri::command]
 pub async fn service_analyze(
     app: AppHandle, window: WebviewWindow, identity: String, name: String, version: String, cross: bool,
@@ -244,30 +331,54 @@ mod tests {
             let (id, owner, account) = pair(&ticket, &address).await.unwrap();
             vault(&address, &id).unwrap().delete_credential().unwrap();
             assert_eq!(account, "owner");
-            admin(&["add-user", "alice"]);
-            let member_ticket = admin(&["pair", "test", "--user", "alice"]);
-            let (id, _, account) = pair(&member_ticket, &address).await.unwrap();
-            let member = restore(&address, &id).unwrap();
-            vault(&address, &id).unwrap().delete_credential().unwrap();
+            assert!(owner.admin(&AdminRequest::List).await.is_err());
+            admin(&["grant-admin", &id]);
+            assert!(owner.libraries().await.unwrap().unwrap().can_admin);
+            let run = |request: serde_json::Value| {
+                let request = serde_json::from_value(request).unwrap();
+                let owner = &owner;
+                async move { owner.admin(&request).await.unwrap() }
+            };
+            use serde_json::json;
+            let users = run(json!({"action":"add-user","user":"alice","name":"小明"})).await;
+            assert!(users.users.iter().any(|u| u.id == "alice" && u.name == "小明"));
+            let issued = run(json!({"action":"pair","user":"alice","label":"Mac","mode":"write"})).await;
+            let (member_id, _, account) = pair(&issued.ticket.unwrap(), &address).await.unwrap();
+            let member = restore(&address, &member_id).unwrap();
+            vault(&address, &member_id).unwrap().delete_credential().unwrap();
             assert_eq!(account, "alice");
+            assert!(member.admin(&AdminRequest::List).await.is_err());
             let name = "same.md";
             owner.put(name, "owner", None).await.unwrap();
             member.put(name, "alice", None).await.unwrap();
-            let shared = admin(&["add-library", "test"]);
-            admin(&["grant", &shared, "owner"]);
+            let library = run(json!({"action":"add-library","name":"test"})).await;
+            let shared = library.libraries[0].id.clone();
+            let renamed = run(json!({"action":"rename-library","library":shared,"name":"协作"})).await;
+            assert_eq!(renamed.libraries[0].name, "协作");
+            let grant = |user:&str, role:&str| json!({"action":"set-role","library":shared,"user":user,"role":role});
+            run(grant("owner","write")).await;
             let colleague = member.clone().in_library(&shared).unwrap();
             assert!(colleague.list().await.is_err());
-            admin(&["grant", &shared, "alice"]);
+            run(grant("alice","write")).await;
             assert_eq!(member.libraries().await.unwrap().unwrap().libraries[1].id, shared);
             let team = owner.clone().in_library(&shared).unwrap();
+            assert!(team.admin(&AdminRequest::List).await.unwrap().devices.iter().any(|d| d.current && d.admin));
             colleague.put(name, "team", None).await.unwrap();
             assert_eq!(team.read(name).await.unwrap().0, "team");
             assert_eq!(owner.read(name).await.unwrap().0, "owner");
             assert_eq!(member.read(name).await.unwrap().0, "alice");
-            admin(&["remove", &shared, "alice"]);
+            run(grant("alice","read")).await;
+            assert!(member.libraries().await.unwrap().unwrap().libraries[1].readonly);
+            assert_eq!(colleague.read(name).await.unwrap().0, "team");
+            assert!(colleague.put("blocked.md","private",None).await.is_err());
+            run(grant("alice","none")).await;
             assert!(colleague.read(name).await.is_err());
             assert_eq!(colleague.libraries().await.unwrap().unwrap().libraries.len(), 1);
             assert_eq!(colleague.in_library("personal").unwrap().read(name).await.unwrap().0, "alice");
+            run(json!({"action":"revoke","device":member_id})).await;
+            assert!(member.list().await.is_err());
+            admin(&["remove-admin", &id]);
+            assert!(owner.admin(&AdminRequest::List).await.is_err());
         });
     }
 

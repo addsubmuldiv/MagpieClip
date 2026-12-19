@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import https from "node:https";
 import {init,valid,fail,digest,atomic,attachment,research,history,note,validatePage} from "./store.mjs";
-import {authorize,libraries,openSpace,pair} from "./access.mjs";
+import {AccessError,authorize,libraries,manage,openSpace,pair} from "./access.mjs";
 import {queue} from "./jobs.mjs";
 
 const tag=data=>'"'+digest(data)+'"';
@@ -97,10 +97,16 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       const searching=url==="/v1/search"&&method==="POST";
       const write=!searching&&!["GET","HEAD","PROPFIND"].includes(method);
       authorize(admin,req,write);
+      if(url==="/v1/admin"){
+        if(!["GET","POST"].includes(method))fail(405);
+        const data=await body(req,4096);
+        if(method==="GET"&&data.length)fail(400);
+        return send(200,manage(admin,req,method==="POST"?json(data):null));
+      }
       const data=await body(req,method==="PUT"?4194304:8192);
       // 接收正文可能很慢，使用最新的设备和成员授权。只缓存每库独立的队列和文件实例。
       const {id:device,device:policy,key,user,access}=authorize(admin,req,write);
-      if(url==="/v1/libraries"&&method==="GET")return send(200,libraries(access,user));
+      if(url==="/v1/libraries"&&method==="GET")return send(200,libraries(access,user,policy));
       const {store,jobs}=scope(key);
       const {storageOnly}=store;
       if(method==="GET"&&url==="/v1/sync-revision")return send(200,{revision:store.syncRevision()});
@@ -187,7 +193,14 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
         fs.unlinkSync(f);store.changed(p);jobs.mark();return send(204);
       }
       fail(405);
-    }catch(e){send(e.status||(e.code==="ENOENT"?404:400),{error:"未完成请求"});}
+    }catch(e){
+      if(req.url==="/v1/admin"){
+        const messages={400:"请检查管理操作参数",401:"请重新配对设备",403:"此设备没有管理权限",405:"不支持的请求方式",413:"提交的内容过长"};
+        const status=e.status||500;
+        return send(status,{error:e instanceof AccessError?e.message:messages[status]??"管理操作失败，请稍后重试"});
+      }
+      send(e.status||(e.code==="ENOENT"?404:400),{error:"未完成请求"});
+    }
   });
   server.requestTimeout=30000;
   server.headersTimeout=10000;

@@ -855,6 +855,8 @@ fn main() {
             quick_clip::library::resume_research,
             quick_clip::service::service_tasks,
             quick_clip::service::service_libraries,
+            quick_clip::service::service_admin,
+            quick_clip::service::copy_pair_ticket,
             quick_clip::service::service_analyze,
             quick_clip::locations::choose_folder,
             quick_clip::locations::configure_storage,

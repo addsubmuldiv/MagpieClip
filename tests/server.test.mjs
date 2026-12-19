@@ -13,7 +13,7 @@ import {loadResearch} from "../src/library/research-store.js";
 import {parse} from "../src/library/notes.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
-const admin=(dir,...args)=>execFileSync(process.execPath,["server/admin.mjs",...args],{cwd:root,env:{...process.env,MAGPIE_DATA:dir},encoding:"utf8"}).trim();
+const admin=(dir,...args)=>execFileSync(process.execPath,["server/admin.mjs",...args],{cwd:root,env:{...process.env,MAGPIE_DATA:dir},encoding:"utf8",stdio:"pipe"}).trim();
 const win=process.platform==="win32";
 const sh=win?path.join(process.env.ProgramFiles,"Git","bin","sh.exe"):"sh";
 const skip=win&&!fs.existsSync(sh)?"需要 Git for Windows 自带的 sh 和 OpenSSL":false;
@@ -37,8 +37,10 @@ const scoped=(client,id)=>({
   request:(method,p,body="",headers={})=>client.request(method,p,body,{...headers,"X-Magpie-Library":id})
 });
 function invitation(dir,address,user,...flags){
-  const ticket=admin(dir,"pair","test","--user",user,...flags);
-  assert.ok(ticket.startsWith("mc2."));
+  return redeem(admin(dir,"pair","test","--user",user,...flags),address,user);
+}
+function redeem(ticket,address,user){
+  assert.ok(ticket.startsWith(user==="owner"?"mc1.":"mc2."));
   const {ca,code,user:target}=JSON.parse(Buffer.from(ticket.slice(4),"base64url"));
   assert.equal(target.id,user);
   return async (version=2)=>{
@@ -246,7 +248,10 @@ test("Legacy owner, private libraries and pairing tickets stay separate on the s
   jobs.control("pause");
   store.save("model.json",{enabled:true,dailyRequests:0});
   await owner.request("POST","/v1/analyze",JSON.stringify({path:file,version:digest(raw)}));
-  assert.equal((await libraries(owner)).user.id,"owner");
+  const legacy=await libraries(owner);
+  assert.equal(legacy.user.id,"owner");
+  assert.equal(legacy.canAdmin,false);
+  await assert.rejects(owner.request("GET","/v1/admin"),/403/);
   assert.equal((await owner.read(file)).raw,raw);
 
   admin(dir,"add-user","alice","小明");
@@ -303,7 +308,7 @@ test("Only named members see shared documents, attachments, research, history an
   assert.match(team,/^s_[a-zA-Z0-9_-]+$/);
   admin(dir,"grant",team,"alice");
   const write=scoped(alice,team),peer=scoped(bob,team),viewer=scoped(readOnly,team);
-  assert.deepEqual((await libraries(alice)).libraries.find(l=>l.id===team),{id:team,name:"课题协作",kind:"shared"});
+  assert.deepEqual((await libraries(alice)).libraries.find(l=>l.id===team),{id:team,name:"课题协作",kind:"shared",readonly:false});
   for(const client of [owner,bob]){
     assert.ok(!(await libraries(client)).libraries.some(l=>l.id===team));
     await assert.rejects(revision(scoped(client,team)),/403/);
@@ -335,7 +340,13 @@ test("Only named members see shared documents, attachments, research, history an
     await assert.rejects(peer.request("PUT","peer.md","test",create),/403/);
   };
   await forbidden();
+  admin(dir,"grant",team,"bob","--readonly");
+  assert.equal((await libraries(bob)).libraries.find(l=>l.id===team).readonly,true);
+  assert.equal((await peer.request("GET",file)).data.toString(),raw);
+  await assert.rejects(peer.request("PUT","peer.md","test",create),/403/);
   admin(dir,"grant",team,"bob");
+  assert.equal((await libraries(bob)).libraries.find(l=>l.id===team).readonly,false);
+  assert.equal((await libraries(readOnly)).libraries.find(l=>l.id===team).readonly,true);
   // 桌面同时在登录名和请求头中指定共享库。缺失或不一致时不可退回个人库。
   const auth={Authorization:"Basic "+Buffer.from(bob.device.id+"~"+team+":"+bob.device.token).toString("base64")};
   await assert.rejects(bob.request("GET",file,"",auth),/403/);
@@ -361,4 +372,125 @@ test("Only named members see shared documents, attachments, research, history an
   assert.ok(!(await libraries(bob)).libraries.some(l=>l.id===team));
   assert.equal((await write.request("GET",file)).data.toString(),raw);
   await assert.rejects(bob.read(file),/404/);
+});
+
+// 管理页只应收到展示字段。检查所有成功响应，配对码仅在刚生成时出现一次。
+async function manage(client,action){
+  const {data}=await client.request(action?"POST":"GET","/v1/admin",JSON.stringify(action));
+  const result=JSON.parse(data);
+  const fields=(row,...names)=>assert.deepEqual(Object.keys(row).sort(),names.sort());
+  fields(result,"users","libraries","devices",...(action?.action==="pair"?["ticket"]:[]));
+  for(const row of result.users)fields(row,"id","name");
+  for(const row of result.devices)fields(row,"id","label","user","mode","admin","current");
+  for(const row of result.libraries){
+    fields(row,"id","name","members");
+    for(const member of row.members)fields(member,"user","role");
+  }
+  return result;
+}
+async function adminServer(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-admin-"));
+  init(dir);
+  const {address,server}=await start(dir,true);
+  t.after(async()=>{if(server.listening)await stop(server);fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=await pair(dir,address);
+  admin(dir,"grant-admin",owner.device.id);
+  const run=action=>manage(owner,action);
+  const invite=async(user,mode,label)=>{
+    const {ticket}=await run({action:"pair",user,mode,label});
+    await run(); // 配对码尚未使用，刷新管理页也不能再次读取。
+    return redeem(ticket,address,user)();
+  };
+  return {dir,owner,run,invite};
+}
+
+test("Admin access belongs only to explicitly approved full-access owner devices",{skip},async t=>{
+  const {dir,owner,run,invite}=await adminServer(t);
+  const add={action:"add-user",user:"alice",name:"小明"};
+  const denied=async client=>{
+    await assert.rejects(manage(client),/403/);
+    await assert.rejects(manage(client,{...add,user:"bob"}),/403/);
+  };
+  assert.equal((await libraries(owner)).canAdmin,true);
+  const initial=await run();
+  assert.deepEqual(initial.devices,[{id:owner.device.id,user:"owner",label:"test",mode:"write",admin:true,current:true}]);
+  await denied(scoped(owner,"personal"));
+  assert.deepEqual((await run(add)).users.find(u=>u.id==="alice"),{id:"alice",name:"小明"});
+  await assert.rejects(run(add),/409/);
+  await assert.rejects(run({action:"grant-admin",device:owner.device.id}),/400/);
+  await assert.rejects(run({action:"pair",user:"alice",mode:"write",label:"Mac",admin:true}),/400/);
+  await assert.rejects(run({action:"pair",user:"alice",mode:"admin",label:"Mac"}),/400/);
+  await assert.rejects(run({action:"pair",user:"missing",mode:"write",label:"Mac"}),/400/);
+  const otherOwner=await invite("owner","write","Mac");
+  const reader=await invite("owner","read","阅读");
+  const append=await invite("owner","append","采集");
+  const member=await invite("alice","write","小明的电脑");
+  for(const client of [reader,append,member]){
+    assert.throws(()=>admin(dir,"grant-admin",client.device.id));
+    assert.equal((await libraries(client)).canAdmin,false);
+    await denied(client);
+  }
+  await denied(otherOwner);
+  assert.equal((await libraries(otherOwner)).canAdmin,false);
+  const state=await run();
+  assert.equal(state.users.length,2);
+  assert.deepEqual(state.devices.filter(d=>d.current||d.admin),initial.devices);
+  assert.deepEqual(state.devices.find(d=>d.id===append.device.id),
+    {id:append.device.id,user:"owner",label:"采集",mode:"append",admin:false,current:false});
+  admin(dir,"grant-admin",otherOwner.device.id);
+  for(const client of [owner,otherOwner])await assert.rejects(run({action:"revoke",device:client.device.id}),/409/);
+  assert.equal((await manage(otherOwner)).devices.find(d=>d.current).id,otherOwner.device.id);
+  admin(dir,"remove-admin",otherOwner.device.id);
+  await denied(otherOwner);
+  assert.equal((await libraries(otherOwner)).canAdmin,false);
+  assert.equal((await libraries(owner)).canAdmin,true);
+});
+
+test("Admin changes to shared roles and paired devices take effect independently",{skip},async t=>{
+  const {owner,run,invite}=await adminServer(t);
+  await run({action:"add-user",user:"alice",name:"小明"});
+  const createTeam={action:"add-library",name:"研究组"};
+  const {id:library}=(await run(createTeam)).libraries[0];
+  await assert.rejects(run(createTeam),/409/);
+  const role=(role,user="alice")=>run({action:"set-role",library,user,role});
+  await assert.rejects(role("admin"),/400/);
+  await assert.rejects(role("read","missing"),/400/);
+  const alice=await invite("alice","write","Windows"),mac=await invite("alice","write","Mac");
+  const reader=await invite("alice","read","阅读"),append=await invite("alice","append","采集");
+  const team=alice.forLibrary(library);
+  await assert.rejects(team.read("team.md"),/403/);
+  await role("write");
+  const renamed=await run({action:"rename-library",library,name:"共享课题"});
+  assert.deepEqual(renamed.libraries,[{id:library,name:"共享课题",members:[{user:"alice",role:"write"}]}]);
+  const info=async client=>(await libraries(client)).libraries.find(l=>l.id===library);
+  assert.equal((await info(alice)).name,"共享课题");
+  assert.equal((await info(reader)).readonly,true);
+  assert.equal((await info(append)).readonly,false);
+  await role("write","owner");
+  await assert.rejects(manage(scoped(owner,library)),/403/);
+  await assert.rejects(manage(scoped(owner,library),createTeam),/403/);
+  const file="team.md",content="协作资料",edit={"If-Match":'"'+digest(content)+'"'};
+  await append.forLibrary(library).request("PUT",file,content,create);
+  await assert.rejects(append.forLibrary(library).request("PUT",file,"修改",edit),/403/);
+  await assert.rejects(reader.forLibrary(library).request("PUT","new.md","新增",create),/403/);
+  await role("read");
+  assert.equal((await info(alice)).readonly,true);
+  assert.equal((await team.read(file)).raw,content);
+  await assert.rejects(team.request("PUT",file,"修改",edit),/403/);
+  await assert.rejects(team.request("DELETE",file,"",edit),/403/);
+  await assert.rejects(append.forLibrary(library).request("PUT","new.md","新增",create),/403/);
+  await alice.request("PUT",file,"个人资料",create);
+  assert.equal((await mac.read(file)).raw,"个人资料");
+  await role("write");
+  await team.request("PUT",file,"修改",edit);
+  const revoked=await run({action:"revoke",device:mac.device.id});
+  assert.ok(!revoked.devices.some(d=>d.id===mac.device.id));
+  await assert.rejects(mac.read(file),/401/);
+  await assert.rejects(mac.forLibrary(library).read(file),/401/);
+  assert.equal((await team.read(file)).raw,"修改");
+  await role("none");
+  assert.equal(await info(alice),undefined);
+  await assert.rejects(team.read(file),/403/);
+  assert.equal((await alice.read(file)).raw,"个人资料");
+  assert.equal((await scoped(owner,library).request("GET",file)).data.toString(),"修改");
 });

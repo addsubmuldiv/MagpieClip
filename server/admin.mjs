@@ -1,12 +1,11 @@
 import {init,digest,random,decode,research,note,attachment,valid} from "./store.mjs";
 import {decodeFeed} from "../src/library/feed-store.js";
 import {validateRules} from "../src/library/research-store.js";
-import {X509Certificate} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {createService} from "./http.mjs";
 import {parseArgs} from "node:util";
-import {changeDirectory,devices,directory,issue,openSpace,revoke,userInfo} from "./access.mjs";
+import {changeDirectory,devices,directory,issue,openSpace,revoke,setAdmin,userInfo} from "./access.mjs";
 
 const dir=path.resolve(process.env.MAGPIE_DATA||"/data");
 const {positionals,values:options}=parseArgs({allowPositionals:true,options:{
@@ -17,10 +16,12 @@ const [cmd,arg,flag]=positionals;
 const backup=cmd==="import"||cmd==="export";
 if(options.user!==undefined&&cmd!=="pair"&&!backup||
    options.library!==undefined&&(!backup||options.user!==undefined)||
-   options.apply&&!backup||(options.readonly||options.append||options.qr)&&cmd!=="pair")
+   options.apply&&!backup||(options.append||options.qr)&&cmd!=="pair"||
+   options.readonly&&cmd!=="pair"&&cmd!=="grant")
   throw Error("请检查命令参数");
 const args={serve:[0],users:[0],libraries:[0],devices:[0],"add-user":[1,2],"add-library":[1],
-  grant:[2],remove:[2],revoke:[1],"revoke-user":[1],pair:[1],export:[1],import:[1]};
+  grant:[2],remove:[2],revoke:[1],"revoke-user":[1],pair:[1],export:[1],import:[1],
+  "grant-admin":[1],"remove-admin":[1]};
 if(Object.hasOwn(args,cmd)&&!args[cmd].includes(positionals.length-1))throw Error("请检查参数个数，含空格的名称请加引号");
 if(!fs.existsSync(path.join(dir,"private/info.json")))throw Error("请先初始化独立目录");
 const admin=init(dir);
@@ -28,26 +29,30 @@ if(cmd==="serve"){
   const {server}=createService(dir);
   server.listen(17643,process.env.MAGPIE_BIND||"127.0.0.1",()=>console.log("MagpieClip ready"));
   process.once("SIGTERM",()=>server.close(()=>process.exit(0)));
-}else if(["add-user","add-library","grant","remove"].includes(cmd)){
-  console.log(changeDirectory(admin,cmd,arg,flag));
+}else if(cmd==="add-user"){
+  console.log(changeDirectory(admin,{action:cmd,user:arg,name:flag??arg}));
+}else if(cmd==="add-library"){
+  console.log(changeDirectory(admin,{action:cmd,name:arg}));
+}else if(cmd==="grant"||cmd==="remove"){
+  const role=cmd==="remove"?"none":options.readonly?"read":"write";
+  console.log(changeDirectory(admin,{action:"set-role",library:arg,user:flag,role}));
 }else if(cmd==="users"){
   for(const [id,v] of Object.entries(directory(admin).users))console.log(id,v.name);
 }else if(cmd==="libraries"){
-  for(const [id,v] of Object.entries(directory(admin).shared))console.log(id,v.name,v.members.join(","));
+  for(const [id,v] of Object.entries(directory(admin).shared))
+    console.log(id,v.name,[...v.members,...(v.readers??[]).map(user=>user+":read")].join(","));
 }else if(cmd==="pair"){
   if(options.readonly&&options.append)throw Error("只读和仅追加不能同时选择");
-  const {code,user}=issue(admin,options.user??"owner",arg,!!options.readonly,!!options.append);
-  const info=admin.read("info.json");
-  const ca=new X509Certificate(fs.readFileSync(admin.file("ca.crt"))).raw.toString("base64");
-  const ticket=(user.id==="owner"?"mc1.":"mc2.")+Buffer.from(JSON.stringify({...info,ca,code,user})).toString("base64url");
+  const ticket=issue(admin,options.user??"owner",arg,options.readonly?"read":options.append?"append":"write");
   if(options.qr){
     const {default:qr}=await import("qrcode-generator");
     const q=qr(0,"L");q.addData(ticket);q.make();console.log(q.createAscii(1,4));
   }
   console.log(ticket);
-}else if(["devices","revoke","revoke-user"].includes(cmd)){
-  if(cmd!=="devices")revoke(admin,arg,cmd==="revoke-user");
-  for(const [id,d] of Object.entries(devices(admin)))console.log(id,d.label,d.readonly?"read":d.appendOnly?"append":"write",d.user??"owner");
+}else if(["devices","revoke","revoke-user","grant-admin","remove-admin"].includes(cmd)){
+  if(cmd==="grant-admin"||cmd==="remove-admin")setAdmin(admin,arg,cmd==="grant-admin");
+  else if(cmd!=="devices")revoke(admin,arg,cmd==="revoke-user");
+  for(const d of devices(admin))console.log(d.id,d.label,d.mode,d.user,...(d.admin?["admin"]:[]));
 }else if(backup){
   const access=directory(admin);
   const user=userInfo(access,options.user??"owner");
@@ -94,4 +99,4 @@ if(cmd==="serve"){
     if(fs.existsSync(dest))fs.renameSync(dest,dest+".before-"+random());
     fs.renameSync(staging,dest);
   }
-}else throw Error("serve | add-user ID [NAME] | users | add-library NAME | libraries | grant LIBRARY USER | remove LIBRARY USER | pair NAME [--user ID] [--readonly | --append] [--qr] | devices | revoke ID | revoke-user USER | export DIR | import DIR [--user ID | --library ID] [--apply]");
+}else throw Error("serve | add-user ID [NAME] | users | add-library NAME | libraries | grant LIBRARY USER [--readonly] | remove LIBRARY USER | pair NAME [--user ID] [--readonly | --append] [--qr] | devices | grant-admin ID | remove-admin ID | revoke ID | revoke-user USER | export DIR | import DIR [--user ID | --library ID] [--apply]");

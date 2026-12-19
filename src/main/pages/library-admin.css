@@ -1,0 +1,89 @@
+.library-actions,
+.library-admin .la-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.library-admin {
+  min-width: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.library-admin .la-tabs {
+  display: flex;
+  padding: 3px;
+  gap: 4px;
+  background: var(--hov);
+  border-radius: 9px;
+}
+.library-admin .la-tabs button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  font: inherit;
+  color: var(--sec);
+  background: transparent;
+  border-radius: 6px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.library-admin .la-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--card);
+  box-shadow: 0 1px 3px var(--line);
+  font-weight: 600;
+}
+.library-admin .la-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.library-admin .la-row > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+.library-admin .la-list {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.library-admin .la-list .la-row { padding: 9px 0; }
+.library-admin .la-list .la-row + .la-row { border-top: 1px solid var(--line); }
+.library-admin .la-list select { width: 104px; }
+.library-admin .la-panel {
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.library-admin .la-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 8px;
+}
+.library-admin .la-panel :is(input,select,textarea) { background: var(--card); }
+.library-admin textarea {
+  height: 64px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 6px;
+  resize: none;
+  user-select: text;
+}
+.library-admin .row-sub { margin-top: 2px; }
+.library-admin :disabled { opacity: 0.65; cursor: default; }
+@media(max-width: 450px) {
+  .library-admin > .la-row { flex-wrap: wrap; }
+  .library-admin > .la-row > select:first-child { flex-basis: 100%; }
+  .library-admin .la-buttons .btn.sm { padding: 0 6px; }
+}
