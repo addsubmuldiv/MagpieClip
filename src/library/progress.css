@@ -1,0 +1,19 @@
+.progressPref{display:inline-flex;align-items:center;gap:6px;color:var(--sec);font-size:13px;cursor:pointer}
+.progressSection{display:block;margin:24px 0;color:var(--text);font-size:14px}
+.progressSection h2{font-size:16px;line-height:1.5;margin:0 0 10px}
+.progressSection>p,.progressCard p{margin:6px 0;line-height:1.65;color:var(--sec);font-size:14px;white-space:pre-wrap}
+.progressCard{padding:14px 18px;margin:8px 0;border:1px solid var(--line);border-radius:12px;background:var(--side)}
+.progressCard summary{cursor:pointer;font-weight:600}
+.progressCard .progressTitle{display:block;text-align:left;font-size:16px;line-height:1.5;font-weight:600;margin:4px 0;padding:0;color:var(--text)}
+.progressCard .progressTitle:hover{color:var(--accent);background:none}
+.progressCard .researchBar{margin:12px 0 0}
+.progressCard .primary{font-size:13px;padding:6px 12px}
+.progressQuestion{font-size:17px;line-height:1.6;margin:20px 0}
+.progressCard small{display:block;line-height:1.6}
+.progressSection .progressLine:hover{background:var(--hov)}
+.progressCard .researchBar .link{padding:6px 8px}
+.progressLine{width:100%;display:grid;grid-template-columns:128px minmax(0,1fr);align-items:baseline;gap:10px;text-align:left;padding:10px;border-top:1px solid var(--line);border-radius:0}
+.progressLine small{color:var(--sec);font-size:12px}
+.progressLine span{white-space:normal;overflow-wrap:anywhere}
+.progressLine:hover span{color:var(--accent)}
+@media(max-width:900px){.progressLine{grid-template-columns:1fr;gap:4px}}

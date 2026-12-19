@@ -4,7 +4,7 @@
 .topicNavRow .ellipsis{min-width:0;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 #researchTopics .topicAll{font-size:12px;color:var(--sec);padding-left:14px}
 body.research-open>main,body.research-open>#readerPane{display:none}
-body.research-open #navScroll>:not(#researchTopics) .active:not(#research),body.research-open #navScroll>button.active,body.research-open #navBottom .active{color:inherit;background:none;font-weight:inherit}
+body.research-open #navScroll>:not(#researchTopics) .active:not(#research),body.research-open #navScroll>button.active:not(#today),body.research-open #navBottom .active{color:inherit;background:none;font-weight:inherit}
 body.research-open #navScroll>:not(#researchTopics) .active small,body.research-open #navScroll>button.active small{color:var(--muted)}
 .researchWorkspace{grid-column:2/-1;grid-row:1;min-width:0;overflow:auto;scrollbar-width:thin;background:var(--card);padding:clamp(18px,3vw,48px)}
 .researchWorkspace .researchContent{margin:auto;max-width:860px;max-height:none;overflow:visible;padding:0 0 48px}

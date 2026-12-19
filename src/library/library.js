@@ -41,6 +41,7 @@ async function post(cmd,data={}){
     if(id!==revision||data.canApply&&!data.canApply())return;
     loading=false;
     const next=result.status.identity;
+    const changed=identity!==next;
     feed.context(next,result.status.service===true);
     if(identity!==next){
       clearAttachments();
@@ -68,6 +69,7 @@ async function post(cmd,data={}){
       search.set("");selected=target.name;
     }
     finish(result);
+    if(changed&&!target)research.start();
   }catch(error){
     if(id!==revision||data.canApply&&!data.canApply())return;
     if(data.canApply){sync.failure(error);return;}

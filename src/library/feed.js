@@ -45,7 +45,9 @@ function drawSources(parent,r,sources,visit){
 export function mountFeed({research,notify,directory,reload,openSettings}){
   const nav=document.getElementById("feed"),roots=research.list;
   let current={},d,body,tabs,error,selected="动态",pageSize=30;
-  let currentStatus;
+  let currentStatus,priority;
+  const first=row=>Number(row.r===priority?.r&&
+    (row.h?row.h.id===priority.h?.id:row.event.key===priority.event?.key));
   const jobs=createJobs({roots,context:()=>current,directory,reload,render,generate,
     progress:task=>{if(currentStatus?.isConnected)currentStatus.textContent=task.status;}
   });
@@ -166,6 +168,35 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
           button("不相关",()=>apply(next=>((next.rejected??={})[n.id]??=[]).push(t.id))));
       }
     }else card.append(el("p",event.detail));
+    if(event.signal&&event.h){
+      const {h,signal:{old,original,quote,stance}}=event;
+      card.append(el("strong",stance+" · "+h.text));
+      const source=cite({note:n,text:quote});
+      drawSources(card,r,[cite({note:old,text:original}),source],visit);
+      const kinds=el("details");
+      kinds.append(el("summary","收录为证据"),el("small","请核对条件，再把新资料记入假设。"));
+      const choices=el("div",null,"feedActions");
+      kinds.append(choices);card.append(kinds);
+      for(const kind of ["支持","反对","待判断"]){
+        const accept=button("记为"+kind,async()=>{
+          accept.disabled=true;
+          const ok=await change(r,data=>{
+            const target=data.hypotheses.find(item=>item.id===h.id);
+            if(!target||target.status!=="待验证"||target.text!==h.text||
+              target.evidence?.some(e=>e.source?.id===n.id))throw Error("假设或证据已变化。");
+            const id=uid();
+            (target.evidence??=[]).push({id,title:n.title,kind,updated:Date.now(),source});
+            (target.history??=[]).push({at:Date.now(),status:target.status,comment:"添加"+kind+"证据「"+n.title+"」"});
+            data.actions[key]={state:"read"};
+            // 手动判断的反证保留在历史中，不再要求用户立刻处理同一条记录。
+            const doc=r.data.docs.find(v=>v.id===target.doc);
+            if(kind==="反对"&&doc)data.actions[["假设出现反证",doc.id,doc.version,h.id,id].join(":")]={state:"read"};
+          });
+          if(ok)notify("证据已加入假设");else accept.disabled=false;
+        });
+        choices.append(accept);
+      }
+    }
     if(event.h)card.append(button("复核假设",()=>editHypothesis(r,event.h)));
     if(row){
       const sources=[{note:n,text:row.sourceQuote||evidence(n)},{note:row.note,text:row.quote}];
@@ -242,6 +273,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     const online=roots().filter(r=>r.feed).reduce((sum,r)=>sum+unreadCount(r),0);
     const count=all.filter(e=>e.state==="new").length+pending.filter(j=>j.problem).length+online;
     nav.querySelector("small").textContent=count||"";
+    research.progress({events:all,hypotheses},open);
     if(!d?.open)return;
     body.replaceChildren();tabs.replaceChildren();error.textContent="";
     if(locations.some(r=>r.shared&&r.conflict))error.textContent="研究记录有冲突，已分开显示。";
@@ -264,7 +296,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     }
     let total=hypotheses.length;
     if(selected==="假设"){
-      for(const {r,h} of hypotheses.sort((a,b)=>b.h.updated-a.h.updated).slice(0,pageSize)){
+      for(const {r,h} of hypotheses.sort((a,b)=>first(b)-first(a)||b.h.updated-a.h.updated).slice(0,pageSize)){
         const card=el("div",null,"feedCard");
         const names=r.data.rules.topics.filter(t=>h.topics.includes(t.id)).map(t=>t.title);
         card.append(el("small",[locationOf(r),h.status,...names].join(" · ")),el("b",h.text));
@@ -285,7 +317,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
           body.append(button("取消静音 · "+(t?.title||"已移出的课题"),()=>change(r,data=>data.muted=data.muted.filter(k=>k!==id))));
         }
       }
-      const rows=all.filter(e=>(e.state==="new")===(selected==="动态")).sort((a,b)=>b.event.time-a.event.time);
+      const rows=all.filter(e=>(e.state==="new")===(selected==="动态")).sort((a,b)=>first(b)-first(a)||b.event.time-a.event.time);
       total=rows.length;
       rows.slice(0,pageSize).forEach(drawEvent);
     }
@@ -311,12 +343,15 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
   window.addEventListener("research-updated",update);
   window.addEventListener("focus",render);
   window.addEventListener("storage",e=>{if(!e.key||e.key===permissionsKey||e.key.startsWith(jobKey))jobs.checkPermissions();});
-  nav.onclick=()=>{
+  function open(row){
+    priority=row;
     d=dialog("研究动态");tabs=el("div",null,"topicTabs");body=el("div",null,"feedBody");error=el("p",null,"danger");
     d.append(tabs,error,body);
-    if(jobs.list().some(j=>j.problem))selected="任务";
+    if(row)selected=row.h?"假设":row.state==="new"?"动态":"已处理";
+    else if(jobs.list().some(j=>j.problem))selected="任务";
     render();
-  };
+  }
+  nav.onclick=()=>open();
   return {
     hypothesis,
     busy:()=>!!jobs.active(),

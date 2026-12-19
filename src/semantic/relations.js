@@ -107,7 +107,7 @@ export function mechanismQuotes(body){
 const metrics=/吞吐量?|准确率|精度|错误率|延迟|时延|耗时|成本|收入|销量|转化率|产量|满意度|能耗|throughput|accuracy|latency|revenue|costs?/gi;
 const up=/提高|提升|增大|增加|上升|上涨|增长|improv|increas|rose|higher/i;
 const down=/下降|降低|减少|减小|下跌|下滑|decreas|reduc|fell|lower/i;
-function trends(line){
+export function trends(line){
   const result=new Map();
   for(const clause of line.split(/[，,；;]/)){
     if(/没有|未|不|无明显|能否|是否|可能|[？?]|\b(?:no|not|might|could)\b/i.test(clause))continue;

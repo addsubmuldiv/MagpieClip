@@ -1,6 +1,7 @@
 import {related} from "./research-engine.js";
 import {rediscover} from "./study-log.js";
 import {attachDecisions,hypothesisIndex} from "./feed-hypotheses.js";
+import {progressSignals} from "./research-progress.js";
 
 // 只持久化人工选择和经授权产生的结果。课题建议、失效引文等随当前库重算。
 const strings=a=>Array.isArray(a)&&a.every(s=>typeof s==="string");
@@ -88,6 +89,13 @@ export function eventsFor({docs,rules},data,insights){
     if(!doc)continue;
     for(const e of h.evidence||[])if(e.url&&e.kind==="待判断"||e.kind==="反对")
       add(e.kind==="反对"?"假设出现反证":"联网资料待核对",doc,h.text+" · "+e.title,{h,time:e.updated},h.id+":"+e.id);
+  }
+  for(const signal of progressSignals(docs,data.hypotheses,insights)){
+    const {kind,n,h,old,detail,stamp}=signal;
+    const topics=[...new Set([...n.topicIds,...old.topicIds])];
+    add(kind,n,detail,{signal,h,topics,row:signal.row},stamp);
+    // 同一对资料有具体行动建议时，省去重复的普通联系。
+    seen.add([n.id+":"+n.version,old.id+":"+old.version].sort().join(","));
   }
   const titles=new Map(rules.topics.map(t=>[t.id,t.title]));
   for(const n of docs){
