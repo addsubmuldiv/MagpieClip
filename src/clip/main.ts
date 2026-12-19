@@ -10,7 +10,7 @@ import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type A
 import { applyTemplate, convert, formatNote, webSource } from "./format";
 import { currentTemplate, inferTemplate, restoreTemplate } from "./templates";
 import { checkIdentity } from "./identity";
-import {permissions, permissionsKey, prepareJob} from "./permissions.js";
+import {permissions, permissionsKey, saveCapture} from "./permissions.js";
 import { bindActions, tagEditor } from "./controls";
 
 interface Draft { text: string; html: string; app: string; folder: string; source?: string; recovery?:Entry }
@@ -474,24 +474,13 @@ form.onsubmit = async event => {
   busy = submit.disabled = cancel.disabled = true;
   error.textContent = "";
   form.inert = true;
-  let jobKey="";
   try {
-    const allowed=permissions();
     const values = draftContent();
-    const magpieId=draftId();
-    const content=formatNote({...values,magpieId,magpieOriginal:beforeAI&&beforeAI!==values.body?beforeAI:undefined});
-    const research=event.submitter?.id==="saveResearch";
-    let queueFailed=false;
-    if(!skipAI.checked&&body.value.trim()){
-      try {jobKey=await prepareJob(magpieId,options,values,organizedBody===body.value);}
-      catch {queueFailed=true;}
-    }
-    if(research){try{localStorage.setItem("research.focus",magpieId);}catch{/* 存储受限时仍允许保存 */}}
-    const current=permissions();
-    // 若正文还要整理，等待最终版本再提交给共享库，避免同一次保存产生两笔分析请求。
-    const allowResearch=!!jobKey&&allowed.research&&current.research&&!(current.organize&&organizedBody!==body.value);
-    await invoke("save_clip", { content, destination: draft.folder, research, background:!!jobKey,
-      allowResearch, allowCross:allowResearch&&allowed.cross&&current.cross });
+    const {queueFailed}=await saveCapture({
+      id:draftId(),scope:options,values,original:beforeAI,destination:draft.folder,
+      research:event.submitter?.id==="saveResearch",
+      skipAI:skipAI.checked||!body.value.trim(),alreadyOrganized:organizedBody===body.value,
+    });
     saved = true;
     try { await writer?.clear(); }
     catch(e){error.textContent="摘录已保存。"+String(e);return;}
@@ -503,7 +492,6 @@ form.onsubmit = async event => {
     }
     await closeWindow();
   } catch (e) {
-    if(!saved&&jobKey)localStorage.removeItem(jobKey);
     error.textContent = String(e);
   } finally {
     busy = cancel.disabled = false;

@@ -1,7 +1,7 @@
 import {patchNote,parse} from "../library/notes.js";
 import {instructions,parseAnalysis} from "../shared/researchAnalysis.js";
 import {aiFailure} from "../shared/aiResult.js";
-import {jobKey,loadJobs,nextJob} from "../library/feed-store.js";
+import {jobKey,loadJobs,nextJob} from "./job-queue.js";
 import {bindCitations,researchRows,validResearchRows} from "../library/ai-batch.js";
 import {describeProgress} from "../shared/aiRequest.js";
 

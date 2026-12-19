@@ -1,0 +1,11 @@
+export interface ClipData {
+  title: string; body: string; source: string; tags: string; note: string; app: string; magpieId?:string; magpieOriginal?:string; summary?: string; summaryPosition?: "top"|"bottom"; image?: string; images?: string[]; magpieDocument?: {name:string;title:string;created:string};
+}
+export interface ClipTemplate {
+  name: string; domain: string; tags: string; pattern: string;
+}
+
+export function splitTags(raw:string):string[];
+export function formatNote(data:ClipData):string;
+export function selectTemplate(templates:ClipTemplate[],source:string):ClipTemplate|undefined;
+export function applyTemplate(t:ClipTemplate|undefined,data:ClipData):ClipData;

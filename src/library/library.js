@@ -77,6 +77,7 @@ async function post(cmd,data={}){
     if(data.canApply){sync.failure(error);return;}
     loading=false;
     library.reset();
+    clearAttachments();
     feed.context("",false);
     identity="";
     research.load({},[]);
@@ -89,6 +90,7 @@ function openSettings(page){
 }
 $("settings").onclick=()=>openSettings();
 listen("storage-changed",()=>{
+  clearAttachments();
   library.reset();identity="";feed.context("",false);research.load({},[]);sync.reset();
   loading=true;folders=[];finish({});
   void post("load");

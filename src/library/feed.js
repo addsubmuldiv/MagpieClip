@@ -9,7 +9,7 @@ import {dismissLink} from "./research-insights.js";
 import {permissionsKey} from "../clip/permissions.js";
 import {recordDecision,linkedHypotheses} from "./study-log.js";
 import {studyTools} from "./study-ui.js";
-import {openStudy,startSubscriptions,renderUpdates,unreadCount} from "./online.js";
+import {openStudy,startSubscriptions,resetSubscriptions,renderUpdates,unreadCount} from "./online.js";
 import "./feed.css";
 
 function el(tag,text,cls){
@@ -363,7 +363,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
     hypothesis,
     busy:()=>!!jobs.active(),
     context(identity,service){
-      if(identity!==current.identity){jobs.reset();d?.close();}
+      if(identity!==current.identity){jobs.reset();resetSubscriptions();d?.close();}
       current={identity,service};
     }
   };

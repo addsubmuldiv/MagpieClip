@@ -1,8 +1,9 @@
+import {createOnline} from "../core/online.js";
 import {invoke} from "@tauri-apps/api/core";
 import {permissions,permissionsKey} from "../clip/permissions.js";
 import {uid} from "./research-store.js";
 import {analysisDialog} from "./research-ai.js";
-import {sources,allowedUrl,results,groupRows,suggestQuery,fields,prompt,comparison,reserve,applyResults} from "./online-engine.js";
+import {sources,allowedUrl,groupRows,suggestQuery,fields,prompt,comparison} from "./online-engine.js";
 import "./online.css";
 
 const el=(tag,text,cls)=>{
@@ -29,30 +30,13 @@ function checkbox(text,checked=false){
 const date=t=>new Date(t).toLocaleString("zh-CN");
 const names=keys=>keys.map(k=>sources[k]).join("、");
 const online=()=>permissions().network;
-const cancelled="检索已取消。";
-let app,clock,running=false;
-const requests=new Set();
-function stop(token){
-  token.cancel=true;
-  for(const request of token.ids)invoke("cancel_search",{request}).catch(()=>{});
-}
-async function search(query,channels,token){
-  if(!online())throw Error("请先开启联网检索。");
-  const run={id:uid(),time:Date.now(),query,sources:channels,errors:[],rows:[]};
-  requests.add(token);
-  try{
-    const fetched=await Promise.all(channels.map(async source=>{
-      const request=uid();
-      token.ids.add(request);
-      try{return results(source,await invoke("search_work",{query,source,request}));}
-      catch(e){run.errors.push(sources[source]+" · "+String(e));return [];}
-      finally{token.ids.delete(request);}
-    }));
-    if(token.cancel||!online())throw Error(cancelled);
-    run.rows=Array.from(new Map(fetched.flat().map(r=>[r.url,r])).values());
-    return run;
-  }finally{requests.delete(token);}
-}
+let app,clock;
+const client=createOnline({
+  storage:()=>localStorage,context:()=>app,online,uid,
+  fetchResults:args=>invoke("search_work",args),
+  cancel:request=>invoke("cancel_search",{request}),
+});
+const {search,stop,subscriptions}=client;
 
 export function resultCard(row){
   const card=el("article",null,"onlineItem");
@@ -210,27 +194,6 @@ export function openStudy({query="",topics=[],root:r,accept}){
   }
 }
 
-// 授权只留在确认订阅的本机。绝不从共享 Markdown 恢复联网任务或执行外部返回的命令。
-const prefix=r=>"magpieclip.sub."+r.feedIdentity+"."+r.key+".";
-function subscriptions(r){
-  if(!r.feedIdentity)return [];
-  const rows=[];
-  try{
-    for(const key of Object.keys(localStorage)){
-      if(!key.startsWith(prefix(r)))continue;
-      try{
-        const sub=JSON.parse(localStorage.getItem(key));
-        if(sub.id!==key||!Array.isArray(sub.sources)||!sub.sources.length||
-          !sub.sources.every(s=>Object.hasOwn(sources,s))||![24,72,168].includes(sub.hours)||
-          !Number.isInteger(sub.left)||sub.left<0||sub.left>500||!Array.isArray(sub.seen)||
-          !Array.isArray(sub.highlights)||typeof sub.query!=="string")continue;
-        rows.push(sub);
-      }catch{ /* 一条损坏的配置不得影响其他订阅 */ }
-    }
-  }catch{ /* 暂不可用的存储不执行任务 */ }
-  return rows;
-}
-function store(sub){localStorage.setItem(sub.id,JSON.stringify(sub));}
 function subscriptionControls(r,run,topic){
   const box=el("details",null,"onlineSubscribe"),row=el("div",null,"onlineRow");
   const schedule=el("select"),budget=el("input"),alert=checkbox("有新代码或疑似反例时提醒",true);
@@ -240,20 +203,11 @@ function subscriptionControls(r,run,topic){
   budget.setAttribute("aria-label","最多请求次数");
   const info=el("p");
   const save=button("确认订阅",()=>{
-    if(!online()||!app?.roots().includes(r)){info.textContent="请确认联网权限并重新打开课题。";return;}
-    if(!topic.value){info.textContent="请先在上方选择课题。";return;}
-    if(!budget.value||!budget.checkValidity()){info.textContent="请输入 "+budget.min+" 至 500 的整数。";return;}
-    const existing=subscriptions(r);
-    if(existing.some(s=>s.topic===topic.value&&s.query===run.query&&names(s.sources)===names(run.sources))){
-      info.textContent="已订阅，请到「研究动态 → 联网」中管理。";return;
-    }
     try{
-      const hours=Number(schedule.value);
-      store({id:prefix(r)+uid(),query:run.query,sources:run.sources,topic:topic.value,
-        hours,left:Number(budget.value),next:Date.now()+hours*3600000,seen:run.rows.map(row=>row.url),
-        highlights:[],alert:alert.input.checked});
+      client.subscribe(r,run,{topic:topic.value,hours:Number(schedule.value),
+        left:Number(budget.value),alert:alert.input.checked});
       info.textContent="已订阅，可在「研究动态 → 联网」暂停或删除。";app.render();
-    }catch{info.textContent="本机未能保存订阅，请检查可用空间。";}
+    }catch(e){info.textContent=e.message;}
   },"primary");
   row.append(schedule,"最多",budget,"次请求",alert.label,save);
   box.append(el("summary","按本次检索条件订阅"),el("p","本机知识库运行期间，按所选频率向 "+names(run.sources)+
@@ -274,9 +228,7 @@ export function renderUpdates(r,node){
       el("p",(topic?.title||"已移出")+" · "+names(sub.sources)+" · 每 "+sub.hours/24+" 天 · 剩余 "+sub.left+" 次请求"));
     if(sub.error)details.append(el("p",sub.error,"danger"));
     function update(patch){
-      const current=subscriptions(r).find(s=>s.id===sub.id);
-      if(current)store({...current,...patch});
-      for(const request of requests)if(request.sub===sub.id)stop(request);
+      client.update(r,sub.id,patch);
       app.render();
     }
     if(sub.unread)details.append(button("标为已读",()=>update({unread:false})));
@@ -287,8 +239,7 @@ export function renderUpdates(r,node){
     details.append(button(sub.alert?"关闭提醒":"开启提醒",()=>update({alert:!sub.alert})),
       button("删除订阅",b=>{
         if(b.textContent!=="确认删除"){b.textContent="确认删除";return;}
-        localStorage.removeItem(sub.id);
-        for(const request of requests)if(request.sub===sub.id)stop(request);
+        client.update(r,sub.id,null);
         app.render();
       }));
     if(sub.latest){
@@ -315,41 +266,27 @@ export function renderUpdates(r,node){
 }
 
 async function tick(){
-  if(running||!online())return;
-  running=true;
   try{
-    for(const r of app.roots()){
-      if(!r.feedIdentity||r.error||r.busy||r.feedIdentity!==app.identity)continue;
-      for(const sub of subscriptions(r)){
-        if(!r.data.rules.topics.some(t=>t.id===sub.topic))continue;
-        const next=reserve(sub,Date.now());
-        if(!next)continue;
-        store(next);
-        if(next.paused){app.render();return;}
-        const token={ids:new Set(),sub:sub.id};
-        const run=await search(sub.query,sub.sources,token);
-        if(token.cancel||localStorage.getItem(next.id)!==JSON.stringify(next))return;
-        const after=applyResults(next,run);
-        store(after);
-        if(after.unread&&!sub.unread&&app.roots().includes(r))app.notify("订阅有新线索，可在研究动态中查看。");
-        app.render();
-        return;
-      }
-    }
-  }catch(e){
-    if(String(e)!=="Error: "+cancelled)app.notify("订阅未能更新，请检查本机存储和联网设置。");
-  }finally{running=false;}
+    const result=await client.tick();
+    if(result?.alert)app?.notify("订阅有新线索，可在研究动态中查看。");
+    if(result?.updated)app?.render();
+  }catch{app?.notify("订阅未能更新，请检查本机存储和联网设置。");}
+}
+
+export function resetSubscriptions(){
+  client.stopAll();
+  app=undefined;
 }
 
 export function startSubscriptions(context){
-  if(app?.identity&&app.identity!==context.identity)for(const req of requests)stop(req);
+  if(app?.identity&&app.identity!==context.identity)client.stopAll();
   app=context;
   if(!clock){
     clock=setInterval(tick,60000);
     window.addEventListener("storage",e=>{
       if(e.key&&e.key!==permissionsKey)return;
-      if(!online())for(const req of requests)stop(req);
-      app.render();
+      if(!online())client.stopAll();
+      app?.render();
     });
   }
   void tick();

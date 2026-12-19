@@ -11,3 +11,10 @@ export {createResearchSession,createSessionBook} from "../library/research-sessi
 export {feedStore,eventsFor} from "../library/feed-store.js";
 export {digestModel,digestDiff} from "../library/research-digest.js";
 export {reportMarkdown,reportStatus} from "../library/research-report.js";
+export {formatNote,splitTags,applyTemplate,selectTemplate} from "./clip-format.js";
+export {createPermissions,permissionsKey} from "./permissions.js";
+export {createCapture} from "./capture.js";
+export {createDraftWriter} from "./drafts.js";
+export {createAttachmentCache} from "./attachments.js";
+export {createOnline} from "./online.js";
+export {createDuplicateHints} from "./identity.js";
