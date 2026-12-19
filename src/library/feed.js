@@ -43,7 +43,11 @@ function drawSources(parent,r,sources,visit){
 
 export function mountFeed({research,notify,directory,reload,openSettings,createJobs}){
   const nav=document.getElementById("feed"),roots=research.list;
-  let current={},d,body,tabs,error,selected="动态",pageSize=30;
+  const d=research.page(nav,"研究动态");
+  const tabs=el("div",null,"topicTabs"),body=el("div",null,"feedBody"),error=el("p",null,"danger");
+  d.content.classList.add("feedDialog");
+  d.content.append(tabs,error,body);
+  let current={},selected="动态",pageSize=30;
   let currentStatus,priority;
   const first=row=>Number(row.r===priority?.r&&
     (row.h?row.h.id===priority.h?.id:row.event.key===priority.event?.key));
@@ -124,7 +128,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
       save.disabled=false;
       if(!ok){message.textContent="知识库或假设已变化，请刷新后再试。";return;}
       box.close();
-      if(d?.open){selected="假设";render();body.scrollTop=0;}
+      if(d.open){selected="假设";render();d.pane.scrollTop=0;}
       else notify("已加入研究动态的假设列表");
     };
   }
@@ -284,7 +288,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
     if(locations.some(r=>r.shared&&r.conflict))error.textContent="研究记录有冲突，已分开显示。";
     for(const r of locations)if(r.error||r.feedError)error.textContent+=locationOf(r)+" · "+(r.error||r.feedError)+" ";
     for(const [tab,num] of [["动态",all.filter(e=>e.state==="new").length],["假设",hypotheses.length],["任务",pending.length],["联网",online],["体检"],["已处理"]]){
-      const b=button(tab+(num?" · "+num:""),()=>{selected=tab;pageSize=30;render();body.scrollTop=0;},"");
+      const b=button(tab+(num?" · "+num:""),()=>{selected=tab;pageSize=30;render();d.pane.scrollTop=0;},"");
       b.setAttribute("aria-pressed",String(selected===tab));tabs.append(b);
     }
     if(selected==="任务"){drawTasks(pending);return;}
@@ -352,8 +356,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
   window.addEventListener("storage",e=>{if(!e.key||e.key===permissionsKey||e.key.startsWith(jobKey))jobs.checkPermissions();});
   function open(row){
     priority=row;
-    d=dialog("研究动态");tabs=el("div",null,"topicTabs");body=el("div",null,"feedBody");error=el("p",null,"danger");
-    d.append(tabs,error,body);
+    d.show();
     if(row)selected=row.h?"假设":row.state==="new"?"动态":"已处理";
     else if(jobs.list().some(j=>j.problem))selected="任务";
     render();

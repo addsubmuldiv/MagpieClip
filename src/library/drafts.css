@@ -1,6 +1,5 @@
-#draftBox{width:min(640px,95vw)}
 #draftBox section{color:var(--danger)}
-#draftBox>div{max-height:56vh;overflow:auto}
+#draftBox>div{margin-top:12px}
 .draftLine{display:flex;align-items:center;gap:12px;padding:14px 2px;border-top:1px solid var(--line)}
 .draftLine div{flex:1;min-width:0}
 .draftLine b,.draftLine small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

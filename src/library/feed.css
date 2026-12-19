@@ -1,8 +1,8 @@
 #feed small:not(:empty){color:var(--accent);font-weight:600}
-.feedDialog{width:min(660px,94vw);max-height:90vh}
+dialog.feedDialog{width:min(660px,94vw);max-height:90vh}
 .feedDialog .topicTabs{margin:4px 0 8px;flex-wrap:wrap;gap:6px 16px}
 .feedDialog .danger:empty{display:none}
-.feedBody{overflow:auto;max-height:60vh;scrollbar-width:thin}
+.feedBody{overflow-wrap:anywhere}
 .feedCard{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .feedCard:last-child{border-bottom:none}
 .feedCard b{display:block;font-size:16px;margin-top:4px}

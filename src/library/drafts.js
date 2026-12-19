@@ -15,13 +15,12 @@ function markdown(v) {
   return "---\n"+front.join("\n")+"\n---\n\n"+(v.thought?"## 我的想法\n\n"+v.thought+"\n\n":"")+"## 摘录\n\n"+v.body;
 }
 
-export function mountDrafts({notify,resume}){
-  const link=$("drafts"), d=node("dialog");
-  d.id="draftBox";
-  d.innerHTML='<header><h2>本机草稿</h2><button type="button">关闭</button></header><button type="button" class="link" id="draftSettings">摘录与草稿设置</button><section role="alert"></section><div></div>';
-  document.body.append(d);
-  const box=d.querySelector("div"),error=d.querySelector("section");
-  d.querySelector("button").onclick=()=>d.close();
+export function mountDrafts({notify,resume,page}){
+  const link=$("drafts"),d=page(link,"本机草稿");
+  const settings=node("button","摘录与草稿设置","link"),box=node("div"),error=node("section");
+  settings.id="draftSettings";error.setAttribute("role","alert");
+  d.content.id="draftBox";
+  d.content.append(settings,error,box);
   let identity="", editing, readValues, request=0, closing=false;
   const state=$("draftState");
   const editor=$("write");
@@ -33,7 +32,7 @@ export function mountDrafts({notify,resume}){
       b.disabled=true;
       error.textContent="";
       try{await fn(b);}
-      catch(e){report(e);if(!d.open&&!document.querySelector("dialog[open]"))d.showModal();}
+      catch(e){if(d.open)report(e);else notify(String(e));}
       finally{b.disabled=false;}
     };
     return b;
@@ -61,8 +60,7 @@ export function mountDrafts({notify,resume}){
         }));
         line.append(action("继续编辑",async()=>{
           const row=await invoke("draft_resume",args);
-          d.close();
-          if(row)await resume(row);
+          if(row&&d.open)await resume(row);
           await refresh();
         },"link"),action("删除",async b=>{
           if(b.textContent==="删除"){b.textContent="确认删除";error.textContent="仅删除这份本机草稿，无法撤销。";return;}
@@ -84,12 +82,12 @@ export function mountDrafts({notify,resume}){
         error.textContent=info.skipped?"有 "+info.skipped+" 份草稿无法读取。":"";
         draw(info.rows);
       }
-    }catch(e){if(d.open)report(e);}
+    }catch(e){if(seq===request&&d.open)report(e);}
   }
   link.onclick=()=>{
     error.textContent="";
     box.replaceChildren();
-    d.showModal();
+    d.show();
     refresh();
   };
   $("draftSettings").onclick=()=>invoke("open_settings",{page:"clips"}).catch(report);

@@ -27,8 +27,10 @@ function difference(text,other){
   ];
 }
 
-export function mountSync({$,storage,command,notify,el,openStorage,load,requestRefresh,notes}){
+export function mountSync({$,storage,command,notify,el,page,openStorage,load,requestRefresh,notes}){
   const button=$("sync"),details=$("report"),banner=$("connection");
+  const report=page(details,"存储与同步"),rows=el("div");
+  report.content.append(rows);
   const action=(label,fn,style="")=>{
     const b=el("button",label,style);
     b.type="button";b.onclick=fn;
@@ -96,6 +98,7 @@ export function mountSync({$,storage,command,notify,el,openStorage,load,requestR
     details.dataset.state=tone;
     details.title=status+" · 查看详情";
     details.onclick=showReport;
+    if(report.open)drawReport();
     banner.replaceChildren();
     banner.hidden=!message;
     if(!message)return;
@@ -104,6 +107,7 @@ export function mountSync({$,storage,command,notify,el,openStorage,load,requestR
     banner.append(text,action(cta,handle));
   }
   function reset(){
+    report.close();
     service.reset();
     button.hidden=details.hidden=banner.hidden=true;
     compare.close();
@@ -112,6 +116,10 @@ export function mountSync({$,storage,command,notify,el,openStorage,load,requestR
     if(service.update(result))compare.close();
   }
   function showReport(){
+    report.show();
+    drawReport();
+  }
+  function drawReport(){
     const {state,issues}=service.view;
     const target=context(),result=state.report?.Ok,params=[];
     const summary=[
@@ -122,24 +130,22 @@ export function mountSync({$,storage,command,notify,el,openStorage,load,requestR
     ].filter(Boolean).join("。");
     if(incomplete()){
       for(const reason of issues)params.push(el("p",reason));
-      params.push(action("打开存储与同步",()=>{$("command").close();openStorage();},"link"));
+      params.push(action("打开存储与同步",openStorage,"link"));
     }
     if(state.report?.Err)params.push(el("p",state.report.Err,"danger"));
     for(const path of result?.conflicts||[]){
       params.push(action(path+" ›",()=>{
-        $("command").close();
         if(current(target))conflict(path);
         else notify("存储位置已变化，请重新查看。");
       },"link"));
     }
     for(const file of result?.research_conflicts||[]){
       params.push(action(file==="schema.md"?"比较课题规则 ›":"比较研究动态、假设和实验 ›",()=>{
-        $("command").close();
         compareResearch(target,file).catch(e=>notify(String(e)));
       },"link"));
     }
     for(const text of result?.skipped||[])params.push(el("p","未同步 · "+text));
-    command("存储与同步",summary,params,"关闭",()=>{});
+    rows.replaceChildren(el("p",summary||details.textContent),...params);
   }
   async function compareResearch(target,file){
     const {local,nas,localVersion,nasVersion}=await storage.compareResearch({...target,file});

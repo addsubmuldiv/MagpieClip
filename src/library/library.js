@@ -211,7 +211,7 @@ function sidebar(){
   }
   if(!tree.childElementCount&&!loading)tree.append(el("small",sync.unavailable?"暂时无法读取文件夹":"还没有文件夹"));
   drawTags();
-  if($("tagManager").open)drawTags(true);
+  if(tagsPage.open)drawTags(true);
 }
 function drawTags(full=false){
   const box=$(full?"tagRows":"filters");
@@ -227,7 +227,7 @@ function drawTags(full=false){
   for(const t of shown){
     const {id,label}=t,row=el("div");
     const pick=button("",()=>{
-      if(full)$("tagManager").close();
+      if(full)tagsPage.close();
       choose(id);
     },filters.has(id)?"active":"");
     pick.setAttribute("aria-pressed",String(filters.has(id)));
@@ -489,11 +489,10 @@ function edit(note,tag){
 }
 $("tagQuery").oninput=()=>drawTags();
 $("findTag").oninput=()=>drawTags(true);
-$("closeTags").onclick=()=>$("tagManager").close();
 $("manage").onclick=$("allTags").onclick=()=>{
   $("findTag").value="";
   drawTags(true);
-  $("tagManager").showModal();
+  tagsPage.show();
   $("findTag").focus();
 };
 $("all").onclick=()=>reset();
@@ -910,13 +909,16 @@ const research=mountResearch({semantic,storage:researchGateway(invoke),notify,ma
   selected=n.name;reset();
 }});
 const feed=mountFeed({createJobs:desktopJobs(storage.manage),research,notify,directory,reload:()=>post("load"),openSettings});
-const drafts=mountDrafts({notify,resume:resumeEdit});
+const drafts=mountDrafts({notify,resume:resumeEdit,page:research.page});
+const tagsPage=research.page($("manage"),"管理标签");
+tagsPage.content.append($("tagManager"));
+$("tagManager").hidden=false;
 const requestRefresh=backgroundRefresh(
-  ()=>loading||library.reading||!menu.hidden||!!document.querySelector("dialog[open],.studyRunning,.researchWorkspace textarea")||
+  ()=>loading||library.reading||!menu.hidden||!!document.querySelector("dialog[open],.studyRunning,.researchWorkspace:not([hidden]) textarea")||
     feed.busy()||research.list().some(r=>r.busy||r.saving||r.feedLoading&&!r.feed&&!r.feedError),
   canApply=>post("load",{canApply})
 );
-const sync=mountSync({$,storage,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
+const sync=mountSync({$,storage,command,notify,el,page:research.page,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
 const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged,desc,titleSort}),{
   onAsk(question,filtered){
     if(searchTimer){clearTimeout(searchTimer);searchTimer=null;refresh();}

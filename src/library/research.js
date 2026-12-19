@@ -73,8 +73,41 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     drawFeedback(feedback?.querySelector("details")?.open);
     window.dispatchEvent(new Event("research-updated"));
   });
+  // 侧栏各页共用右侧区域，保留背后的摘录筛选、选中项和阅读位置。
+  let currentPage=null;
+  function page(link,title){
+    const pane=el("div",null,"researchWorkspace"),content=el("div",null,"researchContent");
+    pane.hidden=true;
+    pane.setAttribute("role","main");
+    pane.setAttribute("aria-label",title);
+    const header=el("header");
+    header.append(el("h1",title),action("返回摘录",close,"link"));
+    content.append(header);
+    pane.append(content);
+    document.body.append(pane);
+    const entry={
+      content,pane,link,
+      get open(){return currentPage===entry;},
+      show(){
+        close();
+        currentPage=entry;
+        document.body.classList.add("research-open");
+        pane.hidden=false;pane.scrollTop=0;
+        link.setAttribute("aria-current","page");
+        link.classList.add("active");
+      },
+      close(){if(currentPage===entry)close();}
+    };
+    return entry;
+  }
   function close(){
-    if(!hub)return;
+    if(!hub&&!currentPage)return;
+    if(currentPage){
+      currentPage.pane.hidden=true;
+      currentPage.link.removeAttribute("aria-current");
+      currentPage.link.classList.remove("active");
+      currentPage=null;
+    }
     hub=null;
     workspace.hidden=true;workspace.replaceChildren();
     document.body.classList.remove("research-open");
@@ -147,7 +180,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   }
   function load(result,notes,repair=false){
     const last=libraryId===result.status?.identity?hub:null;
-    if(!last)close();
+    if(!last&&(!currentPage||libraryId!==result.status?.identity))close();
     document.querySelectorAll("dialog.researchDialog,dialog.researchClassify").forEach(d=>d.close());
     roots=repository.replace(result,notes,repair);
     const identity=result.status?.identity;
@@ -324,6 +357,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   }
   function center(r=preferred(),page="home",tab="概览",preserve=false,question=null){
     if(!r)return notify("请先读取知识库。");
+    if(currentPage)close();
     const scroll=preserve?workspace.scrollTop:0;
     // 重载时先保留正在看的页。规则变更后课题可能已被删除或合并。
     if(r.data&&!["today","log.md","ask"].includes(page)&&!Object.hasOwn(r.data.pages,page))page="home";
@@ -712,7 +746,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   $("addTopic").onclick=createTopic;
   let focus="";
   return {
-    load,close,save,ask,
+    load,close,save,ask,page,
     start(){if(roots.size&&progress.start())today();},
     progress(data,open){
       hub?.refreshDigest?.();

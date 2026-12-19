@@ -141,7 +141,7 @@ nav .topicHeading{gap:1px}
 #manage,#addTopic,#addFolder{padding:3px 6px;font-size:16px;color:var(--sec)}
 nav .tagTools{display:flex;align-items:center;gap:7px;margin:3px 2px}
 #tagQuery{font-size:12px;padding:5px 7px;min-width:0;background:var(--card)}
-#tagRows{margin-top:12px;overflow:auto;max-height:55vh;scrollbar-width:thin}
+#tagRows{margin-top:12px}
 #tagRows>div{display:flex;gap:8px;align-items:center;padding:4px 0}
 #tagRows button:first-child{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 #tagRows span{flex:1;overflow-wrap:anywhere}

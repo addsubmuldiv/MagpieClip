@@ -41,11 +41,10 @@
     <button id="settings">设置</button>
   </div>
 </nav>
-<dialog id="tagManager">
-  <header><b>管理标签</b><button id="closeTags" class="link">关闭</button></header>
+<div id="tagManager" hidden>
   <input type="search" id="findTag" placeholder="查找标签" aria-label="筛选全部标签">
   <div id="tagRows"></div>
-</dialog>
+</div>
 <main>
   <div class="search"><input id="query" type="search" placeholder="搜索或提问…" aria-label="搜索知识库" aria-keyshortcuts="Control+K Meta+K" title="搜索标题、正文、来源、标签和想法，也可基于结果提问"></div>
   <section><span id="stats"></span><select id="layout" aria-label="显示方式"><option value="list">列表</option><option value="cards">卡片</option><option value="table">表格</option></select><button id="order">最新优先 ↓</button></section>
