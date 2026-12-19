@@ -3,6 +3,7 @@ import path from "node:path";
 import https from "node:https";
 import {init,valid,fail,digest,atomic,attachment,research,history,note,validatePage} from "./store.mjs";
 import {AccessError,authorize,libraries,manage,openSpace,pair} from "./access.mjs";
+import {accounts} from "./accounts.mjs";
 import {queue} from "./jobs.mjs";
 
 const tag=data=>'"'+digest(data)+'"';
@@ -32,7 +33,7 @@ async function body(req,max){
   return Buffer.concat(parts);
 }
 function json(raw){
-  try{return JSON.parse(raw.toString("utf8"));}catch{fail(400);}
+  try{return JSON.parse(new TextDecoder("utf8",{fatal:true}).decode(raw));}catch{fail(400);}
 }
 function put(store,jobs,p,data,headers){
   const f=store.target(p);
@@ -76,6 +77,7 @@ function put(store,jobs,p,data,headers){
 export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=="0"}={}){
   const store=init(dir,{storageOnly}),jobs=queue(store);
   const admin=store,spaces=new Map([[undefined,{store,jobs}]]);
+  const identity=accounts(admin);
   function scope(key){
     if(!spaces.has(key)){
       const library=openSpace(dir,key);
@@ -94,6 +96,19 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       if(headers.origin)fail(403);
       if(url==="/health"&&method==="GET")return send(200,{ok:true});
       if(url==="/v1/pair"&&method==="POST")return send(201,pair(admin,json(await body(req,2048))));
+      if(url==="/v1/login"){
+        if(method!=="POST")fail(405);
+        if(headers["x-magpie-library"]!==undefined||headers.authorization!==undefined)fail(403);
+        return send(201,await identity.login(req,json(await body(req,4096))));
+      }
+      if(url==="/v1/account"||url==="/v1/logout"){
+        authorize(admin,req,false);
+        if(method!=="POST"&&!(url==="/v1/account"&&method==="GET"))fail(405);
+        const data=await body(req,4096);
+        if(method==="GET"&&data.length)fail(400);
+        const result=await identity.account(req,method==="POST"?json(data):null);
+        return send(url==="/v1/logout"?204:200,result);
+      }
       const searching=url==="/v1/search"&&method==="POST";
       const write=!searching&&!["GET","HEAD","PROPFIND"].includes(method);
       authorize(admin,req,write);
@@ -194,6 +209,12 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       }
       fail(405);
     }catch(e){
+      if(["/v1/account","/v1/login","/v1/logout"].includes(req.url)){
+        const messages={400:"请检查账号信息",401:"请重新登录",403:"此设备没有操作权限",405:"不支持的请求方式",
+          413:"提交的内容过长",429:"尝试次数过多，请稍后再试"};
+        const status=e.status||500;
+        return send(status,{error:e instanceof AccessError?e.message:messages[status]??"操作失败，请稍后重试"});
+      }
       if(req.url==="/v1/admin"){
         const messages={400:"请检查管理操作参数",401:"请重新配对设备",403:"此设备没有管理权限",405:"不支持的请求方式",413:"提交的内容过长"};
         const status=e.status||500;

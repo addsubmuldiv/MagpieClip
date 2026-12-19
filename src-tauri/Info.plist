@@ -6,6 +6,8 @@
      环境，usesLanguageCorrection 的中文识别输出乱码/空结果（dev 裸二进制
      不受影响）。声明中英混排本地化是官方修法 -->
 <dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>在局域网内查找 MagpieClip 知识服务，并与已选择的 NAS 同步资料。</string>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
 	<key>CFBundleLocalizations</key>

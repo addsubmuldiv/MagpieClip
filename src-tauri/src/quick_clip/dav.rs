@@ -119,6 +119,41 @@ impl Dav {
         Ok(Some(catalog))
     }
 
+    pub(super) async fn account(
+        &self,
+        request: &super::service::AccountRequest,
+    ) -> Result<Option<super::service::AccountInfo>, String> {
+        use super::service::AccountRequest;
+        if !self.is_service() {
+            return Err("请先连接 MagpieClip 知识服务。".into());
+        }
+        let url = self.base.join("/v1/account").unwrap();
+        let req = match request {
+            AccountRequest::List => self.client.get(url),
+            AccountRequest::Logout => self.client.post(self.base.join("/v1/logout").unwrap())
+                .json(&serde_json::json!({})),
+            _ => self.client.post(url).json(request),
+        };
+        let response = req.basic_auth(&self.user, Some(&self.password)).send().await
+            .map_err(|_| "连接 NAS 失败，请检查网络后刷新。")?;
+        let status = response.status().as_u16();
+        let bytes = response_bytes(response, 1024 * 1024).await?;
+        match status {
+            200 => serde_json::from_slice(&bytes).map(Some)
+                .map_err(|_| "无法读取账号信息，请检查 NAS 服务版本。".into()),
+            204 | 401 if matches!(request, AccountRequest::Logout) => Ok(None),
+            400 | 404 | 405 if matches!(request, AccountRequest::List) => Ok(None),
+            401 if matches!(request, AccountRequest::Password { .. }) =>
+                Err("原密码不正确或设备授权已失效。".into()),
+            401 | 403 => Err("当前设备无权操作，请检查设备授权。".into()),
+            409 if matches!(request, AccountRequest::Logout) =>
+                Err("无法退出，请确认已在 NAS 取消本机的管理权限后重试。".into()),
+            409 => Err("账号信息有变化，请刷新后重试。".into()),
+            429 => Err("尝试次数过多，请稍后再试。".into()),
+            _ => Err("操作未完成，请检查填写的内容并刷新。".into()),
+        }
+    }
+
     // 管理的是整台服务的授权表。这里和列出可用库一样，始终按设备认证，
     // 不附加当前共享库的编号，避免切换库或撤权影响管理入口。
     pub(super) async fn admin(

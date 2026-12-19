@@ -28,10 +28,10 @@ function role(library,user){
   if(library.readers?.includes(user))return "read";
   return library.members.includes(user)?"write":"none";
 }
-function mode(device){
+export function mode(device){
   return device.readonly?"read":device.appendOnly?"append":"write";
 }
-function isAdmin(device){
+export function isAdmin(device){
   return device.admin===true&&(device.user??OWNER)===OWNER&&mode(device)==="write";
 }
 export function libraries(access,user,device){
@@ -43,14 +43,14 @@ export function libraries(access,user,device){
   }
   return {user,canAdmin:isAdmin(device),libraries:list};
 }
-function name(value){
+export function name(value){
   if(typeof value!=="string"||!value.trim()||value.length>60||/[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(value))
     invalid("请提供 1 到 60 个字符的名称");
   return value.trim();
 }
 
 // 管理命令和 HTTPS 配对可能同时读写设备登记表，不能让旧快照恢复刚撤销的设备。
-function edit(admin,fn){
+export function edit(admin,fn){
   const lock=admin.file("access.lock");
   try{fs.mkdirSync(lock,{mode:0o700});}
   catch(e){
@@ -131,13 +131,17 @@ export function pair(admin,payload){
       admin.save(memberPairs,pending);
     }else fs.unlinkSync(admin.file("pair.json"));
     if(!(entry.expires>Date.now()))fail(403);
-    const user=userInfo(directory(admin),owner);
-    const id="mc1_"+random(),token=random(),file=owner===OWNER?"devices.json":memberDevices;
-    const devices=admin.read(file,{});
-    devices[id]={user:owner,hash:digest(token),label:entry.label,readonly:entry.readonly,appendOnly:entry.appendOnly,created:Date.now()};
-    admin.save(file,devices);
-    return {id,token,user,library:admin.read("info.json").name};
+    return registerDevice(admin,owner,entry);
   });
+}
+// 仅在 edit 锁内调用。密码登录和配对共用登记表，均不继承管理权限。
+export function registerDevice(admin,owner,{label,readonly=false,appendOnly=false}){
+  const user=userInfo(directory(admin),owner);
+  const id="mc1_"+random(),token=random(),file=owner===OWNER?"devices.json":memberDevices;
+  const devices=admin.read(file,{});
+  devices[id]={user:owner,hash:digest(token),label,readonly,appendOnly,created:Date.now()};
+  admin.save(file,devices);
+  return {id,token,user,library:admin.read("info.json").name};
 }
 export function devices(admin,current){
   const records={...admin.read("devices.json",{}),...admin.read(memberDevices,{})};
@@ -156,10 +160,11 @@ export function setAdmin(admin,id,enabled){
     admin.save("devices.json",owners);
   });
 }
-function revokeDevice(admin,id,current){
+export function revokeDevice(admin,id,current,user){
   const owners=admin.read("devices.json",{});
   const file=owns(owners,id)?"devices.json":memberDevices;
   const map=file===memberDevices?admin.read(file,{}):owners;
+  if(user&&(!owns(map,id)||(map[id].user??OWNER)!==user))fail(403);
   if(!owns(map,id))invalid("设备不存在");
   if(current&&(id===current||isAdmin(map[id])))invalid("不能在此撤销管理设备",409);
   delete map[id];
@@ -201,6 +206,7 @@ export function authorize(admin,req,write){
   if(!owns(access.users,owner)||(!isOwner&&owner===OWNER))fail(401);
   if(write&&device.readonly)fail(403);
   const header=req.headers["x-magpie-library"];
+  if((req.url==="/v1/account"||req.url==="/v1/logout")&&(header!==undefined||bound!==undefined))fail(403);
   if(req.url==="/v1/admin"&&(!isAdmin(device)||header!==undefined||bound!==undefined))fail(403);
   const space=header??"personal";
   // 共享库的桌面连接把库编号也绑定到登录名，旧版服务无法忽略请求头后回退到私有库。

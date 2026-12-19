@@ -145,6 +145,108 @@ pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav, St
     Ok((d.id, dav, account))
 }
 
+#[derive(Deserialize)]
+pub struct Login {
+    user: String,
+    label: String,
+    ca: String,
+    fingerprint: String,
+}
+
+pub(super) async fn login(
+    input: Login,
+    password: &str,
+    address: &str,
+) -> Result<(String, Dav, String, String), String> {
+    if input.ca.len() > 4096 || super::discovery::server_ip(address).is_none()
+        || super::discovery::fingerprint(&input.ca)? != input.fingerprint
+    {
+        return Err("服务器身份已变化，请重新查找并核对指纹。".into());
+    }
+    let base = endpoint(address)?;
+    let http = client(&input.ca).map_err(|_| "无法验证服务器，请重新查找 NAS。")?;
+    let response = http.post(base.join("/v1/login").unwrap())
+        .json(&serde_json::json!({"user":input.user,"password":password,"label":input.label}))
+        .send().await.map_err(|_| "无法安全连接 NAS，请检查网络和服务器证书。")?;
+    match response.status().as_u16() {
+        201 => {}
+        401 | 403 => return Err("账号或密码不正确。首次使用请先通过配对码设置密码。".into()),
+        429 | 503 => return Err("登录请求过多，请稍后重试。".into()),
+        400 => return Err("请检查用户 ID、设备名称和密码。".into()),
+        _ => return Err("登录失败，请确认 NAS 已升级并重试。".into()),
+    }
+    let d: Device = response.json().await.map_err(|_| "无法读取登录结果。")?;
+    if !is_device(&d.id) || d.token.len() != 32 || d.user.as_ref().map(|u| &u.id) != Some(&input.user) {
+        return Err("登录结果与账号不一致。".into());
+    }
+    let dav = Dav::paired(http, address, &d.id, &d.token)?;
+    let saved = async {
+        dav.list().await?;
+        #[cfg(any(windows, target_os = "macos"))]
+        vault(address, &d.id)?.set_password(&format!("{}:{}", input.ca, d.token)).map_err(|_| VAULT)?;
+        Ok::<(),String>(())
+    }.await;
+    if let Err(error) = saved {
+        let _ = dav.account(&AccountRequest::Logout).await;
+        return Err(error);
+    }
+    Ok((d.id, dav, input.user, input.fingerprint))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AccountRequest {
+    List,
+    Password { #[serde(rename = "currentPassword")] current_password: String, password: String },
+    Revoke { device: String },
+    Logout,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    user: Account,
+    has_password: bool,
+    can_set_password: bool,
+    devices: Vec<PairedDevice>,
+    #[serde(skip_deserializing)]
+    fingerprint: String,
+}
+
+pub(super) fn forget_login(address: &str, id: &str) -> Result<(), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    match vault(address, id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => (),
+        Err(_) => return Err(VAULT.into()),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn service_account(
+    app: AppHandle, window: WebviewWindow, identity: String, request: AccountRequest,
+) -> Result<Option<AccountInfo>, String> {
+    locations::check_settings(&window)?;
+    let loc = locations::current(&app)?;
+    if identity != loc.identity() || !is_device(&loc.prefs.user) {
+        return Err("连接已变化，请刷新后重试。".into());
+    }
+    let dav = loc.remote()?;
+    if matches!(request, AccountRequest::Logout) {
+        return locations::logout(&app, &loc).await.map(|_| None);
+    }
+    let mut result = dav.account(&request).await?;
+    if locations::current(&app)?.identity() != identity {
+        return Err("连接已变化，请刷新并核对操作结果。".into());
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(info) = &mut result {
+        let raw = vault(&loc.prefs.address, &loc.prefs.user)?.get_password().map_err(|_| VAULT)?;
+        info.fingerprint = super::discovery::fingerprint(raw.split_once(':').ok_or(VAULT)?.0)?;
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn service_libraries(app:AppHandle, window:WebviewWindow, identity:String)->Result<Option<Catalog>,String>{
     locations::check_settings(&window)?;
@@ -309,6 +411,51 @@ mod tests {
             Some("aaaaaaaabbbbccccddddeeeeeeeeeeee".to_string())
         );
         assert!(clip_id("magpieId: \"../../x\"").is_none());
+    }
+
+    #[test]
+    #[ignore = "临时回环服务验证发现、配对升级、登录和设备退出"]
+    fn live_login() {
+        use super::super::discovery::scan;
+        let ticket = std::fs::read_to_string(std::env::var("MAGPIE_TEST_TICKET").unwrap()).unwrap();
+        let address = std::env::var("MAGPIE_TEST_ADDRESS").unwrap();
+        assert_eq!(endpoint(&address).unwrap().host_str(), Some("127.0.0.1"));
+        let found = scan("127.0.0.1").unwrap().pop().unwrap();
+        assert_eq!(found.address, address);
+        let input = || Login {
+            user: "owner".into(), label: "Second computer".into(),
+            ca: found.ca.clone(), fingerprint: found.fingerprint.clone(),
+        };
+        let scratch = std::path::PathBuf::from(std::env::var_os("MAGPIE_DATA").unwrap());
+        assert_eq!(scratch.parent().unwrap().canonicalize().unwrap(), std::env::temp_dir().canonicalize().unwrap());
+        assert!(scratch.file_name().unwrap().to_string_lossy().starts_with("MagpieSyncTest-"));
+        tauri::async_runtime::block_on(async {
+            let (id, old, _) = pair(&ticket, &address).await.unwrap();
+            forget_login(&address, &id).unwrap();
+            old.put("existing.md", "before login", None).await.unwrap();
+            let grant = std::process::Command::new("node")
+                .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/admin.mjs"))
+                .args(["grant-admin", &id]).output().unwrap();
+            assert!(grant.status.success());
+            let info = old.account(&AccountRequest::List).await.unwrap().unwrap();
+            assert!(info.can_set_password && !info.has_password);
+            let password = uuid::Uuid::new_v4().to_string();
+            let set = AccountRequest::Password { current_password:String::new(), password:password.clone() };
+            assert!(old.account(&set).await.unwrap().unwrap().has_password);
+            let mut wrong = input();
+            wrong.fingerprint.clear();
+            assert!(login(wrong, &password, &address).await.is_err());
+            assert!(login(input(), "wrong password", &address).await.is_err());
+            let (other_id, _, _, _) = login(input(), &password, &address).await.unwrap();
+            let restored = restore(&address, &other_id).unwrap();
+            forget_login(&address, &other_id).unwrap();
+            assert_eq!(restored.read("existing.md").await.unwrap().0, "before login");
+            assert!(!restored.libraries().await.unwrap().unwrap().can_admin);
+            assert_eq!(old.account(&AccountRequest::List).await.unwrap().unwrap().devices.len(), 2);
+            restored.account(&AccountRequest::Logout).await.unwrap();
+            assert!(restored.list().await.is_err());
+            assert_eq!(old.read("existing.md").await.unwrap().0, "before login");
+        });
     }
 
     #[test]

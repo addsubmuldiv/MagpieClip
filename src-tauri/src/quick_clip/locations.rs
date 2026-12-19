@@ -16,6 +16,8 @@ pub struct Preferences {
     pub local:Option<PathBuf>,
     #[serde(default)]
     pub account:String,
+    #[serde(default)]
+    pub login_server:String,
     #[serde(default="personal")]
     pub library:String,
     #[serde(default)]
@@ -35,15 +37,23 @@ impl Preferences {
     pub(super) fn shared(&self)->bool {
         !self.library.is_empty() && self.library!="personal"
     }
+    fn managed_personal(&self)->bool {
+        !self.login_server.is_empty() || (!self.account.is_empty() && self.account!="owner")
+    }
     fn managed(&self)->bool {
-        self.shared() || (!self.account.is_empty() && self.account!="owner")
+        self.shared() || self.managed_personal()
     }
     fn private_path(&self)->Option<PathBuf>{
         if self.shared(){self.personal_local.clone()}else{self.local.clone()}
     }
     // 旧版个人库保留原来的同步基线和草稿标识。
     pub(super) fn sync_key(&self)->String{
-        let mut key=format!("{}\n{}",self.address,self.user);
+        let mut key=if self.login_server.is_empty(){
+            format!("{}\n{}",self.address,self.user)
+        }else{
+            // 同账号再次登录会签发新的设备凭据。仍要找到原有本地目录和离线修改。
+            format!("login\n{}\n{}\n{}",self.address,self.login_server,self.account)
+        };
         if self.shared(){key.push('\n');key.push_str(&self.library);}
         key
     }
@@ -175,7 +185,7 @@ pub fn storage_info(app:AppHandle,window:WebviewWindow)->Result<serde_json::Valu
     check_settings(&window)?;
     let loc=current(&app)?;
     let (bytes,time,estimate)=status::Store::new(&app,&loc)?.info();
-    Ok(serde_json::json!({"prefs":loc.prefs,"local":loc.local,"connected":loc.nas.is_some(),
+    Ok(serde_json::json!({"prefs":loc.prefs,"local":loc.local,"connected":loc.nas.is_some(),"managed":loc.prefs.managed_personal(),
         "identity":loc.identity(),"cacheBytes":bytes,"cachedAt":time,"estimatedBytes":estimate}))
 }
 #[tauri::command]
@@ -215,19 +225,30 @@ fn select_folder(root:&std::path::Path,prefs:&mut Preferences,prev:&Preferences)
 }
 
 #[tauri::command]
-pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Preferences,password:String)->Result<(),String>{
+pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Preferences,password:String,login:Option<super::service::Login>)->Result<(),String>{
     check_settings(&window)?;
+    // 先保留切换时机，避免成功签发新设备或消耗邀请码后才发现正在同步。
+    let _sync=super::library::sync::SYNC.try_lock().ok_or("同步进行中，请稍后更改存储位置")?;
     let prev=current(&app)?;
     if prefs.library.is_empty(){ prefs.library=personal(); }
     prefs.account.clear();
+    prefs.login_server.clear();
     prefs.library_name.clear();
     let nas=if prefs.mode==Mode::Local {
         prefs.library=personal();
         prefs.account=prev.prefs.account.clone();
+        prefs.login_server=prev.prefs.login_server.clone();
         prefs.address=prev.prefs.address.clone(); prefs.user=prev.prefs.user.clone(); None
     }else{
         prefs.address=super::dav::endpoint(&prefs.address)?.to_string();
-        let dav=if prefs.user=="@pair" {
+        let dav=if prefs.user=="@login" {
+            let (id,dav,account,server)=super::service::login(login.ok_or("请选择 NAS。")?,&password,&prefs.address).await?;
+            prefs.library=personal();
+            prefs.account=account;
+            prefs.login_server=server;
+            prefs.user=id;
+            dav
+        }else if prefs.user=="@pair" {
             let (id,dav,account)=super::service::pair(&password,&prefs.address).await?;
             prefs.library=personal();
             prefs.account=account;
@@ -235,6 +256,7 @@ pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Pref
             dav
         }else if password.is_empty() && prefs.address==prev.prefs.address && prefs.user==prev.prefs.user {
             prefs.account=prev.prefs.account.clone();
+            prefs.login_server=prev.prefs.login_server.clone();
             let dav=match prev.nas.clone(){
                 Some(dav)=>dav,
                 None if super::service::is_device(&prefs.user)=>super::service::restore(&prefs.address,&prefs.user)?,
@@ -259,14 +281,15 @@ pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Pref
             prefs.library=personal();
             Dav::new(&prefs.address,&prefs.user,password)?
         };
-        dav.list().await?;
+        if prefs.user==prev.prefs.user || !super::service::is_device(&prefs.user){
+            dav.list().await?;
+        }
         Some(dav)
     };
     let spaces=app.path().app_local_data_dir().map_err(|_|"无法定位应用目录")?.join(".magpieclip-spaces");
     select_folder(&spaces,&mut prefs,&prev.prefs)?;
     prefs.offline_cache &= prefs.mode == Mode::Nas;
     let loc=Locations{local:local_dir(&app,&prefs).unwrap_or_default(),prefs,nas};
-    let _sync=super::library::sync::SYNC.try_lock().ok_or("同步进行中，请稍后更改存储位置")?;
     let _lock = SETTINGS_WRITE.lock().unwrap();
     let current_loc = current(&app)?;
     if current_loc.identity() != prev.identity() || current_loc.prefs.offline_cache != prev.prefs.offline_cache {
@@ -276,6 +299,20 @@ pub async fn configure_storage(app:AppHandle,window:WebviewWindow,mut prefs:Pref
         status::Store::new(&app,&prev)?.clear()?;
     }
     persist(&app,loc)
+}
+
+// 先在 NAS 注销本机令牌，再切换至独立的纯本地目录。保留原库中未同步的文件。
+pub(super) async fn logout(app:&AppHandle,prev:&Locations)->Result<(),String>{
+    let _sync=super::library::sync::SYNC.try_lock().ok_or("同步进行中，请稍后退出。")?;
+    if prev.identity()!=current(app)?.identity(){return Err("连接已变化，请先刷新。".into())}
+    let local=app.path().app_local_data_dir().map_err(|_|"无法定位应用目录")?.join("OfflineClips");
+    fs::create_dir_all(&local).map_err(|_|"无法创建本地目录。")?;
+    prev.remote()?.account(&super::service::AccountRequest::Logout).await?;
+    let _lock=SETTINGS_WRITE.lock().unwrap();
+    if prev.identity()!=current(app)?.identity(){return Err("连接已变化，请先刷新。".into())}
+    let prefs=Preferences{local:Some(local.clone()),library:personal(),..Default::default()};
+    persist(app,Locations{local,prefs,nas:None})?;
+    super::service::forget_login(&prev.prefs.address,&prev.prefs.user)
 }
 
 // 断网也能停止本机缓存和删除已有副本，不要求重新登录。
@@ -303,6 +340,27 @@ fn persist(app:&AppHandle,loc:Locations)->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_restores_same_account_but_not_other_accounts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("spaces");
+        let mut login = Preferences {
+            user:format!("mc1_{}", "x".repeat(32)), account:"owner".into(),
+            login_server:"CA1".into(), library:personal(), ..Default::default()
+        };
+        select_folder(&root,&mut login,&Preferences::default()).unwrap();
+        let mut other = Preferences {user:format!("mc1_{}", "y".repeat(32)), ..login.clone()};
+        select_folder(&root,&mut other,&login).unwrap();
+        assert_eq!(login.local, other.local);
+        other.account = "alice".into();
+        select_folder(&root,&mut other,&login).unwrap();
+        assert_ne!(login.local, other.local);
+        other.account = "owner".into();
+        other.login_server = "CA2".into();
+        select_folder(&root,&mut other,&login).unwrap();
+        assert_ne!(login.local, other.local);
+    }
 
     #[test]
     fn switching_spaces_restores_original_directory_and_sync_key() {

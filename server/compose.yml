@@ -1,4 +1,17 @@
 services:
+  discovery:
+    image: node:22-alpine
+    user: "${NAS_UID:?}:${NAS_GID:?}"
+    command: ["node", "/discovery.mjs"]
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./discovery.mjs:/discovery.mjs:ro
+      - ${DATA_DIR:?}/private/info.json:/info.json:ro
+      - ${DATA_DIR:?}/private/ca.crt:/ca.crt:ro
   magpieclip:
     image: node:22-alpine
     user: "${NAS_UID:?}:${NAS_GID:?}"

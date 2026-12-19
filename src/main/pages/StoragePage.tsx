@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Confirm } from "../../shared/Modal";
 import { LibraryAdmin } from "./LibraryAdmin";
+import { AccountSettings, Fingerprint, NasDiscovery, serviceAccount, type Account, type NasServer } from "./NasAccount";
 
 type Mode = "local" | "nas" | "localFirst" | "nasFirst";
 type Preferences = {
@@ -22,6 +23,7 @@ type StorageInfo = {
   prefs: Preferences;
   identity: string;
   connected: boolean;
+  managed: boolean;
   local: string;
   estimatedBytes: number | null;
   cacheBytes: number;
@@ -46,8 +48,8 @@ type Membership = { user:{id:string;name:string}; libraries:Library[]; canAdmin:
 const personal:Library = { id:"personal",name:"个人知识库",kind:"private",readonly:false };
 
 // 只展示当前设备获准使用的库。即使原共享库被移除，也能选回个人库。
-function LibraryChoice({saved,prefs,onSelect}:{
-  saved:StorageInfo; prefs:Preferences; onSelect:(library:Library)=>void;
+function LibraryChoice({saved,prefs,onSelect,onAdmin}:{
+  saved:StorageInfo; prefs:Preferences; onSelect:(library:Library)=>void; onAdmin:(value:boolean)=>void;
 }){
   const [list,setList]=useState<Membership|null>();
   const [refresh,setRefresh]=useState(0);
@@ -64,12 +66,13 @@ function LibraryChoice({saved,prefs,onSelect}:{
     invoke<Membership|null>("service_libraries",{identity:saved.identity}).then(data=>{
       if(cancelled)return;
       setList(data);
+      onAdmin(data?.canAdmin===true);
       setFailed(false);
     }).catch(()=>{
       if(!cancelled)setFailed(true);
     }).finally(()=>{if(!cancelled)setLoading(false);});
     return ()=>{cancelled=true;};
-  },[saved.identity,refresh]);
+  },[saved.identity,refresh,onAdmin]);
   // 旧版单库服务返回 null。
   if(list===null && saved.prefs.library===personal.id)return null;
   const libraries=list?.libraries??[personal];
@@ -165,6 +168,22 @@ export default function StoragePage() {
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [service, setService] = useState(false);
+  const [byCode,setByCode]=useState(false);
+  const [server,setServer]=useState<NasServer>();
+  const [loginId,setLoginId]=useState("");
+  const [deviceLabel,setDeviceLabel]=useState(navigator.userAgent.includes("Mac")?"Mac":"Windows");
+  const [account,setAccount]=useState<Account|null>();
+  const [accountError,setAccountError]=useState(false);
+  const [libraryAdmin,setLibraryAdmin]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const [showAccount,setShowAccount]=useState(false);
+  const [switching,setSwitching]=useState(false);
+  function trust(selected?:NasServer){
+    setServer(selected);
+    setPassword("");
+    setError("");
+    setNotice("");
+  }
 
   async function reload() {
     setError("");
@@ -173,7 +192,13 @@ export default function StoragePage() {
       info.prefs.library ||= personal.id;
       setSaved(info);
       setPrefs(info.prefs);
-      setService(paired(info.prefs.user));
+      setService(paired(info.prefs.user)||!info.prefs.address&&!info.prefs.user);
+      setAccount(undefined);
+      setAccountError(false);
+      setLibraryAdmin(false);
+      setByCode(false);
+      setServer(undefined);
+      setLoginId("");
       setPassword("");
     } catch (e) {
       setError(String(e));
@@ -182,23 +207,38 @@ export default function StoragePage() {
   useEffect(() => {
     void reload();
     // 主窗口关闭时只会隐藏，不能让输入的密码留在表单中。
-    const off = listen("settings://hidden", () => { setPassword(""); setConfirm(false); });
+    const off = listen("settings://hidden", () => {
+      trust();setConfirm(false);setSwitching(false);setShowAccount(false);
+    });
     return () => { void off.then(f => f()); };
   }, []);
+  useEffect(()=>{
+    if(!saved?.connected||!paired(saved.prefs.user))return;
+    let cancelled=false;
+    setAccountError(false);
+    serviceAccount(saved.identity,{action:"list"}).then(a=>{
+      if(!cancelled)setAccount(a);
+    }).catch(()=>{if(!cancelled)setAccountError(true);});
+    return ()=>{cancelled=true;};
+  },[saved,refresh]);
 
   if (!prefs || !saved) return error ? <div role="alert">{error} <button className="btn" onClick={reload}>重新读取</button></div> : <div>正在读取保存位置…</div>;
 
   const dual = prefs.mode.endsWith("First");
   const remote = prefs.mode !== "local";
-  const pairing = remote && service && !paired(prefs.user);
+  const connecting = remote && service && !paired(prefs.user);
+  const pairing = connecting && byCode;
+  const login = connecting && !byCode;
+  const admin=libraryAdmin||account?.devices.some(d=>d.current&&d.admin);
   const sameDevice = saved.prefs.address === prefs.address.trim() && saved.prefs.user === prefs.user.trim();
   const same = sameDevice && saved.prefs.library===prefs.library;
   const changingLibrary = sameDevice && !same;
   const shared = prefs.library!==personal.id;
-  const managed = shared || (pairing ? password.startsWith("mc2.") : !!prefs.account && prefs.account!=="owner");
+  const managed = shared || login || (pairing ? password.startsWith("mc2.") :
+    (sameDevice&&saved.managed)||!!prefs.account&&prefs.account!=="owner");
   const replacing = !sameDevice && (paired(saved.prefs.user) || (service && !!saved.prefs.address));
   const folderLabel = changingLibrary ? (shared?"保存后使用该共享库的独立文件夹":"保存后恢复个人库的文件夹") :
-    managed ? (pairing?"保存后为此用户创建独立文件夹":saved.local) :
+    managed ? (connecting?"连接后使用该账号的独立文件夹":saved.local) :
     prefs.local || (replacing?"请为新连接选择文件夹":saved.local);
   const cached = !!saved.cachedAt || saved.prefs.offline_cache;
   const patch = (changes: Partial<Preferences>) => {
@@ -225,16 +265,23 @@ export default function StoragePage() {
         await invoke("clear_offline_cache", { identity: saved.identity });
       } else {
         if (pairing && !pairingAddress(password)) throw Error("请粘贴 NAS 生成的完整配对码。");
+        if(login){
+          if(!server)throw Error("请先核对服务器指纹。");
+          if(!/^[a-z][a-z0-9_-]{0,31}$/.test(loginId))throw Error("请填写正确的账号 ID，以小写字母开头。");
+          if(!deviceLabel.trim()||!password)throw Error("请填写设备名称和密码。");
+        }
         if (dual && replacing && !managed && !prefs.local) throw Error("请为新连接选择本地文件夹。");
         await invoke("configure_storage", {
           prefs: {
-            ...prefs, address: pairing ? pairingAddress(password) : prefs.address.trim(),
-            user: pairing ? "@pair" : prefs.user.trim(),
+            ...prefs, address: login && server ? server.address : pairing ? pairingAddress(password) : prefs.address.trim(),
+            user: login ? "@login" : pairing ? "@pair" : prefs.user.trim(),
+            library: connecting ? personal.id : prefs.library,
             local: managed || changingLibrary ? null : prefs.local,
             offline_cache: prefs.mode === "nas" && prefs.offline_cache,
             sync_minutes: dual ? prefs.sync_minutes : 0,
           },
           password: remote ? password : "",
+          ...(login&&server?{login:{user:loginId,label:deviceLabel.trim(),ca:server.ca,fingerprint:server.fingerprint}}:{}),
         });
       }
       setPassword("");
@@ -242,7 +289,8 @@ export default function StoragePage() {
       setNotice(clear ? "已清除本机副本" : "保存位置已更新");
     } catch (e) {
       setNotice("");
-      setError(String(e));
+      if(login)setPassword("");
+      setError(password&&String(e).includes(password)?"验证失败，请检查登录信息后重试。":String(e));
     } finally {
       setBusy(false);
     }
@@ -256,8 +304,9 @@ export default function StoragePage() {
             <span className="row-title">保存顺序</span>
             <select className="model-choice" value={prefs.mode} onChange={e => {
               const mode=e.target.value as Mode;
+              if(mode==="local")trust();
               if(mode==="local" && (shared||replacing)){
-                setPassword("");setService(paired(saved.prefs.user));
+                setByCode(false);setService(paired(saved.prefs.user)||!saved.prefs.address);
                 patch({...saved.prefs,mode,library:personal.id,library_name:personal.name});
               }else patch({mode});
             }}>
@@ -277,7 +326,7 @@ export default function StoragePage() {
           <label className="row-between"><span className="row-title">连接方式</span>
             <select className="model-choice" value={service?"service":"webdav"} onChange={e=>{
               const useService=e.target.value==="service";
-              setPassword("");setService(useService);
+              trust();setByCode(false);setService(useService);
               patch(useService===paired(saved.prefs.user)?{...saved.prefs,mode:prefs.mode}:
                 {address:"",user:"",account:"",library:personal.id,library_name:personal.name,
                   local:saved.prefs.address?null:prefs.local,offline_cache:false,sync_minutes:0,sync_research:useService});
@@ -286,25 +335,62 @@ export default function StoragePage() {
               <option value="service">MagpieClip 知识服务</option>
             </select>
           </label>
-          {service && (pairing ? <>
+          {!service&&paired(saved.prefs.user)&&<div className="row-sub warn">切换前请先完成同步。保存后将替换当前连接，原管理员设备需要重新授权。</div>}
+          {connecting&&<>
+            <div className="nas-methods" role="group" aria-label="登录方式">
+              <button type="button" aria-pressed={login} onClick={()=>{if(!login){trust();setByCode(false);}}}>账号密码登录</button>
+              <button type="button" aria-pressed={pairing} onClick={()=>{if(!pairing){trust();setByCode(true);}}}>使用配对码</button>
+            </div>
+            {login?<div className="nas-login">
+              <div className="row-sub">首次受邀请先用配对码连接，再到「我的账号与设备」设置密码。</div>
+              <NasDiscovery trusted={server} onTrust={trust}/>
+              <div className="nas-fields">
+                <label className="field"><span>账号 ID</span>
+                  <input required value={loginId} maxLength={32} autoComplete="off" spellCheck={false} placeholder="小写账号 ID，库主为 owner"
+                    onChange={e=>setLoginId(e.target.value.trim())}/>
+                </label>
+                <label className="field"><span>设备名称</span>
+                  <input required value={deviceLabel} maxLength={60} autoComplete="off" onChange={e=>setDeviceLabel(e.target.value)}/>
+                </label>
+                <label className="field wide"><span>登录密码</span>
+                  <input required type="password" disabled={!server} autoComplete="off" value={password} placeholder={server?"输入 MagpieClip 密码":"请先核对服务器指纹"}
+                    onChange={e=>{setPassword(e.target.value);setError("");}}/>
+                </label>
+              </div>
+            </div>:<>
             <label className="field wide"><span>一次性配对码</span>
               <input type="password" autoComplete="off" required value={password} placeholder="粘贴你在 NAS 上生成的配对码"
                 onChange={e=>{setPassword(e.target.value.trim());setError("");}} />
             </label>
             <div className="row-sub">{pairingAddress(password)||"配对码 5 分钟内有效。请核对地址，只使用自己 NAS 上生成的配对码。"}</div>
-          </> : <div className="row-between sep">
-            <div className="row-sub">{prefs.address} · 已配对</div>
-            <button type="button" className="btn sm" onClick={()=>{setPassword("");patch({address:"",user:"",account:"",library:personal.id,library_name:personal.name,local:null,offline_cache:false,sync_minutes:0});}}>重新配对</button>
-          </div>)}
-          {service && <div className="row-sub">配对信息由系统保管。首次同步前，请确认本地文件夹和同步范围。</div>}
-          {service && sameDevice && !pairing &&
-            <LibraryChoice key={saved.identity} saved={saved} prefs={prefs} onSelect={l=>{
+            </>}
+          </>}
+          {service&&!connecting&&<>
+            <div className="row-between sep">
+              <div>
+                <div className="row-title">账号 ID · {account?.user.id||saved.prefs.account||"owner"}{admin?"（管理员）":""}</div>
+                <div className="row-sub">{prefs.address} · 已配对</div>
+              </div>
+              <div className="library-actions">
+                {account&&<button className="btn sm" type="button" onClick={()=>setShowAccount(true)}>我的账号与设备</button>}
+                {(account!==undefined||accountError||!saved.connected)&&!admin&&<button type="button" className="btn sm" onClick={()=>setSwitching(true)}>更换连接</button>}
+                {accountError&&<button type="button" className="btn sm" onClick={()=>setRefresh(n=>n+1)}>重试</button>}
+              </div>
+            </div>
+            {accountError&&<div className="row-sub warn">暂时无法读取账号，请检查 NAS 连接。</div>}
+            {account&&<details className="nas-print"><summary>服务器指纹 · 供其他设备核对</summary>
+              <Fingerprint value={account.fingerprint}/>
+            </details>}
+          </>}
+          {service && <div className="row-sub">系统会记住这台设备。首次同步前，请确认本地文件夹和同步范围。</div>}
+          {service && sameDevice && !connecting &&
+            <LibraryChoice key={saved.identity} saved={saved} prefs={prefs} onAdmin={setLibraryAdmin} onSelect={l=>{
               const original=l.id===saved.prefs.library;
               patch({library:l.id,library_name:l.name,local:original?saved.prefs.local:null,
                 offline_cache:original&&saved.prefs.offline_cache});
             }}/>}
         </div>}
-        {remote && service && same && !pairing && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
+        {remote && service && same && !connecting && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
         {remote && !service && <div className="card nas-fields">
           <label className="field wide"><span>NAS 文件夹地址</span>
             <input type="url" required placeholder="https://nas.example.com:5006/Notes/Clips/" value={prefs.address}
@@ -356,9 +442,17 @@ export default function StoragePage() {
     <footer className="save-bar settings-save">
       <span className={error ? "row-sub bad" : "row-sub"} role="status">{error || notice}</span>
       <button type="button" className="btn" disabled={busy} onClick={()=>{setNotice("");void reload();}}>撤销修改</button>
-      <button form="storageForm" className="btn primary" disabled={busy} type="submit">{remote ? "验证并保存" : "保存"}</button>
+      <button form="storageForm" className="btn primary" disabled={busy||login&&!server} type="submit">{login?"登录并保存":remote?"验证并保存":"保存"}</button>
     </footer>
     {confirm && <Confirm title="清除本机副本？" text="将关闭离线阅读，并移除本机缓存的正文和图片。NAS 原件会保留。"
       confirmLabel="清除副本" onCancel={()=>setConfirm(false)} onConfirm={()=>void submit(true)} />}
+    {account&&showAccount&&<AccountSettings identity={saved.identity} account={account} local={saved.local}
+      onClose={()=>setShowAccount(false)} onChange={setAccount}
+      onLogout={()=>{setShowAccount(false);void reload();setNotice("已退出，当前仅使用本地文件夹。");}}/>}
+    {switching&&!admin&&<Confirm title="更换 NAS 连接？" text="请先完成同步。更换后本机将停止同步原账号，本地文件仍会保留。如果原设备有管理权限，需要在 NAS 上重新授权。"
+      confirmLabel="继续更换" onCancel={()=>setSwitching(false)} onConfirm={()=>{
+        setSwitching(false);trust();setByCode(false);
+        patch({address:"",user:"",account:"",library:personal.id,library_name:personal.name,local:null,offline_cache:false,sync_minutes:0});
+      }}/>}
   </>;
 }

@@ -27,7 +27,7 @@ async function pair(dir,address,flags=[]){
   const pair=()=>connect({ca,address}).request("POST","/v1/pair",JSON.stringify({code}));
   const device=JSON.parse((await pair()).data);
   await assert.rejects(pair(),/403/);
-  return {...connect({ca,address,...device}),device};
+  return {...connect({ca,address,...device}),device,ca};
 }
 const create={"If-None-Match":"*"};
 const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6UAAAAASUVORK5CYII=","base64");
@@ -251,6 +251,7 @@ test("Legacy owner, private libraries and pairing tickets stay separate on the s
   const legacy=await libraries(owner);
   assert.equal(legacy.user.id,"owner");
   assert.equal(legacy.canAdmin,false);
+  assert.equal((await account(owner)).canSetPassword,false);
   await assert.rejects(owner.request("GET","/v1/admin"),/403/);
   assert.equal((await owner.read(file)).raw,raw);
 
@@ -374,14 +375,15 @@ test("Only named members see shared documents, attachments, research, history an
   await assert.rejects(bob.read(file),/404/);
 });
 
+const fields=(row,...names)=>assert.deepEqual(Object.keys(row).sort(),names.sort());
+const deviceFields=row=>fields(row,"id","label","user","mode","admin","current");
 // 管理页只应收到展示字段。检查所有成功响应，配对码仅在刚生成时出现一次。
 async function manage(client,action){
   const {data}=await client.request(action?"POST":"GET","/v1/admin",JSON.stringify(action));
   const result=JSON.parse(data);
-  const fields=(row,...names)=>assert.deepEqual(Object.keys(row).sort(),names.sort());
   fields(result,"users","libraries","devices",...(action?.action==="pair"?["ticket"]:[]));
   for(const row of result.users)fields(row,"id","name");
-  for(const row of result.devices)fields(row,"id","label","user","mode","admin","current");
+  result.devices.forEach(deviceFields);
   for(const row of result.libraries){
     fields(row,"id","name","members");
     for(const member of row.members)fields(member,"user","role");
@@ -401,7 +403,7 @@ async function adminServer(t){
     await run(); // 配对码尚未使用，刷新管理页也不能再次读取。
     return redeem(ticket,address,user)();
   };
-  return {dir,owner,run,invite};
+  return {dir,owner,run,invite,endpoint:{address,ca:owner.ca}};
 }
 
 test("Admin access belongs only to explicitly approved full-access owner devices",{skip},async t=>{
@@ -493,4 +495,123 @@ test("Admin changes to shared roles and paired devices take effect independently
   await assert.rejects(team.read(file),/403/);
   assert.equal((await alice.read(file)).raw,"个人资料");
   assert.equal((await scoped(owner,library).request("GET",file)).data.toString(),"修改");
+});
+
+async function login(endpoint,user,password,label="Mac",headers={}){
+  // 只信任测试服务的证书，不带已配对设备的凭据。
+  const body=JSON.stringify({user,password,label});
+  const {status,data}=await connect(endpoint).request("POST","/v1/login",body,headers);
+  assert.equal(status,201);
+  const device=JSON.parse(data);
+  fields(device,"id","token","user","library");
+  assert.equal(device.user.id,user);
+  return {...connect({...endpoint,...device}),device};
+}
+async function account(client,action){
+  const {status,data}=await client.request(action?"POST":"GET","/v1/account",JSON.stringify(action));
+  assert.equal(status,200);
+  const result=JSON.parse(data);
+  fields(result,"user","hasPassword","canSetPassword","devices");
+  fields(result.user,"id","name");
+  assert.deepEqual(result.user,client.device.user);
+  for(const row of result.devices){
+    deviceFields(row);
+    assert.equal(row.user,result.user.id);
+  }
+  assert.deepEqual(result.devices.filter(d=>d.current).map(d=>d.id),[client.device.id]);
+  return result;
+}
+const password=(client,password,currentPassword="")=>account(client,{action:"password",currentPassword,password});
+const revoke=(client,target)=>account(client,{action:"revoke",device:target.device.id});
+async function logout(client){
+  const reply=await client.request("POST","/v1/logout","{}");
+  assert.equal(reply.status,204);
+  await assert.rejects(libraries(client),/401/);
+}
+
+test("Owner password setup requires an admin, password login never grants admin",{skip},async t=>{
+  const {owner,endpoint,invite,run}=await adminServer(t);
+  const first="Test-12345",next="B".repeat(128);
+  const other=await invite("owner","write","旧设备");
+  const initial=await account(owner);
+  assert.equal(initial.hasPassword,false);
+  assert.equal(initial.canSetPassword,true);
+  assert.equal((await account(other)).canSetPassword,false);
+  await assert.rejects(password(other,first),/403/);
+  await assert.rejects(login(endpoint,"owner",first),/401/);
+  await assert.rejects(login(endpoint,"nobody",first),/401/);
+  await assert.rejects(password(owner,first.slice(1)),/400/);
+  await assert.rejects(password(owner,next+"B"),/400/);
+  assert.equal((await password(owner,first)).hasPassword,true);
+  await assert.rejects(login(endpoint,"owner",first,"Mac",{"X-Magpie-Library":"personal"}),/403/);
+  const elevated={user:"owner",password:first,label:"Mac",admin:true};
+  await assert.rejects(connect(endpoint).request("POST","/v1/login",JSON.stringify(elevated)),/400/);
+  const mac=await login(endpoint,"owner",first);
+  assert.equal((await libraries(mac)).canAdmin,false);
+  await assert.rejects(manage(mac),/403/);
+  await assert.rejects(logout(owner),/409/);
+  await assert.rejects(revoke(mac,owner),/409/);
+  await assert.rejects(revoke(mac,mac),/409/);
+  assert.equal((await account(mac)).canSetPassword,true);
+  await assert.rejects(password(mac,next,"wrong-password"),/401/);
+  await password(mac,next,first);
+  await assert.rejects(login(endpoint,"owner",first),/401/);
+  const renewed=await login(endpoint,"owner",next);
+  await logout(mac);
+  assert.ok(!(await run()).devices.some(d=>d.id===mac.device.id));
+  assert.equal((await account(renewed)).devices.length,3);
+  assert.equal((await account(other)).hasPassword,true);
+});
+
+test("Password login preserves personal data, shared roles and device isolation",{skip},async t=>{
+  const {owner,endpoint,invite,run}=await adminServer(t);
+  const secret="Test-个人资料-123",file="private.md";
+  await run({action:"add-user",user:"alice",name:"小明"});
+  const {id:library}=(await run({action:"add-library",name:"课题"})).libraries[0];
+  await run({action:"set-role",user:"alice",library,role:"read"});
+  const alice=await invite("alice","write","Windows");
+  const read=await invite("alice","read","阅读"),append=await invite("alice","append","采集");
+  for(const client of [read,append]){
+    assert.equal((await account(client)).canSetPassword,false);
+    await assert.rejects(password(client,secret),/403/);
+    await assert.rejects(revoke(client,alice),/403/);
+  }
+  const shared=alice.forLibrary(library);
+  await assert.rejects(account(shared),/403/);
+  await assert.rejects(password(shared,secret),/403/);
+  await assert.rejects(logout(shared),/403/);
+  await alice.request("PUT",file,"个人资料",create);
+  assert.equal((await password(alice,secret)).hasPassword,true);
+  assert.equal((await account(owner)).hasPassword,false);
+  const mac=await login(endpoint,"alice",secret);
+  const current=(await account(mac)).devices.find(d=>d.current);
+  assert.deepEqual(current,{id:mac.device.id,label:"Mac",user:"alice",mode:"write",admin:false,current:true});
+  assert.equal((await mac.read(file)).raw,"个人资料");
+  await mac.request("PUT","mac.md","新资料",create);
+  assert.equal((await alice.read("mac.md")).raw,"新资料");
+  assert.equal((await libraries(mac)).libraries.find(l=>l.id===library).readonly,true);
+  await assert.rejects(scoped(mac,library).request("PUT",file,"test",create),/403/);
+  await assert.rejects(revoke(owner,mac),/403/);
+  await assert.rejects(revoke(mac,owner),/403/);
+  const remaining=await revoke(mac,alice);
+  assert.ok(!remaining.devices.some(d=>d.id===alice.device.id));
+  await assert.rejects(account(alice),/401/);
+  await logout(read);
+  await logout(append);
+  assert.equal((await account(mac)).devices.length,1);
+  await logout(mac);
+  const rejoined=await login(endpoint,"alice",secret);
+  assert.equal((await rejoined.read(file)).raw,"个人资料");
+});
+
+test("Login and password changes share a failure limit without blocking paired access",{skip},async t=>{
+  const {owner,endpoint}=await adminServer(t);
+  const secret="Test-密码-123",wrong="wrong-password";
+  await password(owner,secret);
+  await assert.rejects(password(owner,"Test-新密码-456",wrong),/401/);
+  for(let n=1;n<8;n++)await assert.rejects(login(endpoint,"owner",wrong),/401/);
+  await assert.rejects(login(endpoint,"owner",secret),/429/);
+  await assert.rejects(password(owner,"Test-新密码-456",secret),/429/);
+  assert.equal((await account(owner)).devices.length,1);
+  assert.equal((await libraries(owner)).canAdmin,true);
 });

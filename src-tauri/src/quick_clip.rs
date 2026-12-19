@@ -35,6 +35,7 @@ pub fn forget(label: &str) {
 }
 
 mod dav;
+pub mod discovery;
 pub mod service;
 pub mod drafts;
 pub mod library;
