@@ -142,7 +142,15 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "sc.assistResetTitle": "Reset to the default modifier (Alt / Option)",
 
   // Model services page
-  "model.hint": "Choose a service, enter its API key and save to use the suggested model. Keys are stored on this device only.",
+  "model.hint": "Enter a key to load models for a preset, or type a model name.",
+  "model.browse": "Browse models",
+  "model.refresh": "Refresh models",
+  "model.search": "Search models",
+  "model.noMatch": "No matches. Refresh or enter a name manually.",
+  "model.loading": "Loading models…",
+  "model.denied": "Check the key and model list permissions.",
+  "model.addressError": "Use HTTPS or a local HTTP service.",
+  "model.unavailable": "Could not refresh. You can still type a model name.",
   "model.advanced": "Advanced settings",
   "model.manual": "Enter a model name",
   "model.unnamedSvc": "Unnamed service",

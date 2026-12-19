@@ -417,6 +417,28 @@ input {
   background: var(--bg);
 }
 
+.model-tools { display: flex; gap: 4px; }
+.model-tools input { min-width: 0; }
+.model-tools .btn { padding: 0 7px; flex-shrink: 0; }
+.model-results { max-height: 175px; overflow: auto; }
+.model-results button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.model-results button:hover, .model-results button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .model-advanced {
   margin-top: 12px;
 }

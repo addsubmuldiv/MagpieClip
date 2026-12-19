@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod model_list;
 mod app_picker;
 mod anki;
 mod capture;
@@ -817,6 +818,7 @@ fn main() {
             translate::volcano_translate,
             translate::caiyun_translate,
             ai::ai_chat,
+            model_list::list_ai_models,
             entities::detect_dates,
             obsidian::obsidian_append,
             quick_clip::library::load_library,

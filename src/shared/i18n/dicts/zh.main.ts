@@ -136,7 +136,15 @@ export const zhMain = {
   "sc.assistResetTitle": "恢复默认辅助键（Alt / Option）",
 
   // 模型服务页
-  "model.hint": "选择 AI 服务，填入 API 密钥并保存即可使用推荐模型。密钥仅保存在本机。",
+  "model.hint": "选择 AI 服务，填入密钥后会自动获取模型。也可以直接输入模型名。",
+  "model.browse": "浏览模型",
+  "model.refresh": "刷新模型列表",
+  "model.search": "搜索模型",
+  "model.noMatch": "没有匹配的模型，可刷新列表或手动输入。",
+  "model.loading": "正在获取模型…",
+  "model.denied": "请检查密钥和模型列表访问权限。",
+  "model.addressError": "请使用 HTTPS 地址，本机服务可使用 HTTP。",
+  "model.unavailable": "暂时无法更新列表，可以继续手动输入。",
   "model.advanced": "高级设置",
   "model.manual": "手动输入模型名",
   "model.unnamedSvc": "未命名服务",

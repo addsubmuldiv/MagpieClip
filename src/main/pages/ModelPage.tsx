@@ -1,5 +1,6 @@
 // 模型服务页：服务卡（名称/地址/密钥/模型/接口形态）+ 预设 chips 添加 + 默认项/删除。
 import { useState } from "react";
+import { ModelChoice, catalogSlot } from "./ModelChoice";
 import {
   formEntryOf,
   presetConfig,
@@ -27,7 +28,6 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const [providerOpen, setProviderOpen] = useState<string | null>(null);
   // 「添加服务」预设 chips 面板（与翻译页同款内联交互）
-  const [manual, setManual] = useState<Set<string>>(new Set());
   const first = settings.providers[0];
   // 初次设置时沿用出厂空卡的 ID，已有账号和用户自定义内容均保留。
   const placeholder = settings.providers.length === 1 && first.id === "p1" &&
@@ -48,7 +48,6 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
     if (preset) Object.assign(p, presetConfig(preset), { name: t(preset.label) });
     if (placeholder) {
       p.id = first.id;
-      setManual(new Set());
     }
     const current = settings.providers.find(x => x.id === settings.defaultProviderId);
     patch({
@@ -61,6 +60,7 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
   const removeProvider = (id: string) => {
     if (!settings) return;
     const rest = settings.providers.filter((x) => x.id !== id);
+    try { localStorage.removeItem(catalogSlot(id)); } catch { /* 缓存可能未启用 */ }
     patch({
       providers: rest,
       defaultProviderId:
@@ -103,7 +103,6 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
               // 改过地址即不再命中
               const hit = presetByBaseUrl(p.baseUrl);
               const preset = hit?.preset;
-              const suggested = !manual.has(p.id) && preset?.models.includes(p.model);
               return (
                 <div className="card" key={p.id}>
                   {/* 折叠卡头：名称 + 模型 + 默认标记，点击展开编辑（与 Prompt 页同形态） */}
@@ -126,31 +125,8 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                   <div className={`svc-body ${open ? "open" : ""}`}>
                     <div>
                       <div className="grid">
-                        <div className="field">
-                          <span>{t("model.fModel")}</span>
-                          {preset && (
-                            <select className="model-choice" aria-label={t("model.fModel")}
-                              value={suggested ? p.model : ""}
-                              onChange={(e) => {
-                                const model = e.target.value;
-                                setManual(prev => {
-                                  const next = new Set(prev);
-                                  if (model) next.delete(p.id);
-                                  else next.add(p.id);
-                                  return next;
-                                });
-                                patchProvider(p.id, { model });
-                              }}>
-                              {preset.models.map(model => <option key={model}>{model}</option>)}
-                              <option value="">{t("model.manual")}</option>
-                            </select>
-                          )}
-                          {!suggested && (
-                            <input aria-label={t("model.manual")} value={p.model}
-                              placeholder={preset ? t(preset.hint) : ""}
-                              onChange={(e) => patchProvider(p.id, { model: e.target.value })} />
-                          )}
-                        </div>
+                        <ModelChoice provider={p} preset={preset} open={open}
+                          choose={model => patchProvider(p.id, { model })} />
                         <label className="field">
                           <span>{t("model.fApiKey")}</span>
                           <input
@@ -192,7 +168,13 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                           </div>
                           <label className="field wide">
                             <span>{t("model.fBaseUrl")}</span>
-                            <input value={p.baseUrl} onChange={(e) => patchProvider(p.id, { baseUrl: e.target.value })} />
+                            <input value={p.baseUrl} onChange={(e) => {
+                              const baseUrl = e.target.value;
+                              // 编辑到不同站点时不沿用原密钥，避免自动刷新泄露凭据。
+                              let sameOrigin = false;
+                              try { sameOrigin = new URL(baseUrl).origin === new URL(p.baseUrl).origin; } catch { /* 输入中 */ }
+                              patchProvider(p.id, sameOrigin ? { baseUrl } : { baseUrl, apiKey: "" });
+                            }} />
                           </label>
                         </div>
                         <div className="row-between" style={{ marginTop: 10 }}>

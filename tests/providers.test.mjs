@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readCatalog, day, textModels } from "../src/shared/modelCatalog.ts";
 import { PRESET_PROVIDERS, presetConfig, presetByBaseUrl, formEntryOf } from "../src/shared/providerPresets.ts";
+
+test("model lists keep unknown text models, hide non-text families and isolate stale caches", () => {
+  const ids = ["gpt-next","gpt-next","vendor/claude-X","gpt-image-1","tts-1","audio-preview",
+    "text-embedding-3-small","whisper-1","o9","qwen-vl","model-realtime","veo-3","rerank-v2"];
+  assert.deepEqual(textModels(ids),["gpt-next","vendor/claude-X","o9","qwen-vl"]);
+  const raw = JSON.stringify({ids,scope:"a",at:10});
+  assert.equal(readCatalog(raw,"b",20),undefined);
+  assert.equal(readCatalog("bad","a"),undefined);
+  assert.equal(readCatalog(raw,"a",11).remaining,day-1);
+  assert.equal(readCatalog(raw,"a",day+10).remaining,0);
+});
 
 test("each service has a ready-to-use model and a distinct HTTPS destination", () => {
   const ids = new Set();
