@@ -1,9 +1,12 @@
 import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
+import "./pane-widths.js";
 import "../shared/documentLinks.css";
 import {attachmentImage,clearAttachments} from "./attachments.js";
 import {mountSync} from "./sync.js";
 import {backgroundRefresh} from "./background-refresh.js";
 import {mountSearch} from "./search.js";
+import {createClient} from "../semantic/client.js";
+import {openTransport} from "../semantic/transport.js";
 import "./search.css";
 import {marked} from "./vendor/marked.js";
 const $=id=>document.getElementById(id);
@@ -11,6 +14,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 
 import {mountResearch} from "./research.js";
+import {researchGateway} from "./research-gateway.js";
 import {mountFeed} from "./feed.js";
 import {mountDrafts} from "./drafts.js";
 import {organize,organizeBatch} from "./organize.js";
@@ -52,6 +56,7 @@ async function post(cmd,data={}){
     folders=result.folders||[];
     if(!folders.includes(folder))folder="";
     incoming=result.rows.map(parse);
+    semantic.replace(identity,incoming);
     research.load(result,incoming,data.repair);
     let focus;
     try{focus=localStorage.getItem("research.focus");}catch{}
@@ -67,6 +72,7 @@ async function post(cmd,data={}){
     if(id!==revision||data.canApply&&!data.canApply())return;
     if(data.canApply){sync.failure(error);return;}
     loading=false;
+    semantic.replace("",[]);
     research.load({},[]);
     sync.failure(error);
     incoming=[];folders=[];finish({});
@@ -79,7 +85,7 @@ function openSettings(page){
 }
 $("settings").onclick=()=>openSettings();
 listen("storage-changed",()=>{
-  ++revision;research.load({},[]);sync.reset(false);
+  ++revision;semantic.replace("",[]);research.load({},[]);sync.reset(false);
   loading=true;incoming=[];folders=[];finish({});
   void post("load");
 });
@@ -95,7 +101,7 @@ function button(label,action,cls){
   return e;
 }
 let notes=[],grouped=[],visible=[],incoming=[],selected="",filters=new Set(),untagged=false,desc=true;
-let counts=new Map(),timer,words=[],limit=80,titleSort=0;
+let counts=new Map(),timer,words=[],similar=new Map(),limit=80,titleSort=0;
 function notify(s){
   clearTimeout(timer);$("message").textContent=s;$("message").hidden=false;
   timer=setTimeout(()=>$("message").hidden=true,4500);
@@ -231,22 +237,25 @@ function drawTags(full=false){
   }
   if(!shown.length)box.append(el("small",term?"没有匹配的标签":"打开摘录可添加标签"));
 }
-function refresh(preserve=false){
+function refresh(preserve=false,matchesOnly=false){
+  const previous=selected;
   const query=search.text();
   const rows=folder||/(?:^|\s)-?(?:folder|location|topic):/i.test(query)?notes:grouped;
-  const result=search.run(rows,query);words=result.words;
+  const result=search.run(rows,query);words=result.words;similar=result.similar;
   visible=rows.filter(n=>!!n.trash===isTrash()&&(!folder||n.folder===folder)&&(scope!=="favorites"||n.favorite)&&(scope!=="pictures"||n.image)&&(!untagged||!n.tags.length)&&[...filters].every(id=>n.tags.some(t=>key(t)===id))&&(scope!=="later"||n.later)&&result.matches(n));
   visible.sort((a,b)=>result.compare(a,b)||(isTrash()?0:Number(b.pinned)-Number(a.pinned))||(titleSort&&titleSort*a.title.localeCompare(b.title,"zh-CN"))||(desc?1:-1)*((b.trash?.deletedAt||b.date)-(a.trash?.deletedAt||a.date)));
-  menu.hidden=true;
+  if(!matchesOnly)menu.hidden=true;
   const shown=new Set(visible.map(n=>n.name));
   checked=new Set([...checked].filter(id=>shown.has(id)));
   if(!visible.some(n=>n.name===selected))selected=visible[0]?.name||"";
-  $("stats").textContent=loading?"读取中…":!notes.length&&sync.unavailable?"等待连接":visible.length+" 条摘录"+(filters.size>1?" · 同时包含所选标签":"");
-  sidebar();
+  $("stats").textContent=loading?"读取中…":!notes.length&&sync.unavailable?"等待连接":!visible.length&&search.pending?"搜索中…":visible.length+" 条摘录"+(filters.size>1?" · 同时包含所选标签":"");
+  if(!matchesOnly)sidebar();
   if(!preserve){limit=80;$("list").scrollTop=0;}
-  list();read();
+  list();
+  if(!matchesOnly||!previous||previous!==selected)read();
 }
 function list(){
+  search.showSelection(checked.size);
   const box=$("list");const pos=box.scrollTop;box.replaceChildren();
   box.classList.toggle("multi",checked.size>0);
   const table=$("layout").value==="table";
@@ -265,9 +274,10 @@ function list(){
     more.setAttribute("aria-label","更多操作 "+n.title);
     row.oncontextmenu=e=>noteMenu(n,e);
     row.classList.toggle("checked",tick.checked);
-    const preview=[n.summary,n.body,n.thought].find(text=>text.trim()&&text.trim()!==n.title.trim());
+    const hit=similar.get(n);
+    const preview=hit?.quote||[n.summary,n.body,n.thought].find(text=>text.trim()&&text.trim()!==n.title.trim());
     const summary=(preview||"").replace(/\s+/g," ");
-    const index=words.length?key(summary).indexOf(words[0]):-1;
+    const index=!hit&&words.length?key(summary).indexOf(words[0]):-1;
     const start=Math.max(0,index-25);
     if(n.image&&$("layout").value==="cards"){
       card.append(attachmentImage(n,n.image,true));
@@ -283,10 +293,15 @@ function list(){
       card.append(tags,el("small",date));
       card.title=n.title+" · "+place(n.folder);
     }
-    highlight(card);row.append(card,tick,more);box.append(row);
+    highlight(card);
+    if(hit){
+      card.querySelector("b").prepend(el("span","语义相近","semantic-match"));
+      card.title=(card.title||n.title)+"\n"+summary;
+    }
+    row.append(card,tick,more);box.append(row);
   }
   if(visible.length>limit)box.append(button("加载更多",()=>{limit+=80;list();}));
-  if(!visible.length){
+  if(!visible.length&&!search.pending){
     const text=loading?"正在读取知识库…":notes.length?(isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"):sync.unavailable?"无法显示全部摘录":isTrash()?"回收站为空":"还没有摘录";
     box.append(el("p",text,"empty"));
   }
@@ -347,7 +362,7 @@ function read(){
   const view=$("view");stopReading();view.replaceChildren();view.scrollTop=0;
   if(!n){
     const empty=el("div",null,"readerEmpty");
-    if(loading)return;
+    if(loading||search.pending)return;
     if(!notes.length&&sync.unavailable){
       empty.append(icon("offline",32),el("h2","暂时无法显示摘录"),el("p","请检查保存位置和连接，再重新读取。"),button("存储与同步",()=>openSettings("storage"),"primary"),button("重新读取",()=>post("load")));
     }else if(notes.length||isTrash()){
@@ -484,9 +499,15 @@ $("order").onclick=()=>{titleSort=0;desc=!desc;$("order").textContent=desc?"最�
 $("new").onclick=()=>post("new");
 $("reload").onclick=()=>post("load");
 let searchTimer;
-$("query").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>refresh(),130);};
+$("query").oninput=()=>{
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>{searchTimer=null;refresh();},130);
+};
 document.onkeydown=e=>{
   if(document.querySelector("dialog[open]"))return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){
+    e.preventDefault();research.close();$("query").select();return;
+  }
   if(e.key==="Escape"&&!menu.hidden){menu.hidden=true;return;}
   if(document.body.classList.contains("research-open")){
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"){e.preventDefault();reset();$("query").select();}
@@ -899,7 +920,8 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
-const research=mountResearch({notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
+const semantic=createClient(openTransport);
+const research=mountResearch({semantic,storage:researchGateway(invoke),notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
   const n=grouped.find(row=>row.name===name||row.replica===name);
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();
@@ -907,13 +929,18 @@ const research=mountResearch({notify,markdown,onHypothesis:(...args)=>feed.hypot
 const feed=mountFeed({research,notify,directory,reload:()=>post("load"),openSettings});
 const drafts=mountDrafts({notify,resume:resumeEdit});
 const requestRefresh=backgroundRefresh(
-  ()=>loading||foregroundRead||!menu.hidden||!!document.querySelector("dialog[open],.studyResume,.researchWorkspace textarea")||
+  ()=>loading||foregroundRead||!menu.hidden||!!document.querySelector("dialog[open],.studyRunning,.researchWorkspace textarea")||
     feed.busy()||research.list().some(r=>r.busy||r.saving||r.feedLoading&&!r.feed&&!r.feedError),
   canApply=>post("load",{canApply})
 );
 const sync=mountSync({$,directory,command,notify,el,openStorage:()=>openSettings("storage"),load:()=>post("load"),requestRefresh,notes:()=>notes});
 const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,folder,untagged}),{
-  topics:()=>research.filterTopics(),refresh:()=>refresh(true),notify
+  onAsk(question,filtered){
+    if(searchTimer){clearTimeout(searchTimer);searchTimer=null;refresh();}
+    if(loading||search.pending)return notify("正在查找原文，请稍后再试。");
+    research.ask(question,checked.size?selectedNotes():filtered?visible:null,checked.size>0);
+  },
+  topics:()=>research.filterTopics(),refresh:()=>refresh(true),semantic,onMatches:()=>refresh(true,true),notify
 });
 decorate();
 const layout=$("layout");

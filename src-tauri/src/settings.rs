@@ -396,6 +396,9 @@ pub struct DictConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub providers: Vec<Provider>,
+    // 任务只保存对已有服务的引用。未指定时继续使用默认模型。
+    #[serde(default)]
+    pub ai_task_providers: HashMap<String, String>,
     pub default_provider_id: String,
     pub actions: Actions,
     pub action_order: Vec<String>,
@@ -551,6 +554,7 @@ impl Default for Settings {
         let p = Provider::default();
         Self {
             providers: vec![p.clone()],
+            ai_task_providers: HashMap::new(),
             default_provider_id: p.id,
             actions: Actions::default(),
             action_order: vec![

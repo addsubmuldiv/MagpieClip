@@ -14,6 +14,37 @@ export function savePermissions(value){
   localStorage.setItem(permissionsKey,JSON.stringify(Object.fromEntries(flags.map(k=>[k,value[k]===true]))));
 }
 
+// 保存服务变更前暂停自动发送。旧任务即使日后重开开关也需要单独确认，不能隐式换接收方。
+export function pauseDelivery(tasks){
+  if(!tasks.length)return false;
+  const prefs=readPermissions();
+  let changed=false;
+  if(tasks.includes("organize")&&localStorage.getItem(autoKey)==="yes"){
+    localStorage.setItem(autoKey,"no");
+    changed=true;
+  }
+  for(const task of tasks){
+    if(!prefs[task])continue;
+    prefs[task]=false;
+    if(task==="research")prefs.cross=false;
+    changed=true;
+  }
+  if(changed)savePermissions(prefs);
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(!key?.startsWith("magpieclip.job."))continue;
+    let job;
+    try{job=JSON.parse(localStorage.getItem(key));}catch{continue;}
+    if(!job?.id||key!=="magpieclip.job."+job.id||!tasks.some(t=>job[t]))continue;
+    job.requiresApproval=true;
+    job.problem="使用的服务已变更。请重新确认权限和模型后再发送。";
+    job.action="settings";
+    localStorage.setItem(key,JSON.stringify(job));
+    changed=true;
+  }
+  return changed;
+}
+
 export function permissions(){
   const {localOnly,organize,research,cross,network}=readPermissions();
   let selection=false;

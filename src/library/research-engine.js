@@ -1,3 +1,4 @@
+import {independentSources} from "../semantic/evidence.js";
 import {key} from "./notes.js";
 
 // 本地推断仅给出可复核的候选。摘要可用于找资料，但引用必须来自正文。
@@ -201,6 +202,7 @@ const mechanisms=[
   ["并发与一致性",["并发冲突","一致性","事务","回滚","锁竞争","rollback","transaction","consistency"],"重放相同的并发请求，检查冲突后能否恢复到相同状态。"],
   ["传输瓶颈",["带宽","通信开销","通信重叠","传输延迟","网络拥塞","bandwidth","communication overhead","congestion"],"限制可用带宽，比较传输耗时及额外资源消耗。"]
 ];
+export {independentSources};
 export function related(note,notes,topics){
   const text=content(note),tags=termsOf(note.tags);
   const known=new Map(topics.map(t=>[t.id,t.title]));
@@ -211,10 +213,7 @@ export function related(note,notes,topics){
   const cues=[...terms].filter(([k])=>mentions(text,k)).slice(0,20);
   const groups=[[],[]];
   for(const other of notes){
-    if(other.trash||other.sourceId||(note.sourceId&&other.id===note.sourceId)||other.name===note.name||
-       (note.id&&other.id===note.id)||other.replica===note.name||note.replica===other.name||
-       (other.version&&other.version===note.version)||note.dismissed?.includes(other.id)||
-       (original&&note.body.trim()===other.body.trim()))continue;
+    if(!independentSources(note,other))continue;
     const same=other.topicIds.find(id=>known.has(id)&&note.topicIds.includes(id));
     const cross=!same&&!!note.topicIds.length&&!!other.topicIds.length;
     if(!same&&[...note.topicIds,...other.topicIds].some(id=>privateTopics.has(id)))continue;
@@ -225,19 +224,19 @@ export function related(note,notes,topics){
     const reasons=[];
     if(same)reasons.push("同属「"+known.get(same)+"」");
     if(common.size)reasons.push("共同提及 "+[...common.values()].slice(0,3).join("、"));
-    let method="",matched="";
+    let method="",matched="",mechanism;
     const body=matches.some(Boolean)?key(other.body):"";
     for(const [i,[name,words,experiment]] of mechanisms.entries()){
       if(!matches[i])continue;
       matched=words.find(w=>mentions(body,w));
       if(!matched)continue;
       reasons.push("「"+matches[i]+"」与「"+matched+"」都涉及"+name);
-      method=experiment;break;
+      method=experiment;mechanism=name;break;
     }
     if(!reasons.length||cross&&!method)continue;
     const prompt=method?"两处的约束是否相同？"+method:
       "两份资料的适用条件有什么区别？固定相同条件后，哪些观察仍能复现？";
-    groups[Number(cross)].push({note:other,reason:reasons.join("。"),cross,prompt,matched,
+    groups[Number(cross)].push({note:other,reason:reasons.join("。"),cross,prompt,matched,mechanism,
       score:(same?2:0)+common.size*3+(method?4:0),focus:[...common.keys(),matched].filter(Boolean)});
   }
   const rows=[];

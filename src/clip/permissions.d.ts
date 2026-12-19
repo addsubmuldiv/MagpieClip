@@ -1,4 +1,5 @@
 export const permissionsKey:string;
+export function pauseDelivery(tasks:("organize"|"research")[]):boolean;
 export type ClipPermissions={localOnly:boolean;organize:boolean;research:boolean;cross:boolean;network:boolean};
 export function readPermissions():ClipPermissions;
 export function savePermissions(value:ClipPermissions):void;

@@ -4,9 +4,15 @@
 .collections button:last-child{color:var(--sec);padding:5px}
 .smart-query{display:flex;gap:5px;align-items:center}
 .smart-query input{min-width:0}
+.search-mode{flex:none;color:var(--text);background:var(--side);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:12px;padding:5px 3px}
+.search-mode:focus-visible{outline:2px solid var(--accent)}
+.semantic-match{display:inline-block;vertical-align:1px;color:var(--accent);background:var(--accent-soft);border-radius:4px;font-size:11px;line-height:1.6;font-weight:500;padding:0 5px;margin-right:6px}
 .smart-query button,.search-options>button{color:var(--accent);font-size:13px;padding:5px 4px;flex:none}
 .search-options,.query-chips{display:flex;gap:5px;align-items:center;flex-wrap:wrap;min-width:0}
 .search-options>button{margin-left:auto;font-size:12px}
+.search-options .ask-results{margin-left:0;font-weight:600}
+.search-options .ask-results:before{content:"✦";padding-right:4px}
+.search-options>button:disabled{color:var(--muted)}
 .query-chips{max-height:18vh;overflow:auto;scrollbar-width:thin}
 .query-chips button{display:flex;align-items:center;gap:6px;font-size:12px;max-width:100%;padding:3px 8px;background:var(--accent-soft)}
 .query-chips button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

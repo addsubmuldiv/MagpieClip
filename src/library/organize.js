@@ -1,5 +1,6 @@
-import {Channel,invoke} from "@tauri-apps/api/core";
-import {draftId} from "../clip/draft-guard";
+import {invoke} from "@tauri-apps/api/core";
+import {requestAI,describeProgress} from "./ai-request.js";
+import {failedRow} from "./ai-batch-ui.js";
 import {metadataPrompt,parseMetadata} from "../shared/clipMetadata";
 import {getOptions} from "../shared/organizeOptions";
 import {key,split} from "./notes";
@@ -22,50 +23,30 @@ function checkbox(label,checked,onChange){
 }
 
 // 每次请求只发送这一条正文。模型产生的标注只能由本地匹配原文后应用。
-export function generate(note,options,model,signal){
-  const request=draftId(),channel=new Channel();
-  return new Promise((resolve,reject)=>{
-    let output="",done=false;
-    function finish(error){
-      if(done)return;
-      done=true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort",abort);
-      if(error){reject(error);return;}
-      try{
-        const data=parseMetadata(output,note.body,options);
-        const changes={};
-        if(options.title&&data.title&&data.title!==note.title)changes.title=data.title;
-        if(options.summary&&data.summary&&(data.summary!==note.summary||options.position!==(note.summaryPosition||"top"))){
-          changes.summary=data.summary;
-          changes.summaryPosition=options.position;
-        }
-        if((options.layout||options.polish||options.bold||options.highlight)&&data.body&&data.body!==note.body)changes.body=data.body;
-        if(options.tags&&data.tags?.length){
-          const tags=Array.isArray(note.tags)?note.tags:split(note.tags||"");
-          const known=new Set(tags.map(key)),more=data.tags.filter(tag=>!known.has(key(tag)));
-          if(more.length)changes.tags=[...tags,...more];
-        }
-        resolve(changes);
-      }catch(e){reject(Error("无法读取模型结果，请重试。"+reason(e)));}
+export async function generate(note,options,model,signal,onProgress,onOutput){
+  const output=await requestAI({model,task:options.polish?"polish":"organize",signal,onProgress,messages:[
+    {role:"system",content:metadataPrompt(options)},
+    {role:"user",content:Array.from(note.body.slice(0,32000)).slice(0,16000).join("")}
+  ]});
+  onOutput?.(output);
+  try{
+    const data=parseMetadata(output,note.body,options);
+    const changes={};
+    if(options.title&&data.title&&data.title!==note.title)changes.title=data.title;
+    if(options.summary&&data.summary&&(data.summary!==note.summary||options.position!==(note.summaryPosition||"top"))){
+      changes.summary=data.summary;
+      changes.summaryPosition=options.position;
     }
-    function abort(){
-      invoke("library_cancel",{request}).catch(()=>{});
-      finish(Error(signal.aborted?"已停止":"生成超时，请检查模型设置。"));
+    if((options.layout||options.polish||options.bold||options.highlight)&&data.body&&data.body!==note.body)changes.body=data.body;
+    if(options.tags&&data.tags?.length){
+      const tags=Array.isArray(note.tags)?note.tags:split(note.tags||"");
+      const known=new Set(tags.map(key)),more=data.tags.filter(tag=>!known.has(key(tag)));
+      if(more.length)changes.tags=[...tags,...more];
     }
-    const timer=setTimeout(abort,60000);
-    signal.addEventListener("abort",abort,{once:true});
-    channel.onmessage=msg=>{
-      if(done)return;
-      if(msg.type==="delta")output+=msg.content;
-      if(msg.type==="error")finish(Error(msg.message||"生成失败"));
-      if(msg.type==="done")finish();
-    };
-    invoke("library_generate",{request,provider:model.id,model:model.model,channel,messages:[
-      {role:"system",content:metadataPrompt(options)},
-      {role:"user",content:Array.from(note.body.slice(0,32000)).slice(0,16000).join("")}
-    ]}).catch(e=>finish(Error(reason(e))));
-  });
+    return changes;
+  }catch{
+    throw Object.assign(Error("模型结果格式无效"),{partial:output});
+  }
 }
 
 function describe(note,changes){
@@ -110,15 +91,15 @@ function open(rows,apply,editing){
   async function inspect(){
     if(phase!=="setup")return;
     const id=++token;
-    confirm.disabled=true;
+    confirm.disabled=true;model=null;
     try{
-      const next=await invoke("library_model");
+      const next=await invoke("library_model",{task:options.polish?"polish":"organize"});
       if(id!==token||phase!=="setup")return;
       model=next;
       notice.textContent=!targets.length?"所选摘录没有正文。可先识别图片文字。":model?.ready?
         "将 "+targets.length+" 条正文分别发送至 "+model.name+" · "+model.model+"，每条最多 16,000 字。仅应用勾选的结果。"+
         (targets.length<rows.length?"跳过 "+(rows.length-targets.length)+" 条无正文摘录。":""):
-        "请在模型设置中配置默认模型，返回后可以继续。";
+        "请先设置用于"+(options.polish?"润色":"整理")+"的模型，返回后可以继续。";
     }catch(e){
       if(id!==token||phase!=="setup")return;
       model=null;notice.textContent=reason(e);
@@ -138,7 +119,10 @@ function open(rows,apply,editing){
   dialog.querySelector("h2").textContent=rows.length>1?"批量 AI 整理 · "+rows.length+" 条":"AI 智能整理";
   choices.className="aiChoices";
   for(const [field,label] of Object.entries(fields)){
-    choices.append(checkbox(label,options[field],on=>{options[field]=on;update();}));
+    choices.append(checkbox(label,options[field],on=>{
+      options[field]=on;update();
+      if(field==="polish")void inspect();
+    }));
   }
   const position=el("select");
   position.setAttribute("aria-label","摘要位置");
@@ -161,7 +145,7 @@ function open(rows,apply,editing){
   settings.onclick=()=>invoke("open_settings",{page:"model"}).catch(e=>{notice.textContent=reason(e);});
   cancel.onclick=stop;
   dialog.oncancel=e=>{e.preventDefault();stop();};
-  dialog.onclose=()=>{phase="closed";controller?.abort();window.removeEventListener("focus",inspect);};
+  dialog.onclose=()=>{phase="closed";preview.replaceChildren();controller?.abort();window.removeEventListener("focus",inspect);};
   window.addEventListener("focus",inspect);
   dialog.showModal();
   notice.textContent="正在检查模型设置…";
@@ -182,9 +166,11 @@ function open(rows,apply,editing){
     let failed=0,unchanged=0;
     for(const [index,note] of targets.entries()){
       if(controller.signal.aborted)break;
-      notice.textContent="正在整理 "+(index+1)+" / "+targets.length+" · "+note.title;
+      const prefix="正在整理 "+(index+1)+" / "+targets.length+" · "+note.title;
+      notice.textContent=prefix;
       try{
-        const changes=await generate(note,options,model,controller.signal);
+        const changes=await generate(note,options,model,controller.signal,
+          progress=>{notice.textContent=prefix+" · "+describeProgress(progress);});
         if(controller.signal.aborted)break;
         if(!Object.keys(changes).length){unchanged++;continue;}
         const result={note,changes};
@@ -201,12 +187,13 @@ function open(rows,apply,editing){
       }catch(e){
         if(controller.signal.aborted)break;
         failed++;
-        preview.append(el("p",note.title+" · "+reason(e)));
+        preview.append(failedRow(note.title,e));
       }
     }
     if(phase==="closed")return;
     cancel.textContent="取消";
     notice.textContent=(controller.signal.aborted?"已停止。":"")+"可应用 "+selected.size+" 条，未变化 "+unchanged+" 条，失败 "+failed+" 条。尚未修改原文。"+(options.polish&&selected.size?warning.textContent:"");
+    if(failed)settings.hidden=false;
     if(!selected.size){
       phase="setup";preview.prepend(choices);settings.hidden=false;
       confirm.textContent="重新生成";confirm.disabled=false;

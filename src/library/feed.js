@@ -1,8 +1,12 @@
-import {feedStore,actionState,eventsFor,stages} from "./feed-store.js";
+import {feedStore,actionState,eventsFor,stages,jobKey} from "./feed-store.js";
+import {relationDraft,hypothesisIndex,saveDecision} from "./feed-hypotheses.js";
 import {createJobs,cite} from "./feed-jobs.js";
+import {generate} from "./organize.js";
+import {outputPreview} from "./ai-batch-ui.js";
 import {uid} from "./research-store.js";
 import {replicaPair,visibleFeed} from "./research-replicas.js";
 import {evidence} from "./research-engine.js";
+import {dismissLink} from "./research-insights.js";
 import {permissionsKey} from "../clip/permissions.js";
 import {recordDecision,linkedHypotheses} from "./study-log.js";
 import {studyTools} from "./study-ui.js";
@@ -41,7 +45,10 @@ function drawSources(parent,r,sources,visit){
 export function mountFeed({research,notify,directory,reload,openSettings}){
   const nav=document.getElementById("feed"),roots=research.list;
   let current={},d,body,tabs,error,selected="动态",pageSize=30;
-  const jobs=createJobs({roots,context:()=>current,directory,reload,render});
+  let currentStatus;
+  const jobs=createJobs({roots,context:()=>current,directory,reload,render,generate,
+    progress:task=>{if(currentStatus?.isConnected)currentStatus.textContent=task.status;}
+  });
   const study=studyTools({el,button,dialog,visit,change,reload,notify,openStudy,drawSources});
   function visit(n){
     d?.close();
@@ -59,11 +66,11 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
       return false;
     }
   }
-  async function editHypothesis(r,h){
-    const box=dialog("研究假设"),message=el("p",null,"danger");
+  async function editHypothesis(r,h,origin){
+    const existing=r.feed.data.hypotheses.find(i=>i.id===h.id);
+    const box=dialog(existing?"编辑已有假设":"研究假设"),message=el("p",null,"danger");
     const form=el("form");
     box.append(form);
-    const existing=r.feed.data.hypotheses.find(i=>i.id===h.id);
     function field(label,value,required=false){
       const node=el("textarea");
       node.rows=2;node.value=value||"";node.required=required;
@@ -84,97 +91,138 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     const restart=field("搁置后，同课题出现这些词时提醒我（逗号分隔）",h.restart);
     const mute=el("label","不再提醒重启这项研究"),silenced=el("input");
     silenced.type="checkbox";silenced.checked=!!h.silenced;mute.prepend(silenced);form.append(mute);
-    status.onchange=()=>{mute.hidden=restart.parentNode.hidden=status.value!=="已搁置";};
+    status.onchange=()=>{
+      mute.hidden=restart.parentNode.hidden=status.value!=="已搁置";
+      result.parentNode.hidden=status.value==="待验证"&&!result.value;
+    };
     status.onchange();
     drawSources(form,r,h.sources,n=>{box.close();visit(n);});
     const save=el("button","保存假设","primary");
     save.type="submit";
-    form.append(message,save);text.focus();
+    const footer=el("footer");
+    footer.append(message,save);form.append(footer);text.focus();
     form.onsubmit=async event=>{
       event.preventDefault();
       if(!text.value.trim()){text.focus();return;}
       if(status.value==="已记录结果"&&!result.value.trim()){message.textContent="请填写结果。";result.focus();return;}
       save.disabled=true;
-      const next=recordDecision(existing,{...h,text:text.value.trim(),reason:reason.value.trim(),experiment:experiment.value.trim(),
+      // 首次采纳时可能已改写模型问题，保留最初的提议以识别同一条动态。
+      const previous=existing??(origin?.item?{text:origin.item.hypothesis}:undefined);
+      const next=recordDecision(previous,{...h,text:text.value.trim(),reason:reason.value.trim(),experiment:experiment.value.trim(),
         status:status.value,result:result.value.trim(),criteria:criteria.value.trim(),scope:scope.value.trim(),
         restart:restart.value.trim(),silenced:silenced.checked});
       // 用户编辑期间其他任务可能刷新知识库。只有同一个库、同一条假设没有变化时才能继续保存。
       const live=roots().find(row=>row===r);
-      const ok=live&&await change(live,data=>{
-        const old=data.hypotheses.find(item=>item.id===h.id);
-        if(JSON.stringify(old)!==JSON.stringify(existing))throw Error("假设已更新。");
-        if(old)Object.assign(old,next);else data.hypotheses.push(next);
-      });
+      const ok=live&&await change(live,data=>saveDecision(data,existing,next,origin));
       save.disabled=false;
       if(!ok){message.textContent="知识库或假设已变化，请刷新后再试。";return;}
       box.close();
-      if(d?.open){selected="假设";render();}
+      if(d?.open){selected="假设";render();body.scrollTop=0;}
       else notify("已加入研究动态的假设列表");
     };
   }
-  function hypothesis(n,item={},sources=[]){
+  function hypothesis(n,item={},sources=[],event){
     const r=roots().find(r=>r.data?.docs.some(doc=>doc.name===n.name&&doc.version===n.version));
     if(!r?.feed||r.error)return notify("请先刷新并等待研究动态加载完成。");
-    const refs=sources.length?sources.map(cite):[{id:n.id,version:n.version,quote:evidence(n)}];
-    void editHypothesis(r,{id:uid(),doc:n.id,topics:n.topicIds,text:item.hypothesis||n.title,
-      reason:item.reason,kind:item.kind||"待验证",experiment:item.experiment,status:stages[0],sources:refs});
+    const refs=event?.items?item.sources:sources.length?sources.map(cite):[{id:n.id,version:n.version,quote:evidence(n)}];
+    const docs=new Map(r.data.docs.map(doc=>[doc.id,doc]));
+    const row=item.relation;
+    let origin;
+    if(row||item.kind&&item.hypothesis){
+      const index=hypothesisIndex(r.feed.data.hypotheses,docs);
+      const proposal=row?null:event?.items?item:{...item,sources:refs};
+      const existing=row?index.relation(n,row.note):index.analysis(proposal);
+      if(existing)return editHypothesis(r,existing);
+      // 阅读页和动态入口共用同一份资料联系。任选一边进入，都处理对应的提醒。
+      if(row&&!event)event=r.events?.find(e=>e.row&&
+        [e.n,e.row.note].every(note=>refs.some(s=>s.id===note.id&&s.version===note.version)));
+      origin={docs,event,item:proposal};
+    }
+    const draft=row?relationDraft(n,row,refs):{
+      doc:n.id,topics:[...new Set(refs.flatMap(s=>docs.get(s.id)?.topicIds||[]))],text:item.hypothesis||n.title,
+      reason:item.reason,kind:item.kind||"待验证",experiment:item.experiment,scope:item.limit,sources:refs};
+    void editHypothesis(r,{id:uid(),status:stages[0],...draft},origin);
   }
   function drawEvent({r,event,state}){
     const card=el("div",null,"feedCard"),{n,key,kind,topics,row,items}=event;
     const modify=(state,until)=>change(r,data=>{data.actions[key]={state,until};});
+    const apply=edit=>research.save(r,edit).catch(e=>{error.textContent=String(e);});
     const names=r.data.rules.topics.filter(t=>topics.includes(t.id));
     const heading=[locationOf(r),kind,...names.map(t=>t.title)];
+    if(row?.kind&&row.kind!==kind)heading.splice(2,0,row.kind);
     if(state==="snoozed")heading.push("已推迟至明天");
     if(state==="ignored")heading.push("已忽略");
     if(state==="muted")heading.push("已静音");
-    card.append(el("small",heading.join(" · ")),el("b",n.title),el("p",event.detail));
-    if(kind==="待确认课题")for(const t of names){
-      card.append(button("归入「"+t.title+"」",async()=>{
-        try{
-          const next=structuredClone(r.data.rules);
-          next.assign[n.id]=[...new Set([...n.topicIds,t.id])];
-          await r.data.saveRules(next);
-          await reload();
-        }catch(e){error.textContent=String(e);}
-      }));
-    }
+    if(event.processed)heading.push("已建立假设");
+    card.append(el("small",heading.join(" · ")),el("b",n.title));
+    const actions=el("div",null,"feedActions"),more=el("details");
+    more.append(el("summary","更多"));
+    if(kind==="待确认课题"){
+      for(const hint of event.hints){
+        const t=names.find(topic=>topic.id===hint.id);
+        if(!t)continue;
+        card.append(el("p",hint.reason),
+          button("归入「"+t.title+"」",()=>apply(next=>next.assign[n.id]=[...new Set([...n.topicIds,t.id])])),
+          button("不相关",()=>apply(next=>((next.rejected??={})[n.id]??=[]).push(t.id))));
+      }
+    }else card.append(el("p",event.detail));
     if(event.h)card.append(button("复核假设",()=>editHypothesis(r,event.h)));
     if(row){
-      drawSources(card,r,[cite({note:row.note,text:row.quote})],visit);
-      card.append(el("p",row.prompt),button("加入假设",()=>hypothesis(n,{reason:row.reason,experiment:row.prompt},
-        [{note:n,text:evidence(n)},{note:row.note,text:row.quote}])));
+      const sources=[{note:n,text:row.sourceQuote||evidence(n)},{note:row.note,text:row.quote}];
+      drawSources(card,r,sources.filter(s=>s.text).map(cite),visit);
+      card.append(el("p","待验证 · "+row.prompt));
+      actions.append(event.saved?button("查看假设",()=>editHypothesis(r,event.saved),"primary"):
+        button("加入假设",()=>hypothesis(n,{relation:row},sources,event),"primary"));
+      more.append(button("忽略这两条资料的联系",()=>apply(next=>dismissLink(next,n,row.note))));
     }
-    if(items)for(const item of items){
+    if(items)for(const [i,item] of items.entries()){
       const block=el("details");
-      block.append(el("summary",item.kind+" · "+item.hypothesis),
+      const saved=event.savedItems[i];
+      block.append(el("summary",(saved?"已建立假设 · ":"")+item.kind+" · "+item.hypothesis),
         el("p",item.reason),el("p","适用条件与局限　"+item.limit),el("p","下一步　"+item.experiment));
       drawSources(block,r,item.sources,visit);
-      block.append(button("加入假设",()=>editHypothesis(r,{id:uid(),doc:n.id,topics,text:item.hypothesis,
-        kind:item.kind,reason:item.reason,experiment:item.experiment,status:stages[0],sources:item.sources})));
+      block.append(saved?button("查看假设",()=>editHypothesis(r,saved)):
+        button("加入假设",()=>hypothesis(n,item,[],event)));
       card.append(block);
     }
-    card.append(button("查看原文",async()=>{if(state!=="new"||await modify("read"))visit(n);}));
+    actions.append(button("查看原文",async()=>{if(state!=="new"||await modify("read"))visit(n);}));
     if(state==="new"){
-      card.append(button("已读",()=>modify("read")),button("明天再看",()=>modify("snoozed",Date.now()+86400000)),
-        button("忽略",()=>modify("ignored")));
-    }else if(state!=="muted")card.append(button("恢复提醒",()=>change(r,data=>{delete data.actions[key];})));
+      actions.append(button("明天再看",()=>modify("snoozed",Date.now()+86400000)));
+      more.append(button("标为已读",()=>modify("read")),button("忽略本次提醒",()=>modify("ignored")));
+    }else if(state!=="muted"&&!event.processed)actions.append(button("恢复提醒",()=>change(r,data=>{delete data.actions[key];})));
     for(const t of names)if(!r.feed.data.muted.includes(t.id))
-      card.append(button("静音「"+t.title+"」",()=>change(r,data=>data.muted.push(t.id))));
+      more.append(button("静音「"+t.title+"」",()=>change(r,data=>data.muted.push(t.id))));
+    if(more.childElementCount>1)actions.append(more);
+    card.append(actions);
     body.append(card);
   }
   function drawTasks(pending){
     body.append(el("p","已保存的原文可随时查看。中断的请求需手动确认后才会重试。"));
     for(const job of pending){
       const card=el("div",null,"feedCard");
-      const isActive=jobs.active()?.id===job.id;
-      const status=isActive?(jobs.active().step==="research"?"正在分析":"正在整理"):
-        job.problem||(job.r?.error?"等待重新连接":!job.n?"等待同步或资料已移出":"等待处理");
-      card.append(el("b",job.n?.title||"新摘录"),el("p",status));
+      const active=jobs.active()?.id===job.id?jobs.active():null;
+      const step=active?.step||job.running||(job.organize?"organize":"research");
+      const status=active?.status||job.problem||(job.r?.error?"等待重新连接":!job.n?"等待同步或资料已移出":
+        job.r.insightsPending&&step==="research"?"正在查找相关资料":"等待处理");
+      const line=el("p",status);
+      if(active)currentStatus=line;
+      card.append(el("b",job.n?.title||"新摘录"),el("small",step==="research"?"研究分析":"整理摘录"),line);
       if(job.n)card.append(button("查看原文",()=>visit(job.n)));
-      if(job.problem&&!isActive)card.append(button("重试这条",()=>jobs.retry(job)),button(job.r?.key==="nas"&&current.service?"存储与同步":"模型设置",
-        ()=>openSettings(job.r?.key==="nas"&&current.service?"storage":"model")));
-      if(!job.n||job.r?.error)card.append(button("刷新",reload));
-      card.append(button(isActive?"停止":"取消任务",()=>jobs.discard(job)));
+      if(job.problem&&!active){
+        if(job.result?.output)card.append(outputPreview(job.result.output));
+        if(job.result?.prepared&&!job.requiresApproval){
+          const save=button("重试保存 · 不再调用模型",()=>jobs.retry(job,true));
+          save.disabled=!!jobs.active()||job.r?.busy;
+          card.append(save);
+        }else if(job.n&&!job.r?.error){
+          card.append(button(job.running||job.requiresApproval?"确认重新发送（可能计费）":"重试这条",()=>jobs.retry(job)));
+        }
+        if(job.action==="settings")card.append(button("模型设置",()=>openSettings("model")));
+        if(job.action==="permission"||job.requiresApproval)card.append(button("检查自动处理权限",()=>openSettings("clips")));
+        if(job.action==="storage"||job.result?.prepared)card.append(button("存储与同步",()=>openSettings("storage")));
+      }
+      if(!job.n||job.r?.error||job.action==="refresh")card.append(button("刷新",reload));
+      if(!active?.saving)card.append(button(active?"停止":"取消任务",()=>jobs.discard(job)));
       body.append(card);
     }
     if(!pending.length)body.append(el("p","没有待处理任务。"));
@@ -183,9 +231,10 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     const locations=roots(),pending=jobs.list();
     for(const r of locations){
       if(!r.feed)continue;
-      if(r.cache!==r.feed.data){
+      if(r.cache!==r.feed.data||r.cachedInsights!==r.insights){
+        r.cachedInsights=r.insights;
         r.cache=r.feed.data;r.activeHypotheses=linkedHypotheses(r);
-        r.events=eventsFor(r.data,{...r.cache,hypotheses:r.activeHypotheses});
+        r.events=eventsFor(r.data,{...r.cache,hypotheses:r.activeHypotheses},r.insights);
       }
     }
     const {events:all,hypotheses}=visibleFeed(locations);
@@ -220,6 +269,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
         const names=r.data.rules.topics.filter(t=>h.topics.includes(t.id)).map(t=>t.title);
         card.append(el("small",[locationOf(r),h.status,...names].join(" · ")),el("b",h.text));
         if(h.reason)card.append(el("p",h.reason));
+        if(h.criteria)card.append(el("p","判断标准　"+h.criteria));
         if(h.experiment)card.append(el("p","下一步　"+h.experiment));
         if(h.result)card.append(el("p",h.result));
         drawSources(card,r,h.sources,visit);
@@ -244,6 +294,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     if(total>pageSize)body.append(button("查看更多",()=>{pageSize+=30;render();}));
   }
   function update(){
+    if(!roots().length)jobs.reset();
     for(const r of roots()){
       if(r.busy||r.error||r.feedLoading||!r.data)continue;
       r.feedLoading=true;
@@ -255,11 +306,11 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
         render();void jobs.run();
       },e=>{r.feedError=String(e);research.updateFeed(r);render();});
     }
-    render();
+    render();void jobs.run();
   }
   window.addEventListener("research-updated",update);
   window.addEventListener("focus",render);
-  window.addEventListener("storage",e=>{if(e.key===permissionsKey)void jobs.run();});
+  window.addEventListener("storage",e=>{if(!e.key||e.key===permissionsKey||e.key.startsWith(jobKey))jobs.checkPermissions();});
   nav.onclick=()=>{
     d=dialog("研究动态");tabs=el("div",null,"topicTabs");body=el("div",null,"feedBody");error=el("p",null,"danger");
     d.append(tabs,error,body);
@@ -270,7 +321,7 @@ export function mountFeed({research,notify,directory,reload,openSettings}){
     hypothesis,
     busy:()=>!!jobs.active(),
     context(identity,service){
-      if(identity!==current.identity)d?.close();
+      if(identity!==current.identity){jobs.reset();d?.close();}
       current={identity,service};
     }
   };

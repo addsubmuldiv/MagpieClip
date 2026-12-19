@@ -1,8 +1,9 @@
 import {chooseDocument, validLink, type DocumentLink} from "../shared/documentLinks";
 import "../shared/documentLinks.css";
 import {getOptions,autoKey,type OrganizeOptions} from "../shared/organizeOptions.js";
-import {parseMetadata,metadataPrompt} from "../shared/clipMetadata";
-import { aiChat } from "../shared/ai";
+import {suggestMetadata} from "./ai";
+import {aiFailure} from "../shared/aiResult.js";
+import {describeProgress} from "../shared/aiRequest.js";
 import { invoke } from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {draftId,autoDraft,closeWindow,confirmClose,watchClose,queryDrafts,type AutoDraft,type Entry} from "./draft-guard";
@@ -10,9 +11,11 @@ import { applyTemplate, convert, formatNote, webSource } from "./format";
 import { currentTemplate, inferTemplate, restoreTemplate } from "./templates";
 import { checkIdentity } from "./identity";
 import {permissions, permissionsKey, prepareJob} from "./permissions.js";
+import { bindActions, tagEditor } from "./controls";
 
 interface Draft { text: string; html: string; app: string; folder: string; source?: string; recovery?:Entry }
 const form = document.querySelector("form")!;
+bindActions(form);
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const body = document.querySelector<HTMLTextAreaElement>("#body")!;
 const toggle = field("toggle");
@@ -33,9 +36,27 @@ let saved = false;
 let inferredSource = "";
 const suggest = document.querySelector<HTMLButtonElement>("#suggest")!;
 const feedback = field("feedback");
+const stopAI=field("stopAI");
+const failedAI=document.querySelector<HTMLDetailsElement>("#failedAI")!;
+const returned=failedAI.querySelector("textarea")!;
+const copyReturn=failedAI.querySelector("button")!;
+copyReturn.onclick=async()=>{
+  try{await navigator.clipboard.writeText(returned.value);copyReturn.textContent="已复制";}
+  catch{returned.select();copyReturn.textContent="已选中，请手动复制";}
+};
+let generation:AbortController|undefined;
+function stopGeneration(){generation?.abort();}
+stopAI.onclick=stopGeneration;
+window.addEventListener("pagehide",stopGeneration);
 const autoSwitch = field("automatic");
 const title = field("title");
-const tags = field("tags");
+const tags = tagEditor(field("tags"), field("tagList"));
+const note = field("note");
+const thought = document.querySelector<HTMLDetailsElement>("#thought")!;
+function describeThought(){
+  thought.querySelector("summary")!.textContent=note.value.trim()?"我的想法 · 已填写":"我的想法";
+}
+note.oninput=describeThought;
 const more=field("more");
 const skipAI=field("skipAI");
 const scope=field("sendScope");
@@ -54,6 +75,7 @@ function compactMode(compact:boolean){
 function showOrigin(){
   const compact=form.classList.contains("compact");
   const source=field("source").value;
+  field("source").title=source;
   const description=[currentTemplate()?.name,source].filter(Boolean).join(" · ");
   field("origin").textContent=compact?description:draft?.app||"";
   field("origin").title=description;
@@ -65,7 +87,7 @@ more.onclick=()=>{
 field("templates").addEventListener("input",showOrigin);
 function displayAutomation(){
   const {organize,research,cross,selection}=permissions();
-  autoSwitch.textContent=selection?"选区整理已开启":"自动处理设置";
+  field("selectionStatus").hidden=!selection;
   const actions=[organize?"整理":"",research?"研究":""].filter(Boolean);
   field("afterSave").hidden=!actions.length;
   policy.textContent="保存后 AI "+actions.join("、")+(scope.hidden?" ▾":" ▴");
@@ -119,7 +141,7 @@ revert.onclick=()=>{
 let generatedTitle = "";
 let generatedTags = "";
 title.oninput = () => { generatedTitle = ""; };
-tags.oninput = () => { generatedTags = ""; };
+field("tags").oninput = () => { generatedTags = ""; };
 function settings(page:string){
   return invoke("open_settings",{page}).catch(e=>{feedback.textContent=String(e);});
 }
@@ -132,16 +154,22 @@ async function generate(automatic=false,polish=false) {
   if (suggest.disabled || busy || saved) return;
   if (!content.trim()) { feedback.textContent = "请先填写摘录内容。"; return; }
   const canTitle = prefs.title && (!title.value.trim() || title.value === generatedTitle);
-  const canTags = prefs.tags && (!tags.value.trim() || tags.value === generatedTags);
+  const canTags = prefs.tags && (!tags.value() || tags.value() === generatedTags);
   const canSummary=prefs.summary && (!summary.value.trim() || summary.value===generatedSummary);
   const beforeSummary=summary.value;
   if (!canTitle && !canTags && !canSummary && !prefs.bold && !prefs.highlight && !prefs.layout && !prefs.polish) { feedback.textContent = "已保留手填内容。清空想重新生成的字段即可。"; return; }
-  const beforeTitle = title.value, beforeTags = tags.value;
+  const beforeTitle = title.value, beforeTags = tags.value();
+  const current=generation=new AbortController();
   suggest.disabled = polishButton.disabled = true;
+  suggest.hidden=true;stopAI.hidden=false;
+  failedAI.hidden=true;failedAI.open=false;returned.value="";copyReturn.textContent="复制内容";
   feedback.textContent = "正在生成，可继续编辑或直接保存。";
   try {
-    const result = await suggestMetadata(content,prefs);
-    if (saved || busy || closing) return;
+    const result = await suggestMetadata(content,prefs,current.signal,p=>{
+      feedback.textContent=describeProgress(p)+"，可继续编辑或直接保存。";
+    });
+    stopAI.hidden=true;
+    if (saved || busy || closing || current.signal.aborted) return;
     if (body.value !== beforeBody) { feedback.textContent = "正文已修改，请重新生成。"; return; }
     if(prefs.polish){
       if(result.body===beforeBody){feedback.textContent="未生成新的润色建议。";return;}
@@ -149,7 +177,10 @@ async function generate(automatic=false,polish=false) {
       if(busy||saved||closing||body.value!==beforeBody){feedback.textContent="内容已变化，请重新润色。";return;}
     }
     if (canTitle && title.value === beforeTitle) title.value = generatedTitle = result.title;
-    if (result.tags.length && canTags && tags.value === beforeTags) tags.value = generatedTags = result.tags.join("，");
+    if (result.tags.length && canTags && tags.value() === beforeTags) {
+      tags.set(result.tags.join("，"));
+      generatedTags=tags.value();
+    }
     if(canSummary && result.summary && summary.value===beforeSummary){
       summary.value=generatedSummary=result.summary;
       summaryPosition=prefs.position;
@@ -169,8 +200,17 @@ async function generate(automatic=false,polish=false) {
     if(!automatic||writer?.dirty)writer?.changed();
     suggest.textContent = "✦ 重新生成";
     feedback.textContent = !result.tags.length && canTags ? "未提取到具体标签，可以手填或重试。" : content.length > 16000 ? "仅使用前 16,000 个字符生成。" : "已生成，保留手填内容。";
-  } catch (e) { feedback.textContent = String(e); }
-  finally { suggest.disabled = polishButton.disabled = false; }
+  } catch (e) {
+    const failure=aiFailure(e);
+    feedback.textContent=failure.message;
+    if(e instanceof Error&&"partial" in e&&typeof e.partial==="string"&&e.partial&&!current.signal.aborted){
+      returned.value=e.partial;failedAI.hidden=false;
+    }
+  } finally {
+    generation=undefined;
+    stopAI.hidden=true;suggest.hidden=false;
+    if(!saved)suggest.disabled=polishButton.disabled=false;
+  }
 }
 suggest.onclick = ()=>generate();
 polishButton.onclick=()=>generate(false,true);
@@ -227,8 +267,8 @@ let comparison = 0;
 let timer = 0;
 function draftFields() {
   return {
-    summary:summary.value,summaryPosition,title: title.value, source: field("source").value, tags: tags.value,
-    body: body.value, note: field("note").value, app: draft.app,
+    summary:summary.value,summaryPosition,title: title.value, source: field("source").value, tags: tags.value(),
+    body: body.value, note: note.value, app: draft.app,
     image: images.length === 1 ? images[0] : "", images: images.length > 1 ? images : undefined,
   };
 }
@@ -405,6 +445,7 @@ async function close() {
     await closeWindow(true);
     return;
   }
+  stopGeneration();
   if(saved || !writer?.dirty){await closeWindow();return;}
   closing=true;
   try{
@@ -429,6 +470,7 @@ form.onsubmit = async event => {
   if (busy || saved || !draft || !writer) return;
   if (loading) { error.textContent = "图片处理中，请稍后保存。"; return; }
   if (recognizing) { error.textContent = "正在识别文字，请稍后保存。"; return; }
+  stopGeneration();
   busy = submit.disabled = cancel.disabled = true;
   error.textContent = "";
   form.inert = true;
@@ -488,7 +530,10 @@ invoke<Draft>("clip_draft").then(value => {
   if(recovered){
     skipAI.checked=true;
     const entry=recovered.values;
-    for(const key of ["title","body","tags","source","note"])field(key).value=entry[key]||"";
+    for(const key of ["title","body","source","note"])field(key).value=entry[key]||"";
+    tags.set(entry.tags||"");
+    thought.open=!!note.value;
+    describeThought();
     summary.value=entry.summary||"";
     summaryPosition=entry.summaryPosition==="bottom"?"bottom":"top";
     generatedSummary=entry.generatedSummary||"";
@@ -526,20 +571,3 @@ invoke<Draft>("clip_draft").then(value => {
   form.inert = false;
   error.textContent = String(e);
 });
-
-function suggestMetadata(text:string,prefs:OrganizeOptions):Promise<ReturnType<typeof parseMetadata>> {
-  return new Promise((resolve,reject)=>{
-    let output="";
-    aiChat([
-      {role:"system",content:metadataPrompt(prefs)},
-      {role:"user",content:Array.from(text).slice(0,16000).join("")}
-    ],null,{
-      onDelta:s=>{output+=s;},
-      onError:reject,
-      onDone(){
-        try{resolve(parseMetadata(output,text,prefs));}
-        catch{reject("未能识别模型返回的整理结果，请重试。");}
-      }
-    });
-  });
-}

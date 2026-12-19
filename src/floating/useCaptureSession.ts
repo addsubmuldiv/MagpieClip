@@ -33,7 +33,7 @@ export function useCaptureSession(opts: {
   screenRef: MutableRefObject<ScreenRect | null>;
   actionsRef: MutableRefObject<Record<string, boolean>>;
   barLiveRef: MutableRefObject<boolean>;
-  runIdRef: MutableRefObject<number>;
+  newRun: () => number;
   streamingRef: MutableRefObject<boolean>;
   ocrReadyRef: MutableRefObject<boolean>;
   ocrPinnedRef: MutableRefObject<boolean>;
@@ -65,7 +65,7 @@ export function useCaptureSession(opts: {
 
     listen<{ text: string; x: number; y: number; app?: string; pid?: number }>("selection://captured", (e) => {
       // 钉图窗口与划词流无关：忽略广播（防止误触发浮动条弹出/窗口移动）
-      if (IS_PIN) return;
+      if (IS_PIN || (IS_OCR && e.payload.app !== "ocr")) return;
       // app=ocr 是 OCR/结果流的内部合成事件（len=0、坐标 -1），由下方 OCR 分支消费；
       // 结果窗（IS_OCR）靠这些事件显示结果面板——两者都只是不记日志，流程照常
       if (e.payload.app !== "ocr" && !IS_OCR) {
@@ -83,8 +83,7 @@ export function useCaptureSession(opts: {
       // 清除上一个操作可能残留的焦点态（避免新胶囊里按钮呈现选中样式）
       (document.activeElement as HTMLElement | null)?.blur?.();
       // 新选区使进行中的流失效（否则 streamingRef 卡住，dismiss 会被误拦）
-      o.runIdRef.current++;
-      o.streamingRef.current = false;
+      o.newRun();
       o.setMenu(null);
       // 驻留计时一并作废：残留的 since 会让新胶囊的同一动作「一碰就开」
       o.dwellRef.current = null;
@@ -136,8 +135,6 @@ export function useCaptureSession(opts: {
           .catch(() => undefined);
         return;
       }
-      // OCR 窗口忽略普通划词广播
-      if (IS_OCR) return;
       // 全关极端态守卫：常驻动作数为 0（复制关闭、Obsidian 未配 vault、
       // 自定义动作全停等过滤后）且选区无同步实体（网址/邮箱/验证码/电话）、
       // 日期/地点识别又未启用 → 无任何可显示内容，不弹（否则出现空"·"胶囊）。
@@ -184,8 +181,7 @@ export function useCaptureSession(opts: {
       o.setMenu(null);
       o.dwellRef.current = null;
       o.hoverLeftAtRef.current = null;
-      o.runIdRef.current++;
-      o.streamingRef.current = false;
+      o.newRun();
       o.snipRef.current = true;
       const r = e.payload;
       o.setPending({
@@ -221,6 +217,7 @@ export function useCaptureSession(opts: {
         invoke("ui_debug_log", { msg: "忽略 dismiss：任务进行中" }).catch(() => undefined);
         return;
       }
+      o.newRun();
       invoke("hide_floating_bar").catch(() => undefined);
       // Windows 分离卡：弹层窗口已随 hide_pops 隐藏，菜单状态同步复位，
       // 否则胶囊下次弹出时「更多」钮残留点亮态

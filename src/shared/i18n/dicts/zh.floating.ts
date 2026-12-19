@@ -78,6 +78,11 @@ export const zhFloating = {
   "floating.ocrTextTitle": "识图取字",
   "floating.ocrResultFallback": "结果",
   "floating.thinking": "正在思考…",
+  "floating.aiWaiting": "正在等待回复…",
+  "floating.aiResponding": "正在接收回复…",
+  "floating.aiTimeout": "等待回复超时",
+  "floating.stop": "停止生成",
+  "floating.stopped": "已停止生成",
   "floating.retry": "重试",
   // 识图没认出字（模型与本机都没认出）：结果窗的错误话术，说清下一步
   "floating.ocrNoText": "没有认出文字，换一张更清晰的图试试。",

@@ -39,7 +39,13 @@ export function buildIndex(notes){
     const target=groups===sources?related:repeated;
     for(const group of groups.values())if(group.length>1)for(const n of group)target.set(n,group[0].name);
   }
-  return {notes,rows,postings,sites,sources,repeated,related};
+  const byName=new Map();
+  for(const row of rows){
+    if(row.n.trash)continue;
+    byName.set(row.n.name,row);
+    if(row.n.replica)byName.set(row.n.replica,row);
+  }
+  return {notes,rows,postings,sites,sources,repeated,related,byName};
 }
 
 // 英文单词容忍一次增删、替换或相邻换位；引号中的短语和代码参数仍然精确匹配。
@@ -94,7 +100,7 @@ function tokens(query){
 function unquote(part){
   return part.replace(/"((?:\\.|[^"\\])*)"/gu,(_,s)=>s.replace(/\\(["\\])/g,"$1"));
 }
-export function queryIndex(index,query,topics=[]){
+export function queryIndex(index,query,topics=[],lookup){
   const filters=[],terms=[];
   let groups;
   for(const token of tokens(key(query))){
@@ -108,7 +114,8 @@ export function queryIndex(index,query,topics=[]){
       if(!neg&&value==="is:duplicate")groups=index.repeated;
       if(!neg&&value==="is:related")groups=index.related;
     }else if(neg)filters.push(r=>!r.text.includes(value));
-    else terms.push({value,fuzzy:part===value&&/^[a-z]{5,48}$/.test(value)});
+    else terms.push({value,fuzzy:part===value&&/^[a-z]{5,48}$/.test(value),
+      natural:part===value&&!/^--|[_/:=+#@.]/.test(value)});
   }
   // 与最稀疏的倒排表求交。一次相邻换位至多破坏三个相邻对。
   let candidates;
@@ -143,10 +150,53 @@ export function queryIndex(index,query,topics=[]){
   }
   if(candidates)for(const id of candidates)evaluate(index.rows[id]);
   else index.rows.forEach(evaluate);
+  // 引号、代码参数和查重分组保留原有匹配规则。语义补充只放宽正向关键词。
+  const words=terms.map(t=>t.value),similar=new Map();
+  const text=!groups&&terms.every(t=>t.natural)?words.join(" "):"";
+  for(const hit of lookup?.(text)||[]){
+    const row=index.byName.get(hit.name);
+    if(!text||!row||hit.version!==row.n.version||scores.has(row.n)||!filters.every(f=>f(row)))continue;
+    if(hit.score>(similar.get(row.n)?.score??0))similar.set(row.n,hit);
+  }
   return {
-    words:terms.map(t=>t.value),
-    matches:n=>scores.has(n),
-    compare:(a,b)=>(groups?groups.get(a).localeCompare(groups.get(b)):0)||scores.get(b)-scores.get(a)
+    words,similar,
+    matches:n=>scores.has(n)||similar.has(n),
+    compare:(a,b)=>(groups?groups.get(a).localeCompare(groups.get(b)):0)||
+      Number(scores.has(b))-Number(scores.has(a))||
+      (scores.has(a)?scores.get(b)-scores.get(a):similar.get(b).score-similar.get(a).score)
+  };
+}
+
+// 每次只保留当前查询。更换快照、切到全文或清空搜索时，旧请求即使晚到也不能更新界面。
+export function semanticSearch(client,refresh,display){
+  let current;
+  const waiting=()=>!!current?.text&&!current.hits&&["indexing","ready"].includes(client.status().phase);
+  function run(){
+    const state=client.status(),request=current;
+    if(state.phase==="ready"&&request?.text&&!request.started){
+      request.started=true;
+      client.search(request.text).then(hits=>finish(hits,false),()=>finish([],true));
+      function finish(hits,failed){
+        if(current!==request)return;
+        request.hits=hits;request.failed=failed;
+        refresh();
+      }
+    }
+    display(state,request?.failed);
+  }
+  client.subscribe(()=>{
+    run();
+    // 若索引未建成就失败，尚无 search 请求能结束等待状态。
+    if(client.status().phase==="error"&&current?.text&&!current.started)refresh();
+  });
+  return {
+    get pending(){return waiting();},
+    clear(){current=undefined;},
+    lookup(text){
+      if(current?.text!==text)current={text};
+      run();
+      return current.hits||[];
+    }
   };
 }
 
@@ -320,7 +370,7 @@ function filterForm(form,text,index,topics){
   render();
   return {fields,clear,read:()=>joinQuery(terms.value,parts.filters)};
 }
-export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify}={}){
+export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify,semantic,onMatches,onAsk}={}){
   const root=document.getElementById("smart"),query=document.getElementById("query");
   const heading=node("section"),list=node("div"),toggle=button("常用搜索",null);
   list.id="collectionGroup";list.className="collections";
@@ -329,6 +379,27 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
   let index,collection=[],conditions=[];
   const text=()=>joinQuery(query.value,conditions);
   const fullQuery=()=>savedQuery(text(),current());
+  function modePicker(value){
+    const select=node("select");
+    select.className="search-mode";
+    select.setAttribute("aria-label","搜索方式");
+    select.append(new Option("智能","smart"),new Option("全文","full"));
+    select.value=value==="smart"?"smart":"full";
+    select.title="智能搜索优先显示关键词匹配，再补充意思相近的摘录。全文搜索只按关键词查找。";
+    return select;
+  }
+  const mode=modePicker("smart"),progress=node("small");
+  mode.onchange=()=>{refresh();query.focus();};
+  progress.setAttribute("role","status");
+  progress.hidden=true;
+  const smart=semanticSearch(semantic,onMatches,({phase,done,total},failed)=>{
+    const message=mode.disabled||mode.value!=="smart"?"":phase==="indexing"?
+      "正在准备智能搜索 "+done+" / "+total+"，可先搜全文":
+      phase==="error"||failed?"智能搜索暂不可用，已改用全文搜索":"";
+    if(progress.textContent!==message)progress.textContent=message;
+    progress.hidden=!message;
+  });
+  query.addEventListener("input",smart.clear);
   function set(value){
     const parts=splitQuery(value);
     query.value=parts.keywords;conditions=parts.filters;
@@ -344,9 +415,11 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
     d.id=saveAs?"collectionEditor":"visualFilters";
     form.append(node("h2",old?"编辑常用搜索":saveAs?"保存为常用搜索":"筛选摘录"));
     const name=node("input"),error=node("p");
+    const picker=modePicker(old?old.mode:mode.value);
     if(saveAs){
       name.required=true;name.maxLength=60;name.placeholder="例如 近期论文";name.value=old?.name||"";
       const label=node("label","名称");label.append(name);form.append(label);
+      const method=node("label","搜索方式 ");method.append(picker);form.append(method);
       form.append(node("small","保存在此设备。新摘录符合条件时会自动显示。"));
     }
     const filters=filterForm(form,old?.query??fullQuery(),index,topics());
@@ -382,10 +455,11 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
       e.preventDefault();
       const q=filters.read();
       if(saveAs){
-        const item={id:old?.id||crypto.getRandomValues(new Uint32Array(4)).join("-"),name:name.value.trim(),query:q};
+        const item={id:old?.id||crypto.getRandomValues(new Uint32Array(4)).join("-"),name:name.value.trim(),query:q,mode:picker.value};
         if(!item.name||!q){error.textContent="请填写名称，并输入关键词或选择筛选条件。";return;}
         if(collection.some(x=>x!==old&&x.name===item.name)){error.textContent="名称已使用，请换一个。";return;}
         if(!persist(old?collection.map(x=>x===old?item:x):[...collection,item]))return;
+        mode.value=item.mode;
         if(list.hidden)toggle.click();
         notify?.("已保存到常用搜索");
       }else d.close();
@@ -397,25 +471,37 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
     document.body.append(d);d.showModal();
   }
   const filter=button("筛选",()=>showFilters());
-  query.parentElement.append(filter);
+  query.parentElement.append(mode,filter);
   query.parentElement.classList.add("smart-query");
   const bar=node("div"),chips=node("div"),save=button("保存为常用搜索",()=>showFilters(null,true));
   bar.className="search-options";chips.className="query-chips";bar.hidden=true;
-  bar.append(chips,save);query.parentElement.after(bar);
+  const ask=button("问知识库",()=>onAsk(splitQuery(text()).keywords,!!fullQuery()));
+  ask.className="ask-results";
+  ask.title="先在本机选择原文，确认后才发送给 AI";
+  bar.append(chips,ask,save);query.parentElement.after(progress,bar);
+  function showSelection(count){
+    ask.textContent=count?"问选中资料":fullQuery()?"基于结果提问":"问知识库";
+    ask.setAttribute("aria-label",ask.textContent);
+  }
   function updateActive(){
     const q=fullQuery();
     const active=current().scope!=="trash"&&collection.find(item=>{
       const {keywords,filters}=splitQuery(item.query);
-      return joinQuery(keywords,filters)===q;
+      return joinQuery(keywords,filters)===q&&(!keywords||(item.mode||"full")===mode.value);
     });
-    save.hidden=!!active||current().scope==="trash";
-    bar.hidden=!q||(!chips.childElementCount&&save.hidden);
+    save.hidden=!q||!!active||current().scope==="trash";
+    ask.hidden=!onAsk||current().scope==="trash";
+    showSelection(0);
+    bar.hidden=!chips.childElementCount&&ask.hidden&&save.hidden;
     for(const row of list.children)row.firstChild.classList.toggle("active",row.dataset.id===active?.id);
   }
   function draw(){
     list.replaceChildren();root.hidden=!collection.length;
     for(const item of orderNav(collection,"searches")){
-      const row=node("div"),open=button(item.name,()=>apply(item.query)),more=button("⋯",()=>showFilters(item,true));
+      const row=node("div"),open=button(item.name,()=>{
+        mode.value=item.mode==="smart"?"smart":"full";
+        apply(item.query);
+      }),more=button("⋯",()=>showFilters(item,true));
       row.dataset.id=item.id;
       more.setAttribute("aria-label","编辑常用搜索 "+item.name);
       open.title=item.name;
@@ -426,8 +512,9 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
   }
   draw();
   window.addEventListener("research-updated",()=>{if(/(?:^|\s)-?topic:/i.test(text()))refresh();});
-  return {set,text,run(notes,q){
+  return {set,text,showSelection,get pending(){return smart.pending;},run(notes,q){
     if(index?.notes!==notes){
+      smart.clear();
       index=buildIndex(notes);
       cacheIdentities(notes.filter(n=>!n.trash)).catch(()=>{});
     }
@@ -438,7 +525,9 @@ export function mountSearch(apply,current=()=>({}),{topics=()=>[],refresh,notify
       if(state.scope==="trash"){set(next);refresh();}
       else apply(next);
     });
+    mode.disabled=state.scope==="trash";
+    mode.hidden=mode.disabled;
     updateActive();
-    return queryIndex(index,q,activeTopics);
+    return queryIndex(index,q,activeTopics,value=>smart.lookup(mode.disabled||mode.value==="full"?"":value));
   }};
 }

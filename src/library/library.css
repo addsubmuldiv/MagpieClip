@@ -10,7 +10,23 @@ main .card.active b{color:var(--text)}
 main .card.active p{color:var(--sec)}
 main .card:hover:not(.active){background:var(--hov)}
 main .search input{background:var(--card)}
-body{margin:0;display:grid;--nav-width:clamp(170px,18vw,240px);grid-template-columns:var(--nav-width) clamp(255px,27vw,390px) minmax(0,1fr);height:100vh;overflow:hidden}
+body{
+  margin:0;display:grid;height:100vh;overflow:hidden;
+  --list-default:clamp(255px,27vw,390px);
+  --nav-width:clamp(170px,var(--nav-choice,clamp(170px,18vw,240px)),100vw - 555px);
+  --list-width:clamp(255px,var(--list-choice,var(--list-default)),100vw - var(--nav-width) - 300px);
+  grid-template-columns:var(--nav-width) var(--list-width) minmax(0,1fr);
+}
+.pane-divider{
+  position:fixed;top:0;bottom:0;left:var(--nav-width);width:10px;
+  transform:translateX(-50%);z-index:3;cursor:col-resize;touch-action:none;
+  outline:none;user-select:none;-webkit-user-select:none;
+}
+.pane-divider.list-divider{left:calc(var(--nav-width) + var(--list-width))}
+.pane-divider::after{content:"";position:absolute;inset:0 4px;border-radius:2px}
+.pane-divider:is(:hover,:focus-visible,.dragging)::after{background:var(--accent)}
+body.resizing-panes,body.resizing-panes *{cursor:col-resize!important;user-select:none;-webkit-user-select:none}
+body.research-open .list-divider{display:none}
 nav,main,article{min-width:0;overflow:auto;scrollbar-width:thin}
 nav,main{display:flex;flex-direction:column;border-right:1px solid var(--line);padding:18px 14px;gap:6px}
 nav{background:var(--side)}
@@ -216,7 +232,7 @@ main{padding:16px 12px 8px}
 #report{font-size:12px}
 #params>.link{padding:6px}
 #preview{padding:12px 18px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;max-height:45vh;overflow:auto}
-body:is([data-layout=cards],[data-layout=table]){grid-template-columns:var(--nav-width) minmax(305px,39vw) minmax(0,1fr)}
+body:is([data-layout=cards],[data-layout=table]){--list-default:max(305px,39vw)}
 [data-layout=cards] #list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:9px;align-content:start}
 [data-layout=cards] .card{background:var(--card);height:100%;border-color:var(--line);padding:36px 12px 14px;margin:0}
 [data-layout=cards] .card.active,[data-layout=cards] .checked .card{border-color:var(--accent);background:var(--accent-soft)}

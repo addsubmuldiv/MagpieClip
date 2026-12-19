@@ -789,15 +789,14 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 quick_clip::forget(window.label());
-                if window.label() == "library" {
-                    library_ai::cancel(None);
-                }
+                ai::cancel(window.label(), None);
             }
             // 主窗口关闭 = 隐藏（捕获与浮动条继续常驻）；macOS 点 Dock 图标可再次打开
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if quick_clip::drafts::guard_close(window) {
                     api.prevent_close();
                 } else if window.label() == "main" {
+                    ai::cancel(window.label(), None);
                     api.prevent_close();
                     let _ = window.emit_to("main", "settings://hidden", ());
                     let _ = window.hide();
@@ -818,6 +817,7 @@ fn main() {
             translate::volcano_translate,
             translate::caiyun_translate,
             ai::ai_chat,
+            ai::ai_cancel,
             model_list::list_ai_models,
             entities::detect_dates,
             obsidian::obsidian_append,

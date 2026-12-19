@@ -149,6 +149,7 @@ export interface TtsConfig {
 
 export interface Settings {
   providers: Provider[];
+  aiTaskProviders?: Record<string,string>;
   defaultProviderId: string;
   actions: ActionFlags;
   /** 识图用模型处理：四个能力分别开关（识别文字/翻译/解释/总结直接看图）。
@@ -289,6 +290,7 @@ export type PathOutcome =
 
 // ai_chat Channel 流消息（对应 src-tauri/src/ai.rs AiEvent）
 export type AiEvent =
+  | { type: "thinking" }
   | { type: "delta"; content: string }
   | { type: "done" }
   | { type: "error"; message: string };

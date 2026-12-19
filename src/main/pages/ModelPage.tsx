@@ -1,6 +1,7 @@
 // 模型服务页：服务卡（名称/地址/密钥/模型/接口形态）+ 预设 chips 添加 + 默认项/删除。
 import { useState } from "react";
 import { ModelChoice, catalogSlot } from "./ModelChoice";
+import { taskProvider } from "../../shared/aiTasks.js";
 import {
   formEntryOf,
   presetConfig,
@@ -23,6 +24,14 @@ const NEW_PROVIDER = (): Provider => ({
   model: "",
   form: "chat",
 });
+
+const modelTasks = [
+  ["organize","标题、标签与整理"],
+  ["polish","手动润色"],
+  ["classify","历史资料归类"],
+  ["research","研究、问答与报告"],
+  ["floating","划词与识图"],
+] as const;
 
 export default function ModelPage({ settings, patch, save, saved }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
@@ -222,6 +231,35 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                 </div>
               );
             })}
+            {!placeholder && first && <>
+              <h3>按任务选择模型</h3>
+              <p className="page-hint">可为同一家服务添加多个模型。离线智能搜索始终在本机运行。更换自动整理或研究的接收服务后，需重新开启对应的自动发送。</p>
+              <div className="card">
+                {modelTasks.map(([task,label])=>{
+                  const id=settings.aiTaskProviders?.[task]||"";
+                  const chosen=taskProvider(settings,task);
+                  return <label key={task} className="row-between sep">
+                    <span className="row-title">{label}</span>
+                    <select aria-label={label} value={id} style={{maxWidth:"58%"}}
+                      onChange={event=>{
+                        const value=event.currentTarget.value;
+                        patch(s=>{
+                          const map={...s.aiTaskProviders};
+                          if(value)map[task]=value;
+                          else delete map[task];
+                          return {aiTaskProviders:map};
+                        });
+                      }}>
+                      <option value="">使用默认模型</option>
+                      {id&&!chosen&&<option value={id} disabled>服务已删除，请重新选择</option>}
+                      {settings.providers.map(p=><option key={p.id} value={p.id}>
+                        {p.name} · {p.model||"未选模型"}{!p.apiKey.trim()?"（未填密钥）":""}
+                      </option>)}
+                    </select>
+                  </label>;
+                })}
+              </div>
+            </>}
             {!placeholder && first && <div className="save-bar">
               <button className="btn primary" onClick={save}>
                 {saved ? t("common.saved") : t("common.saveChanges")}

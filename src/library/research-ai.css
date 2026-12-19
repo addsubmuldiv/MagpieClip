@@ -8,3 +8,13 @@ dialog.researchAnalysis{width:min(620px,92vw);max-height:88vh;overflow:auto;over
 .researchAnalysis .analysisCard p{margin:4px 0 12px;color:var(--text)}
 .researchAnalysis footer{position:sticky;bottom:0;flex-wrap:wrap;background:var(--card);padding:8px 0}
 .researchAnalysis footer .link{margin-right:auto}
+.studyTasks .studyResume{max-width:min(70vw,360px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.researchAnalysis textarea[readonly]{resize:vertical;min-height:110px}
+.researchAnalysis>strong{display:block;margin:10px 0 4px;white-space:pre-wrap}
+.studySessionWarning{padding:10px 12px;background:var(--side);border-radius:8px}
+.studySessionWarning p{margin:0 0 5px;color:var(--text)}
+nav .studySessionEntry{color:var(--accent);background:var(--accent-soft)}
+.studySessionList>div{max-height:52vh;overflow:auto;margin:8px 0 16px}
+.studySessionList>div button{display:flex;align-items:center;width:100%;gap:12px;border-bottom:1px solid var(--line);padding:12px 8px}
+.studySessionList>div small{flex:none;color:var(--accent);margin-left:auto}
+.studySessionList>div span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

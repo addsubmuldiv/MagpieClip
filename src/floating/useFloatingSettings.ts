@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { actionRegistry } from "../shared/actions";
+import { taskProvider } from "../shared/aiTasks.js";
 import type {
   AnkiConfig,
   CustomAction,
@@ -87,7 +88,7 @@ export function useFloatingSettings() {
         setTranslateOrder(s.translate?.order ?? []);
         setTranslateCfg(s.translate ?? null);
         setProviders(s.providers ?? []);
-        setDefaultProviderId(s.defaultProviderId ?? "");
+        setDefaultProviderId(taskProvider(s, "floating")?.id ?? "");
         setObsidianCfg(s.obsidian ?? null);
         setAnkiCfg(s.anki ?? null);
       })

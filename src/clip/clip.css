@@ -26,10 +26,13 @@ button[type=submit] { background: var(--accent); color: white; }
 button:disabled { opacity: .55; cursor: default; }
 #error { color: light-dark(#e5484d,#ff6b61); white-space: normal; }
 #error:empty { display: none; }
-#ai { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+#ai { display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px; }
 #ai button { font-size:13px; padding:5px 8px; }
-#suggest { background:var(--soft); font-weight:600; }
-#feedback:not(:empty) { flex-basis:100%; white-space:normal; }
+#suggest, #stopAI, #ai .disclose { background:var(--soft); font-weight:600; }
+#feedback:not(:empty) { flex:1 1 195px; white-space:normal; overflow-wrap:anywhere; }
+#failedAI { flex-basis:100%; }
+#failedAI summary { cursor:pointer; }
+#failedAI textarea { max-height:120px; }
 
 
 [hidden], #duplicate:empty, #templateError:empty { display:none; }
@@ -55,7 +58,6 @@ dialog form { min-height:auto; }
 #deleteTemplate, #templateError { color:light-dark(#bd323b,#ff8585); }
 #draftState{margin-right:auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
 footer button{flex-shrink:0}
-#saveResearch{background:var(--soft);color:var(--strong);border:1px solid var(--accent)}
 @media(max-width:460px){form>footer{gap:5px;flex-wrap:wrap}form>footer button{padding:6px 8px}}
 #revertMarks { align-self:flex-start; padding:2px 0; font-size:12px; }
 #summary { font-size:13px; }
@@ -63,7 +65,7 @@ header { flex-wrap:wrap; }
 #heading { white-space:nowrap; }
 header button { padding:6px 8px; }
 #more { background:var(--soft); }
-.compact > label, .compact :is(#templates,#customize,#saveResearch,#ai) { display:none; }
+.compact > label, .compact :is(#templates,#clipOptions,footer .disclose,#ai,.metadata,#thought) { display:none; }
 .compact #body { order:-1; font-size:16px; padding:14px; line-height:1.65; }
 .compact #bodyLabel { position:absolute; width:1px; height:1px; overflow:hidden; }
 .compact #choose { margin:0; padding-left:0; }
@@ -72,3 +74,28 @@ header button { padding:6px 8px; }
 #afterSave label { margin-left:auto; font-weight:normal; }
 #skipAI { display:inline; width:auto; margin:0 5px 0 0; vertical-align:middle; accent-color:var(--accent); }
 #sendScope { flex-basis:100%; white-space:normal; }
+
+/* 收起时仍使用同一组表单控件，保留来源、标签和个人想法。 */
+.metadata { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 12px; }
+#source, #tagEditor { margin:0; border:1px solid #8885; border-radius:7px; background:light-dark(#f5f5f7,#282828); }
+#source { font-size:13px; text-overflow:ellipsis; }
+#tagEditor { display:flex; align-items:center; flex-wrap:wrap; padding:4px 6px; gap:4px; }
+#tagList { display:contents; }
+#tagList button { font-size:13px; padding:4px 7px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:var(--soft); }
+#tagList button:hover { background:var(--hover); }
+#tags { flex:1 0 86px; font-size:13px; margin:0; padding:4px; border:none; background:transparent; }
+#thought summary { font-size:13px; cursor:pointer; color:var(--strong); width:fit-content; }
+#thought[open] summary { color:inherit; font-weight:550; }
+.actions { display:flex; position:relative; flex:none; }
+.actions button { white-space:nowrap; }
+.actions .disclose { min-width:30px; }
+.actions .disclose[aria-expanded=true], .actions .disclose:hover { filter:brightness(.92); }
+#ai .actions > button:not(.disclose), form:not(.compact) footer .actions > button[type=submit] { border-radius:7px 0 0 7px; }
+#ai .disclose, footer .disclose { border-radius:0 7px 7px 0; box-shadow:inset 1px 0 #8884; }
+footer .disclose { background:var(--accent); color:white; padding-inline:8px; box-shadow:inset 1px 0 #fff5; }
+.choices { position:absolute; z-index:2; top:calc(100% + 4px); right:0; min-width:130px; padding:4px; border-radius:10px;
+  background:light-dark(#fff,#393940); border:1px solid #8884; box-shadow:0 5px 20px #0003; }
+#aiTools { left:0; right:auto; }
+#saveTools { top:auto; bottom:calc(100% + 4px); }
+.choices button { display:block; width:100%; text-align:left; background:transparent; color:inherit; font-size:13px; padding:7px 10px; }
+.choices button:hover, .choices button:focus-visible { background:var(--soft); }

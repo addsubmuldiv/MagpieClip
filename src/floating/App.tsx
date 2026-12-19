@@ -130,6 +130,7 @@ import {
   Pin,
   PinOff,
   ScanSearch,
+  Square,
   Volume2,
 } from "lucide-react";
 import PinView from "./PinView";
@@ -146,7 +147,8 @@ import { actionLabel, actionPrompt, actionRegistry, isContextAction } from "../s
 import { engineDisplayName } from "../shared/engineNames";
 import { t, useLocale, getLocale } from "../shared/i18n";
 import { qrView } from "../shared/qrPayload";
-import { aiChat } from "../shared/ai";
+import { Elapsed, useAiSession } from "./useAiSession";
+import { taskProvider } from "../shared/aiTasks.js";
 import {
   buildExtractPrompt,
   parseAiExtract,
@@ -457,8 +459,6 @@ export default function App() {
   // 状态——常驻动作存活性与动作开关的最新值经 ref 每次渲染刷新
   const barLiveRef = useRef(true);
   const actionsRef = useRef(actions);
-  // AI 提取的运行令牌：新一次提取使旧流的回调失效（防止陈旧结果覆盖新面板）
-  const aiExtractRunRef = useRef(0);
   const menuPopRef = useRef<HTMLDivElement | null>(null);
   // 拖拽后的残余 click 抑制（胶囊拖拽 useCapsuleDrag 与面板拖拽 useOcrPanelDrag
   // 共用；拖拽结束时置 true、140ms 后复位，click 捕获段见到即吞）
@@ -588,8 +588,10 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [phase]);
 
-  const runIdRef = useRef(0);
-  const streamingRef = useRef(false);
+  const { runIdRef, streamingRef, newRun, send, progress } = useAiSession();
+  const cacheScope = useRef("");
+  const provider = providers.find((item) => item.id === defaultProviderId);
+  cacheScope.current = JSON.stringify([defaultProviderId, provider?.model, provider?.baseUrl, provider?.thinking]);
   // OCR 窗口显示链路状态：新识别结果到来时重置（强制重测量 + 重新显示）
   const lastSizeRef = useRef("");
   const ocrReadyRef = useRef(false);
@@ -688,21 +690,17 @@ export default function App() {
   // sourcePid：划词导流的来源进程（pending 携带；截屏 OCR 为 0，无页面 URL 可查）
   // barcodes：二维码载荷（识图来源，Rust 侧 rqrr 解出；划词路径恒空）
   const showExtractPanel = (rawText: string, sourcePid = 0, barcodes: string[] = []) => {
+    const runId = newRun();
     void (async () => {
       // 来源页面 URL 与设置并行现查（按 pid 直连来源进程 AX，见 pageurl.rs）
       const [s, pageUrl] = await Promise.all([
         invoke<Settings>("get_settings").catch(() => null),
         invoke<string | null>("frontmost_web_url", { pid: sourcePid }).catch(() => null),
       ]);
+      if (runIdRef.current !== runId) return;
       const sourceUrl = pageUrl ?? undefined;
-      const useAi = Boolean(
-        s &&
-          s.smartExtract !== false &&
-          (s.providers ?? []).some(
-            (p) =>
-              p.id === s.defaultProviderId && p.apiKey.trim() !== "" && p.model.trim() !== "",
-          ),
-      );
+      const model = s && taskProvider(s, "floating");
+      const useAi = Boolean(s?.smartExtract !== false && model?.apiKey.trim() && model.model.trim());
       const all = extractAll(rawText);
       const groups: ExtractGroups = {
         tel: all.tels,
@@ -714,27 +712,19 @@ export default function App() {
         date: [],
         addr: [],
       };
-      setPhase((p) => {
-        // 等待设置期间来了新选区/新面板：不覆盖
-        if (p.kind === "extract" && p.text && p.text !== rawText) return p;
-        return {
-          kind: "extract",
-          actionId: dominantGroup(groups),
-          label: t("floating.extractTitle"),
-          groups,
-          text: rawText,
-          sourceUrl,
-          aiPending: useAi || undefined,
-        };
+      setPhase({
+        kind: "extract",
+        actionId: dominantGroup(groups),
+        label: t("floating.extractTitle"),
+        groups,
+        text: rawText,
+        sourceUrl,
+        aiPending: useAi || undefined,
       });
       if (!useAi) return;
-      const runId = ++aiExtractRunRef.current;
       let buf = "";
-      let settled = false;
       const finish = (res: AiExtractResult | null) => {
-        if (settled || aiExtractRunRef.current !== runId) return;
-        settled = true;
-        window.clearTimeout(timer);
+        if (runIdRef.current !== runId) return;
         setPhase((p) => {
           if (p.kind !== "extract" || p.text !== rawText) return p;
           const next = { ...p, aiPending: undefined };
@@ -753,8 +743,7 @@ export default function App() {
           return next;
         });
       };
-      const timer = window.setTimeout(() => finish(null), 30_000);
-      aiChat(
+      send(
         [
           { role: "system", content: buildExtractPrompt(s?.actionPrompts) },
           // 来源页面 URL 一并提交：链接往往只在浏览器地址栏而不在选区文本里，
@@ -766,7 +755,6 @@ export default function App() {
               : rawText.slice(0, 4000),
           },
         ],
-        null,
         {
           onDelta: (c) => {
             buf += c;
@@ -774,6 +762,7 @@ export default function App() {
           onDone: () => finish(parseAiExtract(buf, rawText)),
           onError: () => finish(null),
         },
+        30_000,
       );
     })();
   };
@@ -1585,6 +1574,7 @@ export default function App() {
 
   // 关闭结果窗口：隐藏（划词/识图结果窗口共用），保留钉住偏好
   const closeResultWindow = () => {
+    newRun();
     // 收起只关窗：钉住是用户的长期偏好（点钉按钮才改），不因收起被抹掉
     // 朗读必须先掐：窗没了声音还在放，用户找不到任何停止入口
     invoke("tts_stop").catch(() => undefined);
@@ -1722,7 +1712,7 @@ export default function App() {
         // 领走本轮运行号：结果落定前若上一条 AI 流还在吐字，一并作废（与机翻同规则）。
         // 标志位必须自己置回来——旧流的回调遇到 runId 不符会提前 return，不会复位它，
         // 卡住的 true 会让结果窗的 dismiss 一直被当成「任务进行中」误拦
-        const runId = ++runIdRef.current;
+        const runId = newRun();
         streamingRef.current = true;
         const word = trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed;
         invoke<DictEntry | null>("dict_lookup", { text: trimmed })
@@ -2091,6 +2081,7 @@ export default function App() {
       }
       const entry = translateService(svc);
       if (entry && entry.auth !== "ai" && entry.rustCmd) {
+        const runId = newRun();
         const trimmed = source.trim();
         const cacheKey = `${id}:${svc}:${trimmed}`;
         const cachedOut = cacheGet(cacheKey);
@@ -2103,7 +2094,6 @@ export default function App() {
           );
           return;
         }
-        const runId = ++runIdRef.current;
         streamingRef.current = true;
         if (phase.kind === "ocr" || sourceOverride !== undefined) {
           // 函数式更新：紧随 pending 消费的 auto-run 不会读到旧 phase
@@ -2151,7 +2141,6 @@ export default function App() {
       }
     }
 
-    const runId = ++runIdRef.current;
     if (action.kind !== "ai") return;
     const system = actionPrompt(action, liveRef.current.prompts);
     // 自定义动作新建后 prompt 还是空的：直接拒，别把空 system 发出去
@@ -2160,7 +2149,8 @@ export default function App() {
       return;
     }
     // 生效提示词进缓存 key：改了 prompt 的同一选区不再命中旧结果
-    const cacheKey = `${id}:${serviceOverride ?? ""}:${system}:${source}`;
+    const runId = newRun();
+    const cacheKey = `${cacheScope.current}:${id}:${serviceOverride ?? ""}:${system}:${source}`;
     const cached = cacheGet(cacheKey);
     if (cached !== null && (phase.kind === "ocr" || sourceOverride !== undefined)) {
       // 缓存命中：跳过请求直接展示（plain 显式清 false——上一轮机器翻译
@@ -2210,7 +2200,7 @@ export default function App() {
       setPhase((p) => (p.kind === "ocr" ? { ...p, output: full } : p));
     };
 
-    aiChat([{ role: "system", content: system }, { role: "user", content: source }], null, {
+    send([{ role: "system", content: system }, { role: "user", content: source }], {
       onDelta: (chunk) => {
         if (runIdRef.current !== runId) return;
         full += chunk;
@@ -2258,7 +2248,7 @@ export default function App() {
     thenId?: string,
     thenService?: string,
   ) => {
-    const runId = ++runIdRef.current;
+    const runId = newRun();
     streamingRef.current = true;
     setPhase((p) => (p.kind === "ocr" ? { ...p, streaming: true, error: null } : p));
     invoke<OcrLocalResult>("ocr_recognize_local", { path: imagePath })
@@ -2330,9 +2320,8 @@ export default function App() {
     if (!system.trim()) return;
     // 先递增 runId 失效可能在途的旧流，再查缓存（与 runAction 同口径：
     // 缓存命中时旧流的 delta/done/error 全部被 runId 守卫拦住）
-    const runId = ++runIdRef.current;
-    streamingRef.current = false;
-    const cacheKey = `vision:${id ?? ""}:${serviceOverride ?? ""}:${imgPath}`;
+    const runId = newRun();
+    const cacheKey = `vision:${cacheScope.current}:${system}:${id ?? ""}:${serviceOverride ?? ""}:${imgPath}`;
     const cached = cacheGet(cacheKey);
     if (cached !== null) {
       // 缓存存的是模型完整输出（动作路径含两段式标记），命中后按流结束
@@ -2396,7 +2385,7 @@ export default function App() {
         if (runIdRef.current !== runId) return;
         if (visionDataCacheRef.current.size > 8) visionDataCacheRef.current.clear();
         visionDataCacheRef.current.set(imgPath, dataUrl);
-        aiChat(
+        send(
           [
             { role: "system", content: system },
             {
@@ -2411,7 +2400,6 @@ export default function App() {
               ],
             },
           ],
-          null,
           {
             onDelta: (chunk) => {
               if (runIdRef.current !== runId) return;
@@ -2533,7 +2521,7 @@ export default function App() {
     screenRef,
     actionsRef,
     barLiveRef,
-    runIdRef,
+    newRun,
     streamingRef,
     ocrReadyRef,
     ocrPinnedRef,
@@ -2554,8 +2542,7 @@ export default function App() {
   });
 
   const backToBar = () => {
-    runIdRef.current++;
-    streamingRef.current = false;
+    newRun();
     setPhase({ kind: "bar" });
   };
 
@@ -2637,6 +2624,24 @@ export default function App() {
       </span>
     );
   };
+
+  const aiStatus = progress?.stage === "thinking" ? t("floating.thinking")
+    : progress?.stage === "responding" ? t("floating.aiResponding")
+    : t("floating.aiWaiting");
+  const stopControl = progress && (
+    <>
+      <Elapsed started={progress.started} />
+      <button className="tool" aria-label={t("floating.stop")} title={t("floating.stop")}
+        onClick={guarded(() => {
+          newRun();
+          setPhase(p => p.kind === "ocr"
+            ? { ...p, streaming: false, error: t("floating.stopped") }
+            : p.kind === "extract" ? { ...p, aiPending: undefined } : p);
+        })}>
+        <Square size={11} fill="currentColor" />
+      </button>
+    </>
+  );
 
   return (
     <div
@@ -2832,6 +2837,7 @@ export default function App() {
               {phase.aiPending && <span className="dot" />}
             </span>
             <span className="panel-tools">
+              {stopControl}
               <button
                 className="tool"
                 onClick={guarded(() => {
@@ -2984,7 +2990,7 @@ export default function App() {
               </div>
             ))}
             {/* AI 语义提取进行中：确定性组已先出，日期/地点等 AI 定夺后补齐 */}
-            {phase.aiPending && <div className="extract-loading">{t("floating.extractLoading")}</div>}
+            {phase.aiPending && <div className="extract-loading">{progress ? aiStatus : t("floating.extractLoading")}</div>}
           </div>
           {IS_OCR && (
             <>
@@ -3029,6 +3035,7 @@ export default function App() {
               )}
             </span>
             <span className="panel-tools">
+              {stopControl}
               {IS_OCR && phase.fromOcr && (
                 <button
                   className={`tool ${pinErr ? "err" : ""}`}
@@ -3190,7 +3197,7 @@ export default function App() {
               )}
               {/* 视觉提取中：识别原文区尚无文本，占位提示（流式输出开始即让位） */}
               {phase.vision && phase.streaming && !phase.text && !phase.actionId && (
-                <div className="ocr-vision-hint">{t("floating.visionRunning")}</div>
+                <div className="ocr-vision-hint">{progress ? aiStatus : t("floating.visionRunning")}</div>
               )}
               {/* 折叠切换钮在结果模式常驻（原文模式本就是全量，无需切换）。
                   二态只管收起 ↔ 展开：非收起态点一下收（75px 预设），收起态
@@ -3332,7 +3339,7 @@ export default function App() {
                     </>
                   )
                 ) : phase.error ? null : (
-                  <div className="placeholder">{t("floating.thinking")}</div>
+                  <div className="placeholder">{progress ? aiStatus : t("floating.thinking")}</div>
                 )}
                 {phase.error && (
                   <div className="error">

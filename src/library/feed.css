@@ -16,3 +16,9 @@
 .feedDialog label[hidden]{display:none}
 .feedDialog select{margin-bottom:10px}
 .feedDialog textarea{display:block;width:100%;resize:vertical}
+.feedDialog form footer{position:sticky;bottom:0;padding:8px 0;background:var(--card);margin-top:4px}
+.feedDialog form footer button{flex:none}
+.feedActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-top:10px}
+.feedActions details[open]{flex-basis:100%}
+.feedActions details[open] button{display:inline-block}
+.feedActions summary{font-size:inherit}

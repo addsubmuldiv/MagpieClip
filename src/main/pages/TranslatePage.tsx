@@ -5,6 +5,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, GripVertical, Plus, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "../../shared/toast";
+import { taskProvider } from "../../shared/aiTasks.js";
 import { Confirm } from "../../shared/Modal";
 import { TRANSLATE_SERVICES, translateMissingReason, translateService, type TranslateService } from "../../shared/translate";
 import type { PageProps } from "./types";
@@ -30,7 +31,7 @@ export default function TranslatePage({
       const missing = translateMissingReason(
         settings.translate,
         settings.providers,
-        settings.defaultProviderId,
+        taskProvider(settings, "floating")?.id ?? "",
         id,
       );
       if (missing) {

@@ -1,4 +1,5 @@
 import type {OrganizeOptions as Options} from "./organizeOptions";
+import {parseAiJson} from "./aiResult.js";
 const limits={low:[2,1],medium:[5,2],high:[8,4]};
 export function metadataPrompt(options:Options) {
   const {title,tags,summary,bold,highlight,density}=options;
@@ -156,7 +157,7 @@ function annotate(body:string, obj:Record<string,unknown>, options:Options) {
 }
 
 export function parseMetadata(output:string,body:string,options:Options){
-  const obj=JSON.parse(output.trim().replace(/^\x60{3}(?:json)?|\x60{3}$/gi,""));
+  const obj=parseAiJson(output,"object");
   const title=options.title&&typeof obj.title==="string"?obj.title.trim().slice(0,200):"";
   const summary=options.summary&&typeof obj.summary==="string"?obj.summary.trim().replace(/\s+/g," ").slice(0,800):"";
   if((options.title&&!title)||(options.summary&&!summary))throw Error("模型未返回完整的标题或摘要，请重试。");

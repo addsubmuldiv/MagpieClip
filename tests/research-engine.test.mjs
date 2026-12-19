@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createEngine} from "../src/semantic/engine.js";
+import {loadEncoder} from "../src/semantic/vectors.js";
 import {parse} from "../src/library/notes.js";
 import {citationRows,experimentRecords,graphRows,makeReport,parseReport,reportMarkdown,reportStatus} from "../src/library/research-report.js";
 import {classify,eligibleTopics,evidence,mergeTopics,related,suggestTopics,topicMatcher,wikiPages} from "../src/library/research-engine.js";
@@ -67,7 +70,7 @@ test("classification accepts several topics, respects exclusions and token bound
   assert.deepEqual(classify({...n,trash:{}},topics),[]);
 });
 
-test("local research benchmark: spoken ideas, mixed languages, multiple topics and negative controls",t=>{
+test("local research benchmark: spoken ideas, mixed languages, multiple topics and negative controls",async t=>{
   const defs=[
     topic("a","多智能体协作研究",["任务可拆分性","团队扩展系数","智能体团队"],
       "增加智能体数量能否稳定提升任务效率？任务可拆分性和协作成本如何影响团队的扩展能力？",["打折"]),
@@ -108,6 +111,32 @@ test("local research benchmark: spoken ideas, mixed languages, multiple topics a
   assert.equal(uncertain.hints[0].id,"a");
   const n={...note("n","打折，前缀命中率"),rejected:["c"],hints:uncertain.hints};
   assert.deepEqual(eligibleTopics(n,defs).map(t=>t.id),["b","d"]);
+
+  // 复用同一批样例，考察离线向量补充后是否给无关资料引入了错误的建议。
+  const documents=cases.map(([,body],i)=>{
+    const item=note(String(i),body);
+    return {...item,version:"v"+i,...classifyOne(item)};
+  });
+  const encode=loadEncoder(readFileSync(new URL("../src/semantic/potion-zh-en.bin",import.meta.url)));
+  let response;
+  const run=createEngine(encode,data=>response=data);
+  const begin=performance.now();
+  await run({type:"replace",revision:1,documents});
+  await run({type:"research",revision:1,sequence:1,roots:[{key:"local",topics:defs,docs:documents}]});
+  assert.equal(response.type,"insights");
+  const results=response.results;
+  for(const entry of results){
+    const expected=cases[documents.findIndex(d=>d.name===entry.name)][0];
+    for(const hint of entry.hints)assert.ok(expected.includes(hint.id),entry.name);
+  }
+  t.diagnostic(JSON.stringify({semanticMs:performance.now()-begin,linked:results.filter(r=>r.links.length).length,
+    extraHints:results.filter(r=>r.hints.length).length,requests:0}));
+  for(const [query,target] of [["计算卡内存耗尽","c"],["反复做相同的运算","d"],["协作时的拖尾效应","a"],["pipeline bubbles","b"]]){
+    await run({type:"search",revision:1,id:query,query});
+    assert.ok(documents.find(n=>n.name===response.hits[0]?.name)?.topicIds.includes(target),query);
+  }
+  await run({type:"search",revision:1,id:"absent",query:"游泳比赛技巧"});
+  assert.deepEqual(response.hits,[]);
 });
 
 test("shared summaries, discarded links and duplicate copies cannot become cross-topic evidence",()=>{

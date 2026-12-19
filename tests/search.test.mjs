@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildIndex,queryIndex,savedQuery,splitQuery} from "../src/library/search.js";
-import {parse} from "../src/library/notes.js";
+import {buildIndex,queryIndex,savedQuery,splitQuery,semanticSearch} from "../src/library/search.js";
+import {parse,groupReplicas} from "../src/library/notes.js";
 
 function row(name,body,fields={}){
   const header=Object.entries({title:name,...fields}).map(([k,v])=>k+": "+JSON.stringify(v)).join("\n");
@@ -56,4 +56,65 @@ test("topic and location filters distinguish replicas and fail closed for unavai
   assert.deepEqual(index.notes.filter(queryIndex(index,q+" location:nas",topics).matches),[nas]);
   assert.deepEqual(index.notes.filter(queryIndex(index,q+" location:local",topics).matches),[]);
   assert.deepEqual(index.notes.filter(queryIndex(index,q).matches),[]);
+});
+test("keyword results come first, then semantic quotes by score, constrained to the same version and scope",()=>{
+  const exact=row("视觉","图片识别"),a={...first,version:"a"},b={...second,version:"b"};
+  const all=buildIndex([a,b,trash,exact,third]);
+  const hit=(note,score)=>({name:note.name,version:note.version,score,quote:note.body});
+  const lookup=()=>[hit(a,.6),hit(exact,.4),hit(b,.9),hit(trash,.99),{...hit(third,.8),version:"old"}];
+  const results=q=>queryIndex(all,q,[{id:"t",names:[a.name]}],lookup);
+  const match=results("图片识别");
+  assert.deepEqual(all.notes.filter(match.matches).sort(match.compare),[exact,b,a]);
+  assert.equal(match.similar.get(b).quote,b.body);
+  assert.equal(match.similar.has(exact),false);
+  for(const filter of ["tag:论文","topic:t","-识别文字 is:later","-type:image site:github.com"]){
+    assert.deepEqual(all.notes.filter(results("图片识别 "+filter).matches),[a]);
+  }
+  for(const q of ['"图片识别"',"torch_npu","--sequence-parallel","tag:论文","is:duplicate 图片识别","is:related 图片识别"]){
+    assert.deepEqual(all.notes.filter(results(q).matches),all.notes.filter(queryIndex(all,q).matches));
+  }
+});
+test("semantic hits on a NAS replica are shown once and never bypass the selected location",()=>{
+  const local={...first,version:"a"},nas={...local,name:local.name.replace("local:","nas:"),folder:"nas:My Folder"};
+  const hits=()=>[{name:nas.name,version:"a",score:.7,quote:"并行 编译"}];
+  const grouped=groupReplicas([local,nas]);
+  assert.equal(grouped.filter(queryIndex(buildIndex(grouped),"分布式训练",[],hits).matches).length,1);
+  const all=buildIndex([local,nas]);
+  assert.deepEqual(all.notes.filter(queryIndex(all,"分布式训练 location:local",[],hits).matches),[]);
+  assert.deepEqual(all.notes.filter(queryIndex(all,"分布式训练 location:nas",[],hits).matches),[nas]);
+});
+test("index readiness retries the active text only, late searches and replaced libraries cannot refresh",async()=>{
+  let status={phase:"indexing"},update,refreshes=0;
+  const jobs=[];
+  const client={status:()=>status,subscribe:cb=>update=cb,
+    search:text=>new Promise((resolve,reject)=>jobs.push({text,resolve,reject}))};
+  const {lookup,clear}=semanticSearch(client,()=>refreshes++,()=>{});
+  lookup("旧查询");
+  assert.deepEqual(lookup("新查询"),[]);
+  assert.equal(jobs.length,0);
+  status={phase:"ready"};update();update();
+  lookup("当前查询");clear();lookup("当前查询");
+  assert.deepEqual(jobs.map(j=>j.text),["新查询","当前查询","当前查询"]);
+  jobs[2].resolve(["当前库"]);jobs[1].resolve(["旧库"]);jobs[0].resolve(["旧查询"]);
+  await Promise.resolve();
+  assert.equal(refreshes,1);
+  assert.deepEqual(lookup("当前查询"),["当前库"]);
+  lookup("全文模式");lookup("");jobs[3].resolve(["迟到的结果"]);
+  await Promise.resolve();
+  assert.equal(refreshes,1);
+  lookup("失败");jobs[4].reject(new Error("offline"));
+  await Promise.resolve();
+  assert.deepEqual(lookup("失败"),[]);
+  assert.equal(jobs.length,5);
+});
+test("index failure ends the waiting state while retaining ordinary search results",()=>{
+  let phase="indexing",update,refreshes=0;
+  const smart=semanticSearch({status:()=>({phase}),subscribe:cb=>update=cb},()=>refreshes++,()=>{});
+  const results=()=>index.notes.filter(queryIndex(index,"并行",[],smart.lookup).matches);
+  assert.deepEqual(results(),[first,third]);
+  assert.ok(smart.pending);
+  phase="error";update();
+  assert.equal(refreshes,1);
+  assert.equal(smart.pending,false);
+  assert.deepEqual(results(),[first,third]);
 });

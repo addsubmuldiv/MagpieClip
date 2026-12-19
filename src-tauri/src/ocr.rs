@@ -215,8 +215,9 @@ fn vision_ready(s: &settings::Settings, action: Option<&str>) -> bool {
     if !on {
         return false;
     }
-    crate::ai::pick_provider(s, None)
-        .map(|p| !p.api_key.trim().is_empty())
+    crate::ai::pick_provider(s, None, Some("floating"))
+        .ok().flatten()
+        .map(|p| !p.api_key.trim().is_empty() && !p.model.trim().is_empty())
         .unwrap_or(false)
 }
 

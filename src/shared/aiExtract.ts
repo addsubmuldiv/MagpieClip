@@ -7,6 +7,7 @@
 // - 链接/邮箱/电话/验证码这类精确形态由正则兜底：AI 返回值必须过同一套校验才被采纳，
 //   AI 空组/失败/未配置时整组回落 textContext 正则 + 系统识别（NSDataDetector/NLTagger）
 import { effectivePrompt } from "./actions";
+import { parseAiJson } from "./aiResult.js";
 import { getLocale } from "./i18n";
 import { extractEmail, extractTel, extractUrl } from "./textContext";
 
@@ -83,12 +84,9 @@ export function buildExtractPrompt(
  * srcText 用于「整段倾倒」守卫：title 长度 ≈ 原文全长说明模型没理解、把选区整个抄进了
  * 标题（实测翻车：行内容变成原文复读，时间区间反被遮罩夹掉），丢弃 title 只留时间 */
 export function parseAiExtract(raw: string, srcText?: string): AiExtractResult | null {
-  const s = raw.indexOf("{");
-  const e = raw.lastIndexOf("}");
-  if (s < 0 || e <= s) return null;
   let obj: unknown;
   try {
-    obj = JSON.parse(raw.slice(s, e + 1));
+    obj = parseAiJson(raw,"object");
   } catch {
     return null;
   }

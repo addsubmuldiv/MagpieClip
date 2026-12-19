@@ -1,8 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyTemplate, selectTemplate, formatNote, render, splitHtml, webSource } from "../src/clip/format.ts";
+import { applyTemplate, selectTemplate, formatNote, render, splitHtml, splitTags, webSource } from "../src/clip/format.ts";
 
 const base = { title: "", body: "  **原文**\n\n    code", source: "", tags: "", note: "", app: "" };
+test("tag chips and old drafts use the same separators, preserve compound tags and remove duplicates", () => {
+  const tags = " #大模型、 #Agent team ，大模型,\n## 训练效率，";
+  const chips = splitTags(tags);
+  assert.deepEqual(chips, ["大模型", "Agent team", "训练效率"]);
+  assert.ok(formatNote({...base,tags}).includes("tags: "+JSON.stringify(chips)));
+});
 test("Markdown keeps leading indentation and blank lines", () => {
   assert.ok(formatNote(base).endsWith(base.body+"\n"));
   assert.throws(() => formatNote({...base, body:"   "}));

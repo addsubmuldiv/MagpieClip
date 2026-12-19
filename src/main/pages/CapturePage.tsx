@@ -1,12 +1,13 @@
 // 划词页：动作卡（resident/上下文两张 + 拖拽排序）+ 自定义 AI 动作（编辑模态/试跑/删除）
 // + 智能提取模式行与提取信息开关组。动作顺序唯一真相 = settings.actionOrder。
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { GripVertical, Plus, Sparkles, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "../../shared/Modal";
 import { toast } from "../../shared/toast";
 import { aiChat } from "../../shared/ai";
+import { taskProvider } from "../../shared/aiTasks.js";
 import {
   allActionIds,
   CONTEXT_ACTION_IDS,
@@ -27,16 +28,10 @@ const IS_WINDOWS = /Win/i.test(navigator.platform);
 
 export default function CapturePage({ settings, patch, saveNow }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
-  // 智能提取的前提：默认模型服务已配置（密钥与模型名齐备）——未配置时开关禁用，
+  // 智能提取的前提：划词模型服务已配置（密钥与模型名齐备），未配置时开关禁用，
   // 与浮动条 AI 动作的显示闸同一判据
-  const smartExtractReady = settings
-    ? settings.providers.some(
-        (p) =>
-          p.id === settings.defaultProviderId &&
-          p.apiKey.trim() !== "" &&
-          p.model.trim() !== "",
-      )
-    : false;
+  const model = settings && taskProvider(settings, "floating");
+  const smartExtractReady = Boolean(model?.apiKey.trim() && model.model.trim());
 
   // 动作顺序：已配置顺序 + 注册表中新增动作（追加末尾）
   const orderedActionIds = settings ? allActionIds(settings) : [];
@@ -111,7 +106,8 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
     running: boolean;
     error?: string;
   } | null>(null);
-  const tryRunRef = useRef(0);
+  const cancelTry = useRef<() => void>(() => {});
+  useEffect(() => () => cancelTry.current(), []);
   /** 编辑模态里删除按钮的二次确认态（模态上不再叠 Confirm，避免两层 Esc） */
   const [delArm, setDelArm] = useState(false);
   /** 图标选择的当前 tab（组名）：打开模态时定位到动作图标所在组 */
@@ -130,7 +126,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
             CUSTOM_ICON_CHOICES[0].group)
         : CUSTOM_ICON_CHOICES[0].group,
     );
-    tryRunRef.current++;
+    cancelTry.current();
     setTryRun(null);
     setDelArm(false);
     setActionModal(id);
@@ -139,7 +135,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
   /** 关闭编辑模态 = 即时落盘（完成 / × / Esc / 点遮罩共用路径）：编辑在每次按键
    *  时已写入本地状态，这里统一持久化——划词页不再有「保存更改」按钮 */
   const closeActionModal = () => {
-    tryRunRef.current++;
+    cancelTry.current();
     setTryRun(null);
     setDelArm(false);
     setActionModal(null);
@@ -173,14 +169,14 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
       customActions: settings.customActions.filter((c) => c.id !== id),
       actionOrder: settings.actionOrder.filter((x) => x !== id),
     });
-    tryRunRef.current++;
+    cancelTry.current();
     setTryRun(null);
     setDelArm(false);
     setActionModal(null);
     saveNow?.();
   };
 
-  /** 试跑：走默认模型服务（Rust 读的是已落盘的配置，未保存的改动不生效） */
+  /** 试跑使用已保存的划词模型服务。 */
   const runTry = (c: CustomAction) => {
     if (!c.prompt.trim()) {
       setTryRun({ id: c.id, out: "", running: false, error: t("capture.tryNeedPrompt") });
@@ -191,10 +187,10 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
       setTryRun({ id: c.id, out: "", running: false, error: t("capture.tryNeedSample") });
       return;
     }
-    const runId = ++tryRunRef.current;
+    cancelTry.current();
     let full = "";
     setTryRun({ id: c.id, out: "", running: true });
-    aiChat(
+    cancelTry.current = aiChat(
       [
         { role: "system", content: c.prompt },
         { role: "user", content: sample },
@@ -202,19 +198,17 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
       null,
       {
         onDelta: (chunk) => {
-          if (tryRunRef.current !== runId) return;
           full += chunk;
           setTryRun((t) => (t && t.id === c.id ? { ...t, out: full } : t));
         },
         onDone: () => {
-          if (tryRunRef.current !== runId) return;
           setTryRun((t) => (t && t.id === c.id ? { ...t, running: false } : t));
         },
         onError: (message) => {
-          if (tryRunRef.current !== runId) return;
           setTryRun({ id: c.id, out: full, running: false, error: message });
         },
       },
+      { task: "floating" },
     );
   };
 
@@ -544,8 +538,12 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                         {tryRun.error ?? tryRun.out}
                       </pre>
                     )}
-                    <button className="btn sm" disabled={running} onClick={() => runTry(c)}>
-                      {running ? t("capture.generating") : t("capture.tryRun")}
+                    <button className="btn sm" onClick={() => {
+                      if (!running) return runTry(c);
+                      cancelTry.current();
+                      setTryRun((value) => value && { ...value, running: false });
+                    }}>
+                      {running ? t("speech.stop") : t("capture.tryRun")}
                     </button>
                   </div>
                 </Modal>

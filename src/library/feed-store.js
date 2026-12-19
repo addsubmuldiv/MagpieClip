@@ -1,5 +1,6 @@
 import {related} from "./research-engine.js";
 import {rediscover} from "./study-log.js";
+import {attachDecisions,hypothesisIndex} from "./feed-hypotheses.js";
 
 // 只持久化人工选择和经授权产生的结果。课题建议、失效引文等随当前库重算。
 const strings=a=>Array.isArray(a)&&a.every(s=>typeof s==="string");
@@ -46,6 +47,7 @@ export async function feedStore(io){
   };
 }
 export function actionState(event,data,now=Date.now()){
+  if(event.processed)return "read";
   const action=data.actions[event.key];
   if(action?.state==="ignored")return "ignored";
   if(action?.state==="snoozed"&&action.until>now)return "snoozed";
@@ -54,7 +56,7 @@ export function actionState(event,data,now=Date.now()){
   return "new";
 }
 
-export function eventsFor({docs,rules},data){
+export function eventsFor({docs,rules},data,insights){
   const events=[],byId=new Map(docs.map(n=>[n.id,n]));
   const seen=new Set();
   function add(kind,n,detail,extra={},stamp=""){
@@ -87,23 +89,39 @@ export function eventsFor({docs,rules},data){
     for(const e of h.evidence||[])if(e.url&&e.kind==="待判断"||e.kind==="反对")
       add(e.kind==="反对"?"假设出现反证":"联网资料待核对",doc,h.text+" · "+e.title,{h,time:e.updated},h.id+":"+e.id);
   }
+  const titles=new Map(rules.topics.map(t=>[t.id,t.title]));
   for(const n of docs){
-    if(!n.hints?.length)continue;
-    const names=rules.topics.filter(t=>n.hints.some(h=>h.id===t.id)).map(t=>t.title);
-    add("待确认课题",n,names.join("、")+" · "+n.hints[0].reason,{topics:n.hints.map(h=>h.id)},n.hints.map(h=>h.id).join(","));
+    const hints=insights?.get(n.name)?.hints??n.hints;
+    if(!hints?.length)continue;
+    const topics=hints.map(h=>h.id);
+    add("待确认课题",n,topics.map(id=>titles.get(id)).join("、")+" · "+hints[0].reason,{topics,hints},topics.join(","));
   }
-  // 列表每次刷新都更新角标，只在近期材料内做有限的两两比较。全部证据仍可从单篇研究线索打开。
-  const recent=docs.filter(n=>n.topicIds.length).sort((a,b)=>(+b.date||0)-(+a.date||0)).slice(0,160);
-  for(const n of recent.slice(0,12)){
-    for(const row of related(n,recent,rules.topics)){
-      if(!row.cross||!row.quote)continue;
-      const other=row.note;
-      const stamp=[n.id+":"+n.version,other.id+":"+other.version].sort().join(",");
-      if(seen.has(stamp))continue;
-      seen.add(stamp);
-      add("跨课题启发",n,row.reason,{row,topics:[...n.topicIds,...other.topicIds]},stamp);
+  // 全库只遍历已选出的联系，双向建议以较新的资料为入口。普通同课题参考留在阅读页。
+  function relation(n,row){
+    const other=row.note;
+    const stamp=[n.id+":"+n.version,other.id+":"+other.version].sort().join(",");
+    if(seen.has(stamp))return;
+    seen.add(stamp);
+    const topics=[...new Set([...n.topicIds,...other.topicIds])];
+    // 旧版同步器只会翻译「跨课题启发」里的成对文档 ID。新事件使用对方的内容版本，
+    // 使同一份资料在另一台设备拥有不同的本机 ID 时仍然命中已有处理记录。
+    add(row.cross?"跨课题启发":"可能冲突",n,row.reason,
+      {row,topics,time:Math.max(+n.date||0,+other.date||0)},row.cross?stamp:other.version);
+  }
+  const ordered=docs.slice().sort((a,b)=>(+b.date||0)-(+a.date||0)||(a.name<b.name?-1:a.name>b.name?1:0));
+  if(insights?.size)for(const n of ordered){
+    for(const row of insights.get(n.name)?.links||[]){
+      if(row.cross||row.kind==="可能冲突")relation(n,row);
     }
   }
+  // 索引不可用或缺少跨课题线索时，保留原有的有限规则匹配。
+  const recent=ordered.filter(n=>n.topicIds.length).slice(0,160);
+  for(const n of recent.slice(0,12)){
+    if(insights?.get(n.name)?.links.some(row=>row.cross))continue;
+    for(const row of related(n,recent,rules.topics))if(row.cross&&row.quote)relation(n,row);
+  }
+  const index=hypothesisIndex(data.hypotheses,byId);
+  for(const event of events)attachDecisions(event,index);
   return events.sort((a,b)=>b.time-a.time);
 }
 

@@ -45,6 +45,8 @@ import ShortcutsPage from "./pages/ShortcutsPage";
 
 import StoragePage from "./pages/StoragePage";
 import { ClipPreferences, OrganizePreferences } from "./pages/ClipPreferences";
+import { changedRecipients } from "../shared/aiTasks.js";
+import { pauseDelivery } from "../clip/permissions.js";
 
 type Page =
   | "storage"
@@ -219,6 +221,7 @@ export default function App() {
   // 的 saveNow() 读 ref 即得最新值（函数式 setState 的更新在事件结束后才提交，
   // 靠它做「改完即存」会存到旧值——自定义动作丢字问题的同源坑）
   const settingsRef = useRef<Settings | null>(null);
+  const persisted = useRef<Settings | null>(null);
   const [saved, setSaved] = useState(true);
   // 截图/识别失败等全局提示改由独立 toast 窗口展示（主窗口隐藏时也可见）
 
@@ -233,6 +236,7 @@ export default function App() {
           .then((s) => {
             if (!stop) {
               settingsRef.current = s;
+              persisted.current = s;
               setSettings(s);
             }
           })
@@ -270,13 +274,19 @@ export default function App() {
 
   // 即时落盘：读镜像 ref（恒为最新），供「改完即存」的路径调用。返回落盘 promise，
   // 让调用方能「存完再探」（词典页存完路径才重查词库，否则会读到旧配置的探测结果）
+  const persist = useCallback(async (s: Settings) => {
+    const paused = pauseDelivery(changedRecipients(persisted.current,s));
+    if (paused) toast("已暂停相关自动发送，可在「摘录与草稿」重新开启。");
+    await invoke("save_settings", { settings: s });
+    persisted.current = s;
+  }, []);
   const saveNow = useCallback(() => {
     const s = settingsRef.current;
     if (!s) return Promise.resolve();
-    return invoke("save_settings", { settings: s })
+    return persist(s)
       .then(() => setSaved(true))
       .catch((e) => toast(t("main.saveFailed", { error: String(e) }), "err"));
-  }, []);
+  }, [persist]);
 
   // 动作开关/顺序/搜索引擎变更实时推送到浮动条（无需等保存）
   useEffect(() => {
@@ -305,7 +315,7 @@ export default function App() {
 
   const save = () => {
     if (!settings) return;
-    invoke("save_settings", { settings })
+    persist(settings)
       .then(() => {
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);

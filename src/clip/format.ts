@@ -57,6 +57,11 @@ export function convert(raw: string) {
   return { source, markdown: render(template.content, source).trim() };
 }
 
+// 输入框、旧草稿和模板共用同一套标签规则，带空格的名称作为一个标签保留。
+export function splitTags(raw: string) {
+  return [...new Set(raw.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "").trim()).filter(Boolean))];
+}
+
 export function formatNote(data: {
   title: string; body: string; source: string; tags: string; note: string; app: string; magpieId?:string; magpieOriginal?:string; summary?: string; summaryPosition?: "top"|"bottom"; image?: string; images?: string[]; magpieDocument?: {name:string;title:string;created:string};
 }) {
@@ -73,7 +78,7 @@ export function formatNote(data: {
     source: data.source.trim(),
     app: data.app,
     created: new Date().toISOString(),
-    tags: [...new Set(data.tags.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "")).filter(Boolean))],
+    tags: splitTags(data.tags),
   };
   const yaml = Object.entries(meta).filter(([,v]) => v !== undefined).map(([k,v]) => k+": "+JSON.stringify(v)).join("\n");
   const note = data.note.trim();
