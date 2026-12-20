@@ -3,7 +3,7 @@ import UIKit
 
 // 录音用只录会话，回听要单独启用媒体播放，避免恢复网页默认会话后受静音键影响。
 // 不覆盖系统选择的蓝牙、耳机或外放，不调整用户的媒体音量。
-@MainActor private final class Playback: NSObject, AVAudioPlayerDelegate {
+@MainActor final class Playback: NSObject, AVAudioPlayerDelegate {
     static let shared = Playback()
     private let session = AVAudioSession.sharedInstance()
     private var player: AVAudioPlayer?
@@ -46,18 +46,29 @@ import UIKit
         }
     }
 
-    func perform(_ action: String, _ data: Data?, _ position: Double) -> String? {
+    struct State: Encodable {
+        let playing: Bool
+        let time, duration: Double
+        let output: String
+        let muted: Bool
+    }
+
+    // 录完直接预览文件，不复制整段录音，也不自动播放。
+    func prepare(_ url: URL) throws {
+        close()
+        player = try AVAudioPlayer(contentsOf: url)
+        player?.delegate = self
+    }
+
+    func close() {
+        pause()
+        player = nil
+        ended = false
+        failed = false
+    }
+
+    func control(_ action: String, position: Double = 0) -> State? {
         do {
-            if action == "close" || action == "open" {
-                pause()
-                player = nil
-                ended = false
-                failed = false
-                if action == "close" { return "{}" }
-                guard let data else { return nil }
-                player = try AVAudioPlayer(data: data)
-                player?.delegate = self
-            }
             guard let player, !failed else { pause(); return nil }
             switch action {
             case "play", "open":
@@ -75,15 +86,25 @@ import UIKit
                 if active && !player.isPlaying { pause() }
             default: return nil
             }
-            let state: [String: Any] = [
-                "playing": player.isPlaying, "time": ended ? player.duration : player.currentTime,
-                "duration": player.duration, "output": output, "muted": session.outputVolume == 0
-            ]
-            return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
+            return State(playing: player.isPlaying, time: ended ? player.duration : player.currentTime,
+                         duration: player.duration, output: output, muted: session.outputVolume == 0)
         } catch {
             pause()
             return nil
         }
+    }
+
+    func perform(_ action: String, _ data: Data?, _ position: Double) -> String? {
+        if action == "close" { close(); return "{}" }
+        if action == "open" {
+            close()
+            guard let data else { return nil }
+            player = try? AVAudioPlayer(data: data)
+            player?.delegate = self
+        }
+        guard let state = control(action, position: position),
+              let json = try? JSONEncoder().encode(state) else { return nil }
+        return String(decoding: json, as: UTF8.self)
     }
 }
 

@@ -109,12 +109,19 @@ pub(in crate::quick_clip) async fn externalize<'a>(
     }
     let nl = &first[3..];
     let mut field = None;
+    let mut audio = None;
     let mut closed = false;
     for line in lines {
         let s = line.trim_end_matches(['\r', '\n']);
         if s == "---" {
             closed = true;
             break;
+        }
+        if let Some(values) = s.strip_prefix("magpieAudio: [\"data:audio/wav;base64,") {
+            if audio.is_some() || values.is_empty() {
+                return Err("录音数据不完整".into());
+            }
+            audio = Some((line, &s["magpieAudio: ".len()..]));
         }
         if s.starts_with("image: \"data:image/") || s.starts_with("images: [\"data:image/") {
             if field.is_some() {
@@ -123,19 +130,22 @@ pub(in crate::quick_clip) async fn externalize<'a>(
             field = Some((line, s));
         }
     }
-    let Some((line, s)) = field else {
+    if field.is_none() && audio.is_none() {
         return Ok(Cow::Borrowed(raw));
     };
     if !closed {
         return Err("图片摘录头部不完整".into());
     }
     let invalid = "图片数据无效或过大，未改写摘录";
-    let values: Vec<&str> = if let Some(value) = s.strip_prefix("image: ") {
+    let (line, s) = field.unwrap_or(("", ""));
+    let values: Vec<&str> = if field.is_none() {
+        vec![]
+    } else if let Some(value) = s.strip_prefix("image: ") {
         vec![serde_json::from_str(value).map_err(|_| invalid)?]
     } else {
         serde_json::from_str(&s[8..]).map_err(|_| invalid)?
     };
-    if values.is_empty() || values.len() > 8 {
+    if (field.is_some() && values.is_empty()) || values.len() > 8 {
         return Err(invalid.into());
     }
     let mut next = raw.replacen(line, "", 1);
@@ -148,6 +158,26 @@ pub(in crate::quick_clip) async fn externalize<'a>(
     } else {
         next.truncate(next.trim_end_matches(['\r', '\n']).len());
         next.push_str(nl);
+    }
+    if let Some((line, json)) = audio {
+        let error = "录音不完整或过大，请分段保存";
+        let items: Vec<&str> = serde_json::from_str(json).map_err(|_| error)?;
+        if items.is_empty() || items.len() > 8 || json.len() > 17 * 1024 * 1024 {
+            return Err(error.into());
+        }
+        next = next.replacen(line, "", 1);
+        for item in items {
+            let bytes = crate::quick_clip::voice::decode(item)?;
+            let path = format!("attachments/{:x}.wav", Sha256::digest(&bytes));
+            store(loc, nas, &path, &bytes).await?;
+            next.push_str(&link(note, &path));
+            next.push_str(nl);
+        }
+    }
+    if !values.is_empty()
+        && values.len() + links(&next).iter().filter(|p| !media::is_audio(p)).count() > 8
+    {
+        return Err("每条最多 8 张图片".into());
     }
     for value in values {
         let (kind, b64) = value.split_once(',').ok_or(invalid)?;
@@ -215,11 +245,51 @@ pub(super) async fn reconcile(loc: &Locations, raw: &str) -> Result<bool, String
     }
     Ok(changed)
 }
+// 导出副本用标准 Markdown 引用定义。库内仍保留完整的末尾附件清单，避免旧客户端漏同步。
+pub(in crate::quick_clip) fn portable(raw: &str) -> Cow<'_, str> {
+    if !raw.contains("![图片") {
+        return Cow::Borrowed(raw);
+    }
+    let mut tail = raw.len();
+    for line in raw.split_inclusive('\n').rev() {
+        if !line.trim().is_empty() && reference(line.trim_end_matches(['\r', '\n'])).is_none() {
+            break;
+        }
+        tail -= line.len();
+    }
+    let (body, links) = raw.split_at(tail);
+    let mut out = body.to_string();
+    let mut defs = String::new();
+    let mut i = 0;
+    let nl = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    for line in links.split_inclusive('\n') {
+        if let Some(url) = line
+            .trim_end()
+            .strip_prefix(PHOTO)
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            i += 1;
+            let label = format!("[图片{i}]");
+            if body.contains(&format!("!{label}")) && !body.contains(&format!("{label}:")) {
+                defs.push_str(&format!("{label}: {url}{nl}"));
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    if defs.is_empty() {
+        return Cow::Borrowed(raw);
+    }
+    out.push_str(nl);
+    out.push_str(&defs);
+    Cow::Owned(out)
+}
+
 pub(super) async fn export(loc: &Locations, n: &Note, root: &Path, to: &str) -> Result<(), String> {
     for path in links(&n.raw) {
         local_store(root, path, &get(loc, n.nas, path).await?)?;
     }
-    local::put(root, to, &rebase(&n.raw, to), None)
+    local::put(root, to, &portable(&rebase(&n.raw, to)), None)
 }
 
 pub(super) async fn cache(
@@ -315,4 +385,55 @@ async fn read_media(
         get(&loc, nas, &path).await?
     };
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    #[test]
+    fn desktop_recording_and_inline_image_survive_edit_move_and_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let loc = Locations {
+            local: dir.path().into(),
+            prefs: Default::default(),
+            nas: None,
+        };
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\xff\x04";
+        let raw = format!("---\nmagpieAudio: [\"data:audio/wav;base64,{}\"]\nimage: \"data:image/png;base64,iVBORw0KGgo=\"\n---\n\n## 摘录\n\n介绍\n\n![图片1]\n\n结论\n", STANDARD.encode(wav));
+        tauri::async_runtime::block_on(async {
+            let stored = externalize(&loc, false, "one.md", &raw).await.unwrap();
+            assert!(!stored.contains("base64"));
+            assert_eq!(links(&stored).len(), 2);
+            let audio = links(&stored)
+                .into_iter()
+                .find(|s| s.ends_with(".wav"))
+                .unwrap();
+            assert_eq!(fs::read(dir.path().join(audio)).unwrap(), wav);
+            let edited = stored.replacen(
+                "---\n",
+                "---\nimages: [\"data:image/jpeg;base64,/9j/\"]\n",
+                1,
+            );
+            let updated = externalize(&loc, false, "one.md", &edited).await.unwrap();
+            let moved = rebase(&updated, "folder/note.md");
+            assert_eq!(links(&moved).len(), 3);
+            let export = portable(&moved);
+            assert!(export.contains("![图片1]\n\n结论"));
+            assert!(export.contains("[图片1]: ../attachments/"));
+            assert!(export.contains("[原始录音](../attachments/"));
+            assert_eq!(export.matches(PHOTO).count(), 1);
+            assert_eq!(
+                portable(&stored.replace("![图片1]", "")).as_ref(),
+                stored.replace("![图片1]", "")
+            );
+            assert!(externalize(
+                &loc,
+                false,
+                "one.md",
+                &raw.replace(&STANDARD.encode(wav), "AAAA")
+            )
+            .await
+            .is_err());
+        });
+    }
 }

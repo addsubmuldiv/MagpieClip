@@ -1,3 +1,12 @@
+import {chooseResearch} from "../shared/DeepResearch";
+import {researchModel} from "../desktop/deep";
+import {textDigest} from "./permissions.js";
+import {usableText} from "../shared/captureAI";
+import {addLocalFields,autoTitles,mediaTools} from "../desktop/mediaTools";
+import {readPhoto} from "../shared/photo";
+import {photograph,voiceClips} from "./media";
+import {photoMark,dropPhoto} from "../core/inline-photos.js";
+import {richEditor} from "../shared/richEditor";
 import {chooseDocument, validLink, type DocumentLink} from "../shared/documentLinks";
 import "../shared/documentLinks.css";
 import {getOptions,autoKey,type OrganizeOptions} from "../shared/organizeOptions.js";
@@ -16,7 +25,7 @@ const form = document.querySelector("form")!;
 bindActions(form);
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const body = document.querySelector<HTMLTextAreaElement>("#body")!;
-const toggle = field("toggle");
+let editor:ReturnType<typeof richEditor>;
 const submit = document.querySelector<HTMLButtonElement>("button[type=submit]")!;
 const cancel = field("cancel");
 if (/Mac/.test(navigator.platform)) submit.textContent="保存　⌘ + Enter";
@@ -67,7 +76,6 @@ function compactMode(compact:boolean){
   more.textContent=compact?"更多":"收起";
   more.setAttribute("aria-expanded",String(!compact));
   field("heading").textContent=compact?"新想法":"新摘录";
-  body.placeholder=compact?"记下刚才的想法…":"可粘贴图片、文本、Markdown 或网页内容";
   showOrigin();
 }
 function showOrigin(){
@@ -80,7 +88,7 @@ function showOrigin(){
 }
 more.onclick=()=>{
   compactMode(!form.classList.contains("compact"));
-  body.focus();
+  editor.focus();
 };
 field("templates").addEventListener("input",showOrigin);
 function displayAutomation(){
@@ -105,7 +113,7 @@ policy.onclick=()=>{
 const summary=field("summary");
 let summaryPosition:OrganizeOptions["position"]="top";
 let generatedSummary="";
-let unmarked="",beforeAI="";
+let unmarked="",beforeAI="",originalTranscript="";
 let polished=false;
 const polishButton=field("polish");
 const polishDialog=document.querySelector<HTMLDialogElement>("#polishPreview")!;
@@ -132,6 +140,7 @@ function resetMarks(){
 revert.onclick=()=>{
   if(!unmarked)return;
   body.value=unmarked;
+  editor.sync();
   resetMarks();
   writer?.changed();
   compare();
@@ -187,10 +196,10 @@ async function generate(automatic=false,polish=false) {
     if(prefs.bold || prefs.highlight || prefs.layout || prefs.polish){
       if(!beforeAI&&result.body!==beforeBody)beforeAI=beforeBody;
       body.value=result.body;
+      editor.sync();
       const original=prefs.polish?beforeBody:unmarked||content;
       unmarked=result.body!==original?original:"";
       polished=!!unmarked&&(prefs.polish||polished);
-      if(polished)toggle.hidden=true;
       revert.hidden=!unmarked;
     }
     organizedBody=body.value;
@@ -214,33 +223,25 @@ suggest.onclick = ()=>generate();
 polishButton.onclick=()=>generate(false,true);
 
 function fill(text: string, html: string) {
-  const rich = html ? convert(html) : { markdown: "", source: "" };
-  const useRich = rich.markdown && rich.markdown !== text;
+  const rich = html ? convert(html, capturePhoto) : { markdown: "", source: "" };
   body.value = rich.markdown || text;
   if (!field("source").value) {
     inferredSource = rich.source;
     field("source").value = inferredSource;
   }
-  toggle.hidden = !useRich || !text;
-  toggle.textContent = "使用原文";
-  toggle.onclick = () => {
-    // 只允许切换尚未手改的两个版本，避免程序回填或延迟点击覆盖手写正文。
-    if(polished){toggle.hidden=true;return;}
-    if(unmarked){body.value=unmarked;resetMarks();}
-    if(body.value!==rich.markdown && body.value!==text){
-      toggle.hidden=true;
-      return;
-    }
-    const original = body.value === rich.markdown;
-    body.value = original ? text : rich.markdown;
-    writer?.changed();
-    compare();
-    toggle.textContent = original ? "使用富文本转换结果" : "使用原文";
-  };
 }
 
 const images: string[] = [];
 let activeImage = 0;
+function capturePhoto(src:string) {
+  if (!images.includes(src)) {
+    if (images.length>=8) { error.textContent="最多保留 8 张图片，请检查正文。";return ""; }
+    images.push(src);
+  }
+  activeImage=images.indexOf(src);
+  showImage();
+  return photoMark(activeImage);
+}
 const recognized = new Set<string>();
 let related: DocumentLink | undefined;
 function setDocument(doc?: DocumentLink) {
@@ -263,21 +264,58 @@ let recognizing = false;
 let sequence = 0;
 let comparison = 0;
 let timer = 0;
+function localSetting() {
+  const on=localStorage.getItem(autoTitles)==="yes";
+  field("localTitles").setAttribute("aria-pressed",String(on));
+  field("localTitles").textContent=(on?"关闭":"开启")+"本机自动补标题和标签";
+}
+localSetting();
+field("localTitles").onclick=()=>{
+  localStorage.setItem(autoTitles,localStorage.getItem(autoTitles)==="yes"?"no":"yes");
+  localSetting();
+};
+const recordings=voiceClips(field("recordings"),()=>writer?.changed(),text=>{
+  if (busy||saved||closing)return;
+  body.value+=(body.value.trim()?"\n\n":"")+text;
+  editor.sync();
+  body.dispatchEvent(new Event("input",{bubbles:true}));
+},message=>{error.textContent=message;});
+field("record").onclick=()=>void recordings.start();
+field("camera").onclick=()=>void photograph(file=>void attach([file]));
 function draftFields() {
   return {
     summary:summary.value,summaryPosition,title: title.value, source: field("source").value, tags: tags.value(),
-    body: body.value, note: note.value, app: draft.app,
+    body: body.value, note: note.value, app: draft.app, recordings:recordings.values(),
     image: images.length === 1 ? images[0] : "", images: images.length > 1 ? images : undefined,
   };
 }
 
+function tools(mode:"image"|"index"|"voice") {
+  if(loading||recognizing||busy||closing)return;
+  stopGeneration();
+  const fields={...draftFields(),magpieOriginal:originalTranscript||beforeAI};
+  mediaTools(fields,images.length,async i=>images[i],next=>{
+    if(fields.body!==body.value||fields.title!==title.value||fields.tags!==tags.value()||fields.summary!==summary.value){
+      error.textContent="内容已变化，请重新整理。";return;
+    }
+    if(next.body!==body.value){
+      originalTranscript=next.magpieOriginal||fields.body;
+      unmarked=body.value;body.value=next.body;revert.hidden=false;editor.sync();
+    }
+    compactMode(false);title.value=next.title;tags.set(next.tags);
+    summary.value=next.summary;field("summaryRow").hidden=!next.summary;
+    writer?.changed();compare();
+  },mode,activeImage);
+}
+field("mediaTools").onclick=()=>tools(recordings.values().length?"voice":"index");
+field("describePhoto").onclick=()=>tools("image");
 function draftContent() {
   return applyTemplate(currentTemplate(),{...draftFields(),magpieDocument:related});
 }
 
 function autosaveFields() {
   const fields=draftFields();
-  return {...fields,unmarked,beforeAI,polished:String(polished),generatedSummary,images:fields.images ? JSON.stringify(fields.images) : "",magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
+  return {...fields,recordings:JSON.stringify(fields.recordings),originalTranscript,unmarked,beforeAI,polished:String(polished),generatedSummary,images:fields.images ? JSON.stringify(fields.images) : "",magpieDocument:JSON.stringify(related || null),template:JSON.stringify(currentTemplate()||null)};
 }
 
 function compare() {
@@ -298,20 +336,25 @@ form.addEventListener("input", event=>{
   }
 });
 field("source").oninput = ()=>{inferTemplate();showOrigin();};
-body.oninput = () => { beforeAI=""; resetMarks(); toggle.hidden = true; };
+body.oninput = () => {
+  beforeAI="";resetMarks();
+  activeImage=Math.max(0,Math.min(activeImage,images.length-1));
+  if(!images.length)setDocument();
+  showImage();
+};
 
 const preview = document.querySelector<HTMLImageElement>("#preview")!;
 const status = field("recognition");
 function showImage(message = "") {
   const image = images[activeImage];
   field("attachment").hidden = !image;
-  field("choose").disabled = loading || recognizing || images.length >= 8;
+  field("camera").disabled = field("choose").disabled = loading || recognizing || images.length >= 8;
   field("prevImage").hidden = field("nextImage").hidden = images.length < 2;
   field("prevImage").disabled = field("nextImage").disabled = recognizing || loading;
   field("removeImage").disabled = loading;
   field("recognize").disabled = recognizing || loading || recognized.has(image);
   if (!image) { preview.removeAttribute("src"); return; }
-  preview.src = image;
+  if(preview.getAttribute("src")!==image)preview.src = image;
   const prefix = images.length > 1 ? (activeImage+1)+" / "+images.length+" · " : "";
   status.textContent = prefix + (message || (recognized.has(image) ? "已添加识别文字" : "可直接保存原图"));
 }
@@ -326,13 +369,9 @@ field("nextImage").onclick = () => {
 field("removeImage").onclick = () => {
   sequence++;
   recognized.delete(images[activeImage]);
-  images.splice(activeImage,1);
-  activeImage = Math.max(0,Math.min(activeImage,images.length-1));
-  if (!images.length) setDocument();
-  recognizing = false;
-  showImage();
-  writer?.changed();
-  compare();
+  originalTranscript=dropPhoto(originalTranscript,activeImage);
+  recognizing=false;
+  editor.remove(images[activeImage]);
 };
 field("choose").onclick = () => field("image").click();
 field("image").onchange = () => {
@@ -344,30 +383,18 @@ async function attach(files: File[]) {
   if (!files.length || busy || saved || closing) return;
   if (loading || recognizing) { error.textContent = "图片处理中，请稍后添加。"; return; }
   if (images.length + files.length > 8) { error.textContent = "每条摘录最多添加 8 张图片。"; return; }
-  if (files.some(file => !/^image\/(jpeg|png)$/.test(file.type) || !file.size || file.size > 2_940_000)) {
-    error.textContent = "请选择每张不超过 2.8 MiB 的 PNG 或 JPEG 图片。";
-    return;
-  }
   sequence++;
   error.textContent = "";
   loading = true;
   showImage();
   try {
-    const batch = await Promise.all(files.map(file => new Promise<string>((resolve,reject) => {
-      const reader = new FileReader();
-      reader.onerror = reject;
-      reader.onload = () => resolve(String(reader.result));
-      reader.readAsDataURL(file);
-    })));
-    const fresh = [...new Set(batch)].filter(image => !images.includes(image));
-    if (fresh.length < batch.length) error.textContent = "已跳过重复图片。";
-    if (!fresh.length) return;
-    activeImage = images.length;
-    images.push(...fresh);
-    writer?.changed();
-    compare();
-  } catch {
-    error.textContent = "图片读取失败。";
+    const batch:string[]=[];
+    for (const file of files)batch.push(await readPhoto(file));
+    if(busy||closing||saved)return;
+    editor.insert(batch);
+    activeImage=Math.max(0,images.indexOf(batch[batch.length-1]));
+  } catch(e) {
+    error.textContent = e instanceof Error ? e.message : "图片读取失败。";
   } finally {
     loading = false;
     showImage();
@@ -389,7 +416,7 @@ field("recognize").onclick = async () => {
     body.value += (body.value ? "\n\n" : "") + text;
     recognized.add(image);
     writer?.changed();
-    toggle.hidden = true;
+    editor.sync();
     compare();
   } catch {
     message = "识别失败，可保存原图";
@@ -410,27 +437,20 @@ form.addEventListener("paste", event => {
   if (pictures.length && !data?.getData("text/plain")) {
     event.preventDefault();
     void attach(pictures);
-    return;
   }
-  if (event.target !== body || !data || body.selectionEnd - body.selectionStart !== body.value.length) return;
-  if (!data.getData("text/plain") && !data.getData("text/html")) return;
+});
+
+function pasted(source:string){
   if (field("source").value === inferredSource) field("source").value = "";
+  if(!field("source").value)field("source").value=inferredSource=source;
   draft.app = "";
-  showOrigin();
-  const html = data.getData("text/html");
-  resetMarks();
   if(generatedSummary && summary.value===generatedSummary){
     summary.value=generatedSummary="";
     field("summaryRow").hidden=true;
   }
-  if (!html) return;
-  event.preventDefault();
-  fill(data.getData("text/plain"), html);
-  writer?.changed();
-  inferTemplate();
-  showOrigin();
-  compare();
-});
+  inferTemplate();showOrigin();compare();
+}
+
 
 async function close() {
   if(closing || busy || document.querySelector("dialog[open]")){
@@ -449,13 +469,13 @@ async function close() {
   try{
     await confirmClose(writer,()=>{
       const fields=draftFields();
-      return formatNote({...fields,magpieDocument:related,body:fields.body||fields.title||fields.note||"未完成的摘录"});
+      return formatNote({...fields,magpieOriginal:originalTranscript||beforeAI||undefined,magpieDocument:related,body:fields.body||fields.title||fields.note||"未完成的摘录"});
     },()=>form.requestSubmit());
   }finally{closing=false;}
 }
 cancel.onclick = close;
 document.onkeydown = event => {
-  if (event.isComposing || document.querySelector("dialog[open]")) return;
+  if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open],.deep-panel")) return;
   if (event.key === "Escape") { event.preventDefault(); void close(); }
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
@@ -473,11 +493,16 @@ form.onsubmit = async event => {
   error.textContent = "";
   form.inert = true;
   try {
-    const values = draftContent();
+    const values = addLocalFields(draftContent());
+    const id=draftId(),skip=skipAI.checked||!usableText(body.value);
+    const {identity}=await options.catch(()=>({identity:""}));
+    const showTopic=event.submitter?.id==="saveResearch";
+    const deep=skip||showTopic||!identity?undefined:await chooseResearch({identity:()=>identity,model:researchModel,digest:textDigest},id,values.body);
+    if(deep===null)return;
     const {queueFailed}=await saveCapture({
-      id:draftId(),scope:options,values,original:beforeAI,destination:draft.folder,
-      research:event.submitter?.id==="saveResearch",
-      skipAI:skipAI.checked||!body.value.trim(),alreadyOrganized:organizedBody===body.value,
+      id,deep,suppressResearch:deep!==undefined,scope:options,values,original:originalTranscript||beforeAI,destination:draft.folder,
+      research:showTopic,
+      skipAI:skip,alreadyOrganized:organizedBody===body.value,
     });
     saved = true;
     try { await writer?.clear(); }
@@ -496,7 +521,10 @@ form.onsubmit = async event => {
     // 成功后若清理草稿或安排自动处理失败，仍然允许用户关闭窗口。
     form.inert=false;
     submit.disabled=saved;
-    if(saved)for(const el of form.querySelectorAll<HTMLInputElement>("input,button,textarea,select"))el.disabled=el!==cancel;
+    if(saved){
+      field("clipEditor").inert=true;
+      for(const el of form.querySelectorAll<HTMLInputElement>("input,button,textarea,select"))el.disabled=el!==cancel;
+    }
   }
 };
 
@@ -507,15 +535,15 @@ clipHost.initial().then(value => {
   field("folder").textContent = field("folder").title = value.folder;
   field("origin").textContent = value.app;
   field("source").value = inferredSource = webSource(value.source);
-  fill(value.text, value.html);
+  if(!recovered)fill(value.text, value.html);
   // 编辑器复制时往往同时给出着色 HTML 和 Markdown 源码，优先保留缩进与标记。
-  if (/^(code|cursor|notepad\+\+|typora|obsidian|windsurf)\.exe$/i.test(value.app) && !toggle.hidden) {
+  if (/^(code|cursor|notepad\+\+|typora|obsidian|windsurf)\.exe$/i.test(value.app) && value.text) {
     body.value = value.text;
-    toggle.textContent = "使用富文本转换结果";
   }
   if(recovered){
     skipAI.checked=true;
     const entry=recovered.values;
+    if(entry.recordings)recordings.restore(entry.recordings);
     for(const key of ["title","body","source","note"])field(key).value=entry[key]||"";
     tags.set(entry.tags||"");
     thought.open=!!note.value;
@@ -526,6 +554,7 @@ clipHost.initial().then(value => {
     field("summaryRow").hidden=!summary.value;
     unmarked=entry.unmarked||"";
     beforeAI=entry.beforeAI||unmarked;
+    originalTranscript=entry.originalTranscript||"";
     polished=entry.polished==="true";
     revert.hidden=!unmarked;
     draft.app=field("origin").textContent=entry.app||"";
@@ -544,15 +573,21 @@ clipHost.initial().then(value => {
     }
     restoreTemplate(entry.template);
   } else inferTemplate();
+  editor=richEditor(field("clipEditor"),body,{
+    files:images,
+    image:src=>{const img=new Image();img.src=src;return img;},
+    attach:files=>void attach(files),error:message=>{error.textContent=message;},
+    onPaste:pasted,selectPhoto:i=>{activeImage=i;showImage();}
+  });
   compactMode(!recovered&&!body.value.trim());
   writer=autoDraft(field("draftState"),autosaveFields,()=>options,"","",recovered?.id);
   compare();
   form.inert = submit.disabled = false;
-  (body.value ? field("title") : body).focus();
+  editor.focus();
   // 仅对新摘录的初始选区自动发送。恢复草稿、编辑和切换窗口都不会触发。
   displayAutomation();
   window.addEventListener("storage",event=>{if(!event.key||event.key===autoKey||event.key===permissionsKey)displayAutomation();});
-  if (!recovered && permissions().selection && body.value.trim()) void generate(true);
+  if (!recovered && permissions().selection && usableText(body.value)) void generate(true);
 }).catch(e => {
   form.inert = false;
   error.textContent = String(e);

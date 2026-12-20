@@ -13,9 +13,6 @@
   --sec: #6e6e73;
   --line: rgba(0, 0, 0, 0.08);
   --hov: rgba(0, 0, 0, 0.05);
-  --accent: #0a7aff;
-  --on-accent: #ffffff;
-  --accent-soft: rgba(10, 122, 255, 0.12);
   --knob: #ffffff;
   --danger: #d92f2f;
   --ok: #1f9d4d;
@@ -32,9 +29,6 @@
   --sec: #98989f;
   --line: rgba(255, 255, 255, 0.1);
   --hov: rgba(255, 255, 255, 0.07);
-  --accent: #3f8cff;
-  --on-accent: #ffffff;
-  --accent-soft: rgba(63, 140, 255, 0.16);
   --knob: #ffffff;
   --danger: #ff6b61;
   --ok: #32ad62;
@@ -181,8 +175,8 @@ body {
 }
 
 .nav-item.active {
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--on-action);
+  background: var(--action);
   font-weight: 600;
 }
 
@@ -192,7 +186,7 @@ body {
 }
 
 .nav-item.active .nav-ic {
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 /* ---- 内容区 ---- */
@@ -1217,7 +1211,7 @@ input[type="radio"] {
 }
 
 .switch input:checked + .knob {
-  background: var(--accent);
+  background: var(--control);
   box-shadow: none;
 }
 
@@ -1326,13 +1320,13 @@ input[type="radio"] {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--action);
   border-color: transparent;
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 .btn.primary:hover {
-  background: var(--accent);
+  background: var(--action);
   filter: brightness(1.05);
 }
 
@@ -1776,7 +1770,7 @@ input.recording {
 .bar-fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--action);
   transition: width 0.2s ease;
 }
 

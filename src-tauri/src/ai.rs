@@ -91,6 +91,7 @@ pub(crate) fn start(
     provider: &settings::Provider,
     messages: Vec<Value>,
     channel: Channel<AiEvent>,
+    output_limit: Option<u32>,
 ) -> Result<(), String> {
     if provider.api_key.trim().is_empty() {
         return Err("未设置密钥，请在 AI 设置中填写。".into());
@@ -101,7 +102,7 @@ pub(crate) fn start(
     let (pending, reg) = Pending::register(window, request)?;
     let provider = provider.clone();
     tauri::async_runtime::spawn(async move {
-        let result = Abortable::new(stream_chat(&provider, messages, &channel), reg).await;
+        let result = Abortable::new(stream_chat(&provider, messages, &channel, output_limit), reg).await;
         drop(pending);
         let message = match result {
             Ok(Ok(())) => return,
@@ -474,6 +475,7 @@ pub fn ai_chat(
         provider,
         messages,
         channel,
+        None,
     )
 }
 
@@ -481,6 +483,7 @@ async fn stream_chat(
     provider: &settings::Provider,
     messages: Vec<Value>,
     channel: &Channel<AiEvent>,
+    output_limit: Option<u32>,
 ) -> Result<(), String> {
     let form_responses = provider.form == "responses";
     let base = provider.base_url.trim_end_matches('/');
@@ -494,6 +497,13 @@ async fn stream_chat(
     } else {
         json!({ "model": provider.model, "messages": messages, "stream": true })
     };
+    if let Some(limit) = output_limit {
+        let key = if form_responses { "max_output_tokens" }
+            else if reqwest::Url::parse(base).ok().and_then(|u| u.host_str().map(str::to_owned)).as_deref() == Some("api.openai.com") {
+                "max_completion_tokens"
+            } else { "max_tokens" };
+        body[key] = json!(limit);
+    }
     // 识别思考阶段，仅报告状态。
     let patch = if form_responses {
         responses_thinking_patch(&provider.base_url, provider.thinking)
@@ -762,7 +772,7 @@ mod tests {
                 result => panic!("connection is still open: {result:?}"),
             }
         });
-        start("test-session", "req".into(), &provider, vec![], channel).unwrap();
+        start("test-session", "req".into(), &provider, vec![], channel, None).unwrap();
         assert_eq!(
             rx.recv_timeout(timeout).unwrap(),
             json!({"type":"thinking"})

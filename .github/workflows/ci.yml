@@ -85,9 +85,10 @@ jobs:
         run: >-
           node --experimental-strip-types --test
           tests/quick-clip.test.mjs tests/clip-metadata.test.mjs tests/clip-permissions.test.mjs
-          tests/attachments.test.mjs tests/document-links.test.mjs tests/providers.test.mjs
+          tests/attachments.test.mjs tests/desktop-parity.test.mjs tests/rich-editor.test.mjs tests/document-links.test.mjs tests/providers.test.mjs
+          tests/mobile-capture.test.mjs tests/mobile-edit.test.mjs tests/mobile-discovery.test.mjs tests/mobile-organize.test.mjs
           tests/library.test.mjs tests/search.test.mjs tests/research-engine.test.mjs
-          tests/research-store.test.mjs tests/feed.test.mjs tests/online.test.mjs
+          tests/research-store.test.mjs tests/feed.test.mjs tests/online.test.mjs tests/deep-research.test.mjs
           tests/ai-batch.test.mjs tests/ai-result.test.mjs tests/desktop-independent.test.mjs
           tests/feed-hypotheses.test.mjs tests/research-conversation.test.mjs tests/research-digest.test.mjs
           tests/research-insights.test.mjs tests/research-progress.test.mjs tests/research-query.test.mjs

@@ -11,6 +11,7 @@ use tauri::{Manager, State};
 extern "C" {
     fn magpie_haptic(kind: u8);
     fn magpie_appearance(mode: u8);
+    fn magpie_quick_keyboard() -> u8;
     fn magpie_playback(
         action: *const c_char,
         data: *const u8,
@@ -20,7 +21,7 @@ extern "C" {
         callback: extern "C" fn(usize, *const c_char),
     );
     fn magpie_pick_images(
-        files: bool,
+        source: u8,
         limit: u8,
         folder: *const c_char,
         ticket: usize,
@@ -45,6 +46,12 @@ extern "C" {
 }
 
 #[tauri::command]
+fn research_digest(text: String) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+#[tauri::command]
 async fn haptic(app: tauri::AppHandle, kind: String) -> Result<(), ()> {
     let kind = match kind.as_str() {
         "tap" => 0,
@@ -59,6 +66,22 @@ async fn haptic(app: tauri::AppHandle, kind: String) -> Result<(), ()> {
     })
     .map_err(|_| ())?;
     rx.await.map_err(|_| ())
+}
+
+// 让 WebKit 在原生回调里再尝试一次。只带请求序号，回调过期后不影响其他输入框。
+#[tauri::command]
+async fn check_quick_keyboard(window: tauri::WebviewWindow, request: u32) -> Result<(), ()> {
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if unsafe { magpie_quick_keyboard() } != 1 {
+                return;
+            }
+            let _ = target.eval(format!(
+                "window.dispatchEvent(new CustomEvent('magpie-keyboard',{{detail:{{request:{request}}}}}))"
+            ));
+        })
+        .map_err(|_| ())
 }
 
 #[tauri::command]
@@ -107,10 +130,10 @@ impl Inbox {
         let _lock = self.init.lock().map_err(|_| "请重新打开应用")?;
         if self.store.get().is_none() {
             let store =
-                Store::open(self.root.clone(), incoming()).map_err(|_| "暂时无法打开收件箱")?;
+                Store::open(self.root.clone(), incoming()).map_err(|_| "暂时无法打开知识库")?;
             let _ = self.store.set(Mutex::new(store));
         }
-        self.store.get().ok_or_else(|| "暂时无法打开收件箱".into())
+        self.store.get().ok_or_else(|| "暂时无法打开知识库".into())
     }
 }
 fn with<T>(db: &Db<'_>, f: impl FnOnce(&Store) -> store::Result<T>) -> Result<T, String> {
@@ -221,10 +244,12 @@ async fn prepare(db: Db<'_>, id: String) -> Result<Prepared, String> {
 }
 
 #[tauri::command]
-async fn commit(db: Db<'_>, id: String, markdown: String) -> Result<(), String> {
+async fn commit(db: Db<'_>, id: String, markdown: String) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
     with(&db, |s| {
         let entry = s.prepare(&id, convert)?;
-        s.commit(&entry, &markdown)
+        s.commit(&entry, &markdown)?;
+        Ok(format!("{:x}", Sha256::digest(markdown.as_bytes())))
     })
 }
 
@@ -249,13 +274,26 @@ async fn library_page(
 }
 
 #[tauri::command]
+async fn edit_image(db: Db<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("无法读取图片".into());
+    };
+    with(&db, |s| s.edit_image(bytes, convert))
+}
+
+#[tauri::command]
 async fn update_note(
     db: Db<'_>,
     id: String,
     version: String,
     raw: String,
+    edited_images: Option<Vec<String>>,
 ) -> Result<(String, String), String> {
-    with(&db, |store| store.update(&id, &version, &raw)).map(|v| (v, store::memory_version(&raw)))
+    with(&db, |store| match &edited_images {
+        Some(files) => store.update_with_images(&id, &version, &raw, Some(files)),
+        None => store.update(&id, &version, &raw),
+    })
+    .map(|v| (v, store::memory_version(&raw)))
 }
 
 #[tauri::command]
@@ -278,8 +316,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            research_digest,
             haptic,
+            crate::assistant::recent_work,
+            crate::assistant::research_event,
             native_appearance,
+            check_quick_keyboard,
+            report_mailbox,
             nas_status,
             nas_lookup,
             nas_connect,
@@ -294,7 +337,10 @@ pub fn run() {
             recognize_text,
             crate::assistant::ai_settings,
             crate::assistant::model_available,
+            crate::assistant::model_status,
             crate::assistant::generate_answer,
+            crate::assistant::online_policy,
+            crate::assistant::online_generate,
             crate::assistant::online_preview,
             stage_image,
             accept,
@@ -308,6 +354,7 @@ pub fn run() {
             library_usage,
             library_page,
             update_note,
+            edit_image,
             attachment
         ])
         .run(tauri::generate_context!())
@@ -316,7 +363,13 @@ pub fn run() {
 
 // 通过序号逐个取回图片，避免大批选图一次占用数百 MB 的消息缓冲区。
 #[tauri::command]
-async fn pick_images(db: Db<'_>, from_files: bool, limit: u8) -> Result<Vec<String>, String> {
+async fn pick_images(db: Db<'_>, source: String, limit: u8) -> Result<Vec<String>, String> {
+    let source = match source.as_str() {
+        "album" => 0,
+        "files" => 1,
+        "camera" => 2,
+        _ => return Err("请选择图片来源".into()),
+    };
     if !(1..=8).contains(&limit) {
         return Err("图片数量无效".into());
     }
@@ -326,7 +379,7 @@ async fn pick_images(db: Db<'_>, from_files: bool, limit: u8) -> Result<Vec<Stri
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
     unsafe {
         magpie_pick_images(
-            from_files,
+            source,
             limit,
             path.as_ptr(),
             Box::into_raw(Box::new(tx)) as usize,
@@ -334,6 +387,11 @@ async fn pick_images(db: Db<'_>, from_files: bool, limit: u8) -> Result<Vec<Stri
         )
     }
     let reply = rx.await.ok().flatten().ok_or("无法读取图片")?;
+    match reply.as_str() {
+        "denied" => return Err("请在系统设置中允许 MagpieClip 使用相机。".into()),
+        "unavailable" => return Err("相机暂时不可用，可以从相册选图。".into()),
+        _ => {}
+    }
     let types: Vec<String> = serde_json::from_str(&reply).map_err(|_| "无法读取图片")?;
     *db.picked.lock().map_err(|_| "请稍后重试")? = Some(dir);
     Ok(types)
@@ -503,6 +561,21 @@ fn persist(profile: Option<&Profile>) -> Result<(), String> {
         Err(KEY_ERROR.into())
     }
 }
+#[tauri::command]
+async fn report_mailbox(scope: String, data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let p=profile()?.ok_or("请连接 NAS 个人知识库")?;
+    let info=data["action"]=="info";
+    if !info && (p.scope()!=scope || !matches!(data["action"].as_str(),Some("submit"|"result"))) {
+        return Err("账号已变更".into());
+    }
+    let mut reply=p.remote()?.reports(data).await?;
+    if info {
+        if !reply.is_object() { return Err("无法连接电脑".into()); }
+        reply["scope"]=p.scope().into();
+    }
+    Ok(reply)
+}
+
 #[tauri::command]
 async fn nas_status(db: Db<'_>) -> Result<nas::Status, String> {
     nas::status(db.open()?, profile()?.as_ref())

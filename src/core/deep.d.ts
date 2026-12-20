@@ -1,0 +1,21 @@
+export type Model={model:string;recipient:string;network:boolean;scope?:string;id?:string;destination?:string};
+export type Note={name:string;version:string;title:string;body:string;magpieId?:string;trash?:unknown};
+export type Row={cited?:boolean;author?:string;source?:string;magpieId?:string;title:string;text:string;name?:string;version?:string;url?:string;date?:string};
+export const normalContext:number,largeContext:number;
+export type Job={budget?:number;scope?:string;posted?:boolean;incoming?:boolean;id:string;identity:string;created:number;hash:string;query:string;model:string;recipient:string;
+  state:"waiting"|"pending"|"sending"|"done"|"failed";problem?:string;report?:{text:string;tokens?:number;warnings:string[];refs:Row[];finished:number}};
+export type Host={
+  relay?:{label:string;description:string;enabled:()=>boolean;toggle:(on:boolean)=>Promise<void>};
+  allowed?:(job:Job)=>boolean;
+  identity:()=>string;model:()=>Promise<Model|null>;digest:(value:string)=>Promise<string>;
+  docs:()=>Promise<Note[]>;engine:(docs:Note[])=>unknown;scope?:(note:Note,docs:Note[])=>Note[];
+  start?:()=>Promise<unknown>;stop?:()=>Promise<unknown>;changed:()=>void;
+  fetch:(source:string,query:string)=>Promise<unknown>;send:(input:Row[],model:Model)=>Promise<string>;
+  done:(id:string)=>Promise<unknown>;open:(ref:Row)=>Promise<boolean>;
+};
+export const preference:string,prefix:string;
+export function normalize(text:string):string;
+export function queryFor(body:string,automatic?:boolean):string;
+export function searchTerms(body:string):string[];
+export function jobs(db:Storage,identity:string):Job[];
+export function createRunner(host:Host):{run:()=>Promise<void>;active:()=>string};

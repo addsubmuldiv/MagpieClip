@@ -15,6 +15,7 @@
         <div id="clipTools" class="choices" hidden>
           <button type="button" id="customize">编辑模板</button>
           <button type="button" id="settings">AI 设置</button>
+          <button type="button" id="localTitles" aria-pressed="false">本机自动补标题和标签</button>
           <button type="button" id="automatic">自动处理设置</button>
         </div>
       </div>
@@ -29,6 +30,7 @@
           <button type="button" id="organizeOptions">整理选项</button>
         </div>
       </div>
+      <button type="button" id="mediaTools">整理工具</button>
       <small id="selectionStatus" hidden>选区整理已开启</small>
       <small id="feedback" role="status"></small>
       <details id="failedAI" hidden>
@@ -40,13 +42,17 @@
     <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
     <label id="summaryRow" hidden>AI 摘要<textarea id="summary" rows="2" placeholder="可编辑，清空后不保存摘要"></textarea></label>
     <section>
-      <div><label for="body" id="bodyLabel">摘录内容</label><input hidden type="file" multiple id="image" accept="image/png,image/jpeg">
-        <button type="button" id="choose">添加图片</button><button type="button" id="toggle" hidden>使用原文</button></div>
+      <div><span id="bodyLabel">摘录内容</span><input hidden type="file" multiple id="image" accept="image/png,image/jpeg,image/webp,image/heic,image/heif">
+        <button type="button" id="choose">添加图片</button>
+        <button type="button" id="camera">拍照</button>
+        <button type="button" id="record">录音</button>
+      </div>
       <div id="attachment" hidden>
         <button type="button" id="prevImage" aria-label="上一张">‹</button>
         <img id="preview" alt="摘录原图">
         <button type="button" id="nextImage" aria-label="下一张">›</button>
         <small id="recognition" role="status"></small>
+        <button type="button" id="describePhoto">图片说明</button>
         <button type="button" id="recognize">识别文字</button>
         <button type="button" id="associate" title="将本条摘录的全部图片关联到同一文档">关联文档</button>
         <button type="button" id="removeImage">移除</button>
@@ -55,8 +61,10 @@
         <small id="linkedTitle"></small><button type="button" id="unlink">解除关联</button>
       </div>
       <button type="button" id="revertMarks" hidden>撤销正文整理</button>
-      <textarea id="body" placeholder="可粘贴图片、文本、Markdown 或网页内容"></textarea>
+      <div id="clipEditor" class="rich-editor"></div>
+      <textarea id="body" hidden></textarea>
     </section>
+    <div id="recordings" hidden></div>
     <div class="metadata">
       <label for="tags">标签</label>
       <div id="tagEditor">

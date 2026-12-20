@@ -21,7 +21,7 @@ if (!/Mac/i.test(navigator.platform)) {
   window.addEventListener("resize", syncDpr);
 }
 
-type Kind = "err" | "info" | "progress";
+type Kind = "err" | "info" | "report" | "progress";
 
 declare global {
   interface Window {
@@ -69,6 +69,10 @@ function ToastApp() {
   // 点掉也不会让正在跑的识别停下来，反而让人以为取消了
   const dismissable = toast.kind !== "progress";
   const dismiss = () => {
+    if (toast.kind === "report") {
+      localStorage.setItem("magpie.openReport", String(Date.now()));
+      void invoke("open_research_report");
+    }
     if (dismissable) invoke("dismiss_toast").catch(() => undefined);
   };
   return (

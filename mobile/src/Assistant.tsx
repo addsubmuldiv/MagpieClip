@@ -1,4 +1,5 @@
 import { usePushPage } from "./navigation";
+import { generate, models, type Models } from "./modelRoute";
 import { feedback, tap } from "./haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -62,7 +63,7 @@ export function Assistant({
   phase: string;
 }) {
   const { page, dismiss } = usePushPage(back);
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState<Models>({ device: false, online: false });
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState("");
   const [waiting, setWaiting] = useState("");
@@ -88,7 +89,9 @@ export function Assistant({
   useEffect(() => {
     nameEditor.current?.scrollIntoView({ block: "nearest" });
   }, [!!edit, edit?.id]);
-  const canGenerate = available && useModel;
+  const canGenerate = (available.online || available.device) && useModel;
+  const automatic = available.online && useModel;
+  const modelLabel = available.online ? "在线 AI" : "设备端 AI";
   const usable = useMemo(() => docs.filter((n) => n.body.trim() && n.body.trim() !== n.source.trim()), [docs]);
   const remembered = useMemo(() => memory.list(usable) as Reference[], [memory, usable, revision]);
   const threads = useMemo(() => researchStore.list(usable) as Thread[], [researchStore, usable, revision]);
@@ -130,10 +133,8 @@ export function Assistant({
     }
   }
   useEffect(() => {
-    invoke<boolean>("model_available")
-      .then(setAvailable)
-      .catch(() => setAvailable(false));
-  }, []);
+    void models(onlineEnabled).then(setAvailable);
+  }, [onlineEnabled]);
   useEffect(() => {
     if (waiting) end.current?.scrollIntoView({ block: "end" });
     else if (turns.length)
@@ -173,7 +174,16 @@ export function Assistant({
         turn.error =
           mode === "todo" ? "没有找到明确的待办。" : "没找到可引用的正文。如果只保存了链接，请先补充原文。";
       } else if (canGenerate) {
-        turn.text = await invoke<string>("generate_answer", { prompt: promptFor(title, turn.refs, turns) });
+        // 自动回答沿用本机选材。主动勾选的个人想法只能在单独预览后发送。
+        const refs = turn.refs.map(ref => ({ ...ref, includeThought: false }));
+        const answer = await generate("answer", available, promptFor(title, refs, turns), value => value);
+        if (answer) {
+          turn.text = answer.value;
+          turn.online = answer.online;
+          if (automatic && !turn.online) turn.error = "在线 AI 不可用，已在设备上生成回答。";
+        } else {
+          turn.error = "暂时无法生成回答，已保留相关原文。";
+        }
       }
     } catch {
       turn.error = turn.refs.length ? "这次没能生成回答，可以先核对下面的原文。" : "查找中断，请再试一次。";
@@ -188,9 +198,11 @@ export function Assistant({
     setWaiting("正在规划补查…");
     try {
       const { instructions, rows } = toolRequest(turn.title, turn.refs, turn.steps);
-      const raw = await invoke<string | null>(canGenerate ? "generate_answer" : "online_preview", {
-        prompt: JSON.stringify([{ title: "本地检索工具说明", text: instructions }, ...rows]),
-      });
+      const prompt = JSON.stringify([{ title: "本地检索工具说明", text: instructions }, ...rows]);
+      const raw = canGenerate
+        ? (await generate("plan", available, prompt, value => value))?.value
+        : await invoke<string | null>("online_preview", { prompt });
+      if (canGenerate && !raw) throw Error("未能生成补查计划");
       if (!raw || !mounted.current) return;
       const next = await research(usable, turn.title, client, "ask", [], {
         memories: remembered,
@@ -296,15 +308,16 @@ export function Assistant({
           >
             记忆 · {remembered.length + threads.length}
           </button>
-          {available ? (
+          {available.device || available.online ? (
             <button
               aria-pressed={useModel}
+              disabled={!!waiting}
               onClick={() => {
                 void feedback("selection");
                 setModel(!useModel);
               }}
             >
-              {useModel ? "设备端 AI" : "仅查原文"}
+              {useModel ? modelLabel : "仅查原文"}
             </button>
           ) : (
             <small>离线检索</small>
@@ -396,13 +409,15 @@ export function Assistant({
             <p>
               {!usable.length
                 ? "这些记录只有图片或链接。请选择含正文的资料。"
-                : canGenerate
-                  ? "在设备上生成回答，点引用可核对原文。"
-                  : available
-                    ? "仅列出相关原文。可切换到设备端 AI。"
-                    : onlineEnabled
-                      ? "将从摘录中找出相关原句。需要 AI 回答时，可先预览再发送。"
-                      : "仅在本机查找相关原句。"}
+                : automatic
+                  ? "提问时会将问题、相关原文和最多两轮相关对话直接发给在线 AI。点「在线 AI」可切换为仅查原文。"
+                  : canGenerate
+                    ? "在设备上生成回答，点引用可核对原文。"
+                    : !useModel
+                      ? "仅列出相关原文。点「仅查原文」可重新开启 AI。"
+                      : onlineEnabled
+                        ? "将从摘录中找出相关原句。需要 AI 回答时，可先预览再发送。"
+                        : "仅在本机查找相关原句。"}
             </p>
             {!!usable.length && (
               <div className="prompts">
@@ -455,7 +470,7 @@ export function Assistant({
                   [...turn.text.matchAll(/\[(\d+)\]/g)].some((m) => !turn.refs[Number(m[1]) - 1])) && (
                   <small role="alert">回答缺少有效出处，请核对下方原文。</small>
                 )}
-                {turn.text.split(/(\[\d+\])/g).map((part, j) => {
+                {turn.text.replace(/^[-*] +/gm, "• ").replace(/\*\*([^*\n]+)\*\*/g, "$1").split(/(\[\d+\])/g).map((part, j) => {
                   const ref = turn.refs[Number(part.match(/^\[(\d+)\]$/)?.[1]) - 1];
                   return ref ? (
                     <button key={j} className="cite" onClick={tap(() => read(ref))}>
@@ -539,12 +554,12 @@ export function Assistant({
                     turn.round < maxRounds &&
                     turn.mode !== "todo" && (
                       <button onClick={tap(() => extend(turn))}>
-                        {canGenerate ? "设备端 AI 补查" : "预览并让 AI 补查"}
+                        {canGenerate ? modelLabel + " 补查" : "预览并让 AI 补查"}
                       </button>
                     )}
                 </div>
                 {edit && !edit.id && nameForm(turn.refs)}
-                {canGenerate &&
+                {available.device && useModel &&
                   (!turn.text || turn.refs.some((r) => r.includeThought)) &&
                   !!turn.refs.length && (
                     <button className="soft" onClick={tap(() => deviceAnswer(turn))}>
@@ -614,9 +629,9 @@ export function Assistant({
             ? "正在准备智能检索，可先查关键词"
             : phase === "error"
               ? "智能检索不可用，已切换到关键词"
-              : onlineEnabled
-                ? "默认离线 · 在线回答需确认"
-                : "仅在本机处理"}
+              : automatic
+                ? "提问和补查会发送相关原文给在线 AI"
+                : onlineEnabled ? "当前在本机处理 · 可预览后在线回答" : "仅在本机处理"}
         </small>
       </div>
     </main>

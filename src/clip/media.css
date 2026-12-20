@@ -1,0 +1,11 @@
+.capture-media { padding:20px; color:inherit; background:light-dark(white,#24252b); }
+.capture-media header { margin-bottom:16px; }
+.capture-media video { width:100%; max-height:50vh; border-radius:12px; }
+.capture-media div { display:grid; justify-items:center; gap:12px; }
+.capture-media div strong { font-size:36px; font-variant-numeric:tabular-nums; }
+.capture-media meter { width:90%; }
+.capture-media p { text-align:center; font-size:13px; }
+.capture-media footer button:last-child { background:var(--action);color:var(--on-action); }
+#recordings>div { display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 0 }
+#recordings audio { min-width:180px;flex:1;height:40px }
+#recordings small { width:100%;white-space:normal }

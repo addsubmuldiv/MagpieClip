@@ -1,3 +1,5 @@
+@import "./brand.css";
+
 /* MagpieClip：极简主义——单色墨系 + 大量留白 + 发丝线，无装饰（Apple / Dieter Rams 式克制） */
 :root {
   color-scheme: light dark;
@@ -11,10 +13,6 @@
   /* 线与交互面 */
   --line: rgba(0, 0, 0, 0.08);
   --hov: rgba(0, 0, 0, 0.05);
-  /* 交互色 = 系统蓝（双色极简：墨阶为骨、蓝为交互强调）；语义色仅用于状态 */
-  --accent: #0a7aff;
-  --on-accent: #ffffff;
-  --accent-soft: rgba(10, 122, 255, 0.12);
   --knob: #ffffff;
   /* 语义状态 */
   --danger: #d92f2f;
@@ -32,9 +30,6 @@
     --sec: #98989f;
     --line: rgba(255, 255, 255, 0.1);
     --hov: rgba(255, 255, 255, 0.07);
-    --accent: #3f8cff;
-    --on-accent: #ffffff;
-    --accent-soft: rgba(63, 140, 255, 0.16);
     --knob: #ffffff;
     --danger: #ff6b61;
     --ok: #32ad62;

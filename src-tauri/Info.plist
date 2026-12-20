@@ -6,6 +6,12 @@
      环境，usesLanguageCorrection 的中文识别输出乱码/空结果（dev 裸二进制
      不受影响）。声明中英混排本地化是官方修法 -->
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>拍照并将照片添加到当前摘录。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>录制语音并将原音保存到当前摘录。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>在这台 Mac 上将录音转成可校对的文字。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>在局域网内查找 MagpieClip 知识服务，并与已选择的 NAS 同步资料。</string>
 	<key>CFBundleAllowMixedLocalizations</key>

@@ -18,6 +18,10 @@ import XCTest
     func row(_ text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
+    func waitForText(_ field: XCUIElement, _ text: String) {
+        let appeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [appeared], timeout: 5), .completed)
+    }
     func enter(_ value: String) {
         tap("记录")
         let input = app.textViews.firstMatch
@@ -38,16 +42,20 @@ import XCTest
             start.press(forDuration: 0.08, thenDragTo: end, withVelocity: 480, thenHoldForDuration: 0.06)
         }
         drag(item, from: 0.8, to: 0.2)
-        XCTAssertTrue(app.buttons["稍后读"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 5))
         tap("收藏")
         XCTAssertTrue(app.buttons["收藏"].waitForNonExistence(timeout: 5))
         drag(item, from: 0.2, to: 0.8)
-        tap("标为已读")
-        XCTAssertTrue(app.buttons["标为已读"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(item.label.contains("已读"))
+        tap("稍后读")
+        XCTAssertTrue(app.buttons["稍后读"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(item.label.contains("已读"))
         item.tap()
         let edit = app.buttons["编辑资料"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["收藏"].value as? String, "1")
+        XCTAssertEqual(app.switches["稍后读"].value as? String, "1")
+        XCTAssertFalse(app.switches["已读"].exists)
+        XCTAssertFalse(app.buttons["标记已读"].exists)
         drag(app, from: 0.04, to: 0.10)
         XCTAssertTrue(edit.isHittable)
         drag(app, from: 0.04, to: 0.65)
@@ -61,6 +69,9 @@ import XCTest
         input.typeText("Ferry")
         XCTAssertFalse(app.switches["收藏"].exists)
         tap("筛选")
+        XCTAssertTrue(app.switches["稍后读"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["未读"].exists)
+        XCTAssertFalse(app.switches["已读"].exists)
         for name in ["录音", "收藏", "有想法"] {
             let choice = app.switches[name]
             XCTAssertTrue(choice.waitForExistence(timeout: 5))
@@ -82,6 +93,203 @@ import XCTest
         tap("清除筛选")
         XCTAssertEqual(input.value as? String, "Ferry")
     }
+    // 采集栏直接挨着系统键盘。键盘收起时只留安全区，不出现网页表单的上下箭头和完成栏。
+    func checkCaptureBar() {
+        let keyboard = app.keyboards.firstMatch
+        let mic = app.buttons["语音记录"].firstMatch
+        let bottom = app.frame.maxY
+        // 系统的候选词条在 XCTest 的 Keyboard 框外，用它的上沿测量实际间距。
+        let suggestions = app.buttons["更多建议"].firstMatch
+        let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard mic.isHittable else { return false }
+            let visible = keyboard.exists && keyboard.frame.height > 120
+            let top = visible && suggestions.exists ? suggestions.frame.minY : (visible ? keyboard.frame.minY : bottom)
+            let gap = top - mic.frame.maxY
+            return gap >= -1 && gap <= (visible ? 20 : 55)
+        }, object: mic)
+        XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 5), .completed)
+        XCTAssertFalse(app.buttons["完成"].exists)
+    }
+    #if targetEnvironment(simulator)
+    func testQuickRecordBarSpacing() throws {
+        try start()
+        tap("记录")
+        app.textViews["记录内容"].typeText("Layout check")
+        waitForText(app.textViews["记录内容"], "Layout check")
+        checkCaptureBar()
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "输入后采集栏"
+        screen.lifetime = .keepAlways
+        add(screen)
+        tap("快速记录")
+        let mic = app.buttons["语音记录"].firstMatch
+        let bottom = app.frame.maxY
+        let lowered = XCTNSPredicateExpectation(predicate: NSPredicate { element, _ in
+            guard let button = element as? XCUIElement else { return false }
+            return button.isHittable && (0...55).contains(bottom - button.frame.maxY)
+        }, object: mic)
+        XCTAssertEqual(XCTWaiter.wait(for: [lowered], timeout: 5), .completed)
+        let closed = XCTAttachment(screenshot: app.screenshot())
+        closed.name = "收起键盘后采集栏"
+        closed.lifetime = .keepAlways
+        add(closed)
+        tap("取消")
+        tap("放弃")
+    }
+    #endif
+    func testQuickRecordKeyboard() throws {
+        try start()
+        // 不点正文或用 typeText 代为唤起。第三方九宫格可能只暴露系统切换键，
+        // 所以同时核对采集栏是否为键盘让出了高度，排除只有输入辅助栏的情况。
+        let keyboard = app.keyboards.firstMatch
+        let globe = app.buttons["下一个键盘"].firstMatch
+        let mic = app.buttons["语音记录"].firstMatch
+        let bottom = app.frame.maxY
+        for attempt in 1...2 {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(globe.waitForNonExistence(timeout: 5))
+            tap("记录")
+            let raised = XCTNSPredicateExpectation(predicate: NSPredicate { element, _ in
+                guard let button = element as? XCUIElement else { return false }
+                return button.isHittable && button.frame.maxY < bottom - 160
+            }, object: mic)
+            XCTAssertEqual(XCTWaiter.wait(for: [raised], timeout: 6), .completed)
+            if keyboard.exists {
+                XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 3))
+            } else {
+                XCTAssertTrue(globe.waitForExistence(timeout: 3))
+            }
+            XCTAssertFalse(app.buttons["完成"].exists)
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = "键盘第\(attempt)次"
+            screen.lifetime = .keepAlways
+            add(screen)
+            tap("取消")
+            XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 5))
+        }
+    }
+    #if targetEnvironment(simulator)
+    func testRichPhoto() throws {
+        try start()
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func choose(_ action: String) throws {
+            tap(action)
+            XCTAssertTrue(app.navigationBars["照片"].waitForExistence(timeout: 10))
+            let images = app.images.matching(identifier: "PXGGridLayout-Info")
+            XCTAssertTrue(images.firstMatch.waitForExistence(timeout: 5))
+            images.element(boundBy: min(images.count-1, action == "选图" ? 1 : 2)).tap()
+            let done = app.navigationBars["照片"].buttons["完成"]
+            XCTAssertTrue(done.isEnabled)
+            done.tap()
+        }
+        let name = "Coast " + UUID().uuidString.prefix(5)
+        enter("## " + name)
+        let quick = app.textViews["记录内容"]
+        waitForText(quick, String(name))
+        quick.typeText("\n")
+        quick.typeText("Before the tide")
+        try choose("选图")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForExistence(timeout: 10))
+        capture("快速记录插图")
+        // WKWebView 把正文整体作为一个 TextView 暴露给辅助功能，点中间的附图检查触摸操作。
+        quick.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).tap()
+        tap("上移")
+        tap("下移")
+        tap("移除图片")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForNonExistence(timeout: 4))
+        tap("撤销")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForExistence(timeout: 4))
+        tap("重做")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForNonExistence(timeout: 4))
+        tap("撤销")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForExistence(timeout: 4))
+        // 从删除前逐步回到最初的插入点，再验证整次插图能被撤销并重做。
+        tap("撤销")
+        tap("撤销")
+        tap("撤销")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForNonExistence(timeout: 4))
+        tap("重做")
+        XCTAssertTrue(app.buttons["提取图片文字"].waitForExistence(timeout: 4))
+        quick.typeText("After the tide")
+        checkCaptureBar()
+        capture("图下继续写")
+        tap("保存")
+        let item = row(String(name))
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        item.tap()
+        XCTAssertTrue(app.staticTexts["After the tide"].waitForExistence(timeout: 5))
+        capture("阅读图文")
+        tap("编辑资料")
+        let body = app.textViews["正文"]
+        XCTAssertTrue(body.waitForExistence(timeout: 4))
+        capture("再编辑图文")
+        try choose("相册")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == 1"), object: app.buttons["保存"])
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        capture("已有记录插图")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(item.waitForExistence(timeout: 15))
+        item.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 8))
+        XCTAssertTrue((body.value as? String)?.contains("After the tide") == true)
+        tap("保存")
+        XCTAssertTrue(app.buttons["编辑资料"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Before the tide"].exists)
+        XCTAssertTrue(app.staticTexts["After the tide"].exists)
+        capture("已保存两张图")
+    }
+    // 模拟器可能只有系统取景界面，没有图像输入。验证三条入口及取消后保留草稿。
+    func testCameraFromMenu() throws {
+        try start()
+        let record = app.buttons["记录"]
+        let camera = app.buttons["拍照"].firstMatch
+        let shutter = app.buttons["PhotoCapture"]
+        let dismiss = app.buttons["DismissButton"]
+        func capture(_ name: String) {
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = name
+            screen.lifetime = .keepAlways
+            add(screen)
+        }
+        record.press(forDuration: 0.65)
+        XCTAssertTrue(camera.waitForExistence(timeout: 5))
+        let dy = camera.frame.midY - record.frame.midY
+        capture("知识库长按菜单")
+        camera.tap()
+        if !shutter.waitForExistence(timeout: 12) {
+            try XCTSkipIf(app.staticTexts["相机暂时不可用，可以从相册选图。"].exists, "此模拟器不支持相机")
+            XCTFail("点选拍照没有打开系统相机")
+            return
+        }
+        dismiss.tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        let start = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.68, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                    withVelocity: 390, thenHoldForDuration: 0.13)
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        capture("滑选拍照")
+        dismiss.tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        let draft = "Keep camera draft"
+        enter(draft)
+        tap("拍照")
+        XCTAssertTrue(shutter.waitForExistence(timeout: 8))
+        dismiss.tap()
+        let text = app.textViews["记录内容"]
+        XCTAssertTrue(text.waitForExistence(timeout: 6))
+        XCTAssertEqual(text.value as? String, draft)
+        XCTAssertFalse(app.buttons["移除图片"].exists)
+        tap("取消")
+        tap("放弃")
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+    }
+    #endif
     func testCaptureChoices() throws {
         try start()
         let record = app.buttons["记录"]
@@ -128,7 +336,7 @@ import XCTest
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         saved.tap()
         tap("编辑资料")
-        let thought = app.textViews.firstMatch
+        let thought = app.textViews["我的想法"]
         thought.tap()
         thought.typeText("Check the weather")
         tap("返回")
@@ -154,6 +362,56 @@ import XCTest
         saved.tap()
         XCTAssertTrue(app.staticTexts["Check the weather"].waitForExistence(timeout: 6))
     }
+    func testEditBody() throws {
+        try start()
+        let text = "Original " + UUID().uuidString.prefix(6)
+        let revised = "Edited " + UUID().uuidString.prefix(6)
+        enter(text)
+        tap("保存")
+        let item = row(text)
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        item.tap()
+        tap("编辑资料")
+        let body = app.textViews["正文"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertEqual(body.value as? String, text)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        body.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
+        tap("保存")
+        XCTAssertTrue(app.staticTexts["请填写正文或来源，避免保存空记录。"].waitForExistence(timeout: 4))
+        body.tap()
+        // XCTest 会在 WebKit 处理完一批字符前发出下一次回车，分步确认两段的实际内容。
+        body.typeText(String(revised))
+        waitForText(body, String(revised))
+        body.typeText("\n")
+        body.typeText("A second line")
+        tap("返回")
+        tap("继续编辑")
+        XCTAssertTrue((body.value as? String)?.contains(revised) ?? false)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(item.waitForExistence(timeout: 15))
+        item.tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 6))
+        XCTAssertEqual((body.value as? String)?.components(separatedBy: "\n\n"), [String(revised), "A second line"])
+        tap("返回")
+        tap("保存并返回")
+        let changed = row(revised)
+        XCTAssertTrue(changed.waitForExistence(timeout: 6))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(changed.waitForExistence(timeout: 15))
+        changed.tap()
+        tap("编辑资料")
+        XCTAssertEqual((body.value as? String)?.components(separatedBy: "\n\n"), [String(revised), "A second line"])
+        body.typeText(" discard")
+        tap("返回")
+        tap("放弃修改")
+        XCTAssertTrue(changed.waitForExistence(timeout: 6))
+        changed.tap()
+        tap("编辑资料")
+        XCTAssertEqual((body.value as? String)?.components(separatedBy: "\n\n"), [String(revised), "A second line"])
+    }
     func testSourceActions() throws {
         try start()
         let host = "ferry" + UUID().uuidString.prefix(6).lowercased() + ".example.org"
@@ -166,5 +424,26 @@ import XCTest
             XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 6),name)
         }
         XCTAssertFalse(app.buttons["问这条记录"].exists)
+        tap("补充想法")
+        let thought = app.textViews["我的想法"]
+        XCTAssertTrue(thought.waitForExistence(timeout: 5))
+        thought.typeText("Check the tide")
+        tap("保存")
+        XCTAssertTrue(app.staticTexts["Check the tide"].waitForExistence(timeout: 6))
+        tap("编辑资料")
+        let body = app.textViews["正文"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.typeText("Harbour details")
+        tap("保存")
+        XCTAssertTrue(app.buttons["问这条记录"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["打开原文"].exists)
+        tap("返回")
+        let revised = row("Harbour details")
+        XCTAssertTrue(revised.waitForExistence(timeout: 6))
+        revised.tap()
+        tap("编辑资料")
+        XCTAssertEqual(body.value as? String, "Harbour details")
+        XCTAssertEqual(thought.value as? String, "Check the tide")
+        XCTAssertEqual(app.textFields["来源"].value as? String, "https://" + host + "/trips")
     }
 }

@@ -1,12 +1,12 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Bookmark, BookOpen, Check, Star } from "lucide-react";
+import { Bookmark, Star } from "lucide-react";
 import { feedback } from "./haptics";
 import { update, type Entry } from "./inbox";
 
 type Side = "left" | "right";
 export type Revealed = { id: string; side: Side } | null;
-const width = { left: 80, right: -152 };
-type Flag = "read" | "favorite" | "later";
+const width = { left: 86, right: -86 };
+type Flag = "favorite" | "later";
 
 // 只露出操作，松手不修改资料。按下按钮后复用详情页的版本校验和保存路径。
 export function SwipeRow({
@@ -51,7 +51,7 @@ export function SwipeRow({
     return (
       <button
         className={"flag-" + key}
-        tabIndex={open === (key === "read" ? "left" : "right") ? 0 : -1}
+        tabIndex={open === (key === "later" ? "left" : "right") ? 0 : -1}
         disabled={busy}
         onClick={() => void toggle(key)}
       >
@@ -131,11 +131,7 @@ export function SwipeRow({
           {children}
           {interacted && (
             <div className="swipe-actions leading" aria-hidden={open !== "left"} style={{ width: width.left }}>
-              {mark(
-                "read",
-                note.read ? "标为未读" : "标为已读",
-                note.read ? <BookOpen size={19} /> : <Check size={19} />,
-              )}
+              {mark("later", note.later ? "取消稍后读" : "稍后读", <Bookmark size={19} />)}
             </div>
           )}
           {interacted && (
@@ -145,7 +141,6 @@ export function SwipeRow({
               style={{ width: -width.right }}
             >
               {mark("favorite", note.favorite ? "取消收藏" : "收藏", <Star size={19} />)}
-              {mark("later", note.later ? "取消稍后读" : "稍后读", <Bookmark size={19} />)}
             </div>
           )}
         </div>

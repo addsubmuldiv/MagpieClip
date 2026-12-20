@@ -15,6 +15,11 @@ use status::check_writable;
 use std::fs;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+#[tauri::command]
+pub fn open_research_report(app: AppHandle, window: WebviewWindow) {
+    if window.label() == "toast" { show(&app); }
+}
+
 pub fn show(app: &AppHandle) {
     open(app, true)
 }
@@ -49,6 +54,7 @@ fn open(app: &AppHandle, visible: bool) {
             }
             let _ = w.emit("clips-changed", ());
         } else if WebviewWindowBuilder::new(&app, "library", WebviewUrl::App("library.html".into()))
+            .disable_drag_drop_handler()
             .visible(visible)
             .focused(visible)
             .title("MagpieClip · 知识库")
@@ -767,6 +773,9 @@ async fn apply(
         let to = match action {
             "edit" => {
                 let body = preserve(&n.raw, item.raw.as_deref().ok_or("缺少编辑内容")?);
+                let body = if body.lines().any(|s| s.starts_with("images: [\"data:image/")) {
+                    attachments::externalize(loc, n.nas, &n.path, &body).await?.into_owned()
+                } else { body };
                 if body.len() > MAX_BYTES {
                     return Err("单条摘录不能超过 4 MB".into());
                 }

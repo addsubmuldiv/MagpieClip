@@ -325,6 +325,19 @@ pub async fn copy_pair_ticket(window: WebviewWindow, ticket: String) -> Result<(
 }
 
 #[tauri::command]
+pub async fn report_mailbox(
+    app: AppHandle, window: WebviewWindow, identity: String, data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    locations::check(&window)?;
+    let loc=locations::current(&app)?;
+    if loc.identity()!=identity || loc.prefs.shared() || !loc.remote()?.is_service() ||
+        !matches!(data["action"].as_str(), Some("enable"|"disable"|"poll"|"finish")) {
+        return Err("请先连接 NAS 个人知识库".into());
+    }
+    loc.remote()?.reports(data).await
+}
+
+#[tauri::command]
 pub async fn service_analyze(
     app: AppHandle, window: WebviewWindow, identity: String, name: String, version: String, cross: bool,
 ) -> Result<bool,String> {

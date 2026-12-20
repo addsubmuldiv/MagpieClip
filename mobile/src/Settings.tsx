@@ -18,10 +18,10 @@ import {
   SunMoon,
   HardDrive,
 } from "lucide-react";
-import logo from "../../design/app-icon-magpie.svg";
+import logo from "../../src-tauri/icons/128x128@2x.png";
 import "./settings.css";
 
-const key = "magpie.mobile.preferences.v1";
+import { preferencesKey as key } from "./captureAI";
 const themes = [
   { id: "system", name: "跟随系统", Icon: SunMoon },
   { id: "light", name: "浅色", Icon: Sun },
@@ -30,16 +30,18 @@ const themes = [
 type Preferences = {
   theme: (typeof themes)[number]["id"];
   preview: boolean;
+  autoIndex: boolean;
   smart: boolean;
   online: boolean;
 };
 
 export function loadPreferences(): Preferences {
-  const defaults: Preferences = { theme: "system", preview: true, smart: true, online: true };
+  const defaults: Preferences = { theme: "system", autoIndex: false, preview: true, smart: true, online: true };
   try {
     const saved = JSON.parse(localStorage.getItem(key) || "{}");
     return {
       theme: themes.find((t) => t.id === saved.theme)?.id ?? defaults.theme,
+      autoIndex: saved.autoIndex === true,
       preview: saved.preview !== false,
       smart: saved.smart !== false,
       online: saved.online !== false,
@@ -63,15 +65,25 @@ export function useAppearance(theme: Preferences["theme"]) {
 }
 
 const inboxOptions = [
-  { id: "preview", label: "收件箱预览", hint: "关闭后只显示记录类型、时间和标记。", Icon: Eye },
+  { id: "autoIndex", label: "自动生成标题和标签", hint: "保存后只补全空白项。默认在本机处理，可在 AI 设置中另行允许在线补全。", Icon: Sparkles },
+  { id: "preview", label: "列表内容预览", hint: "关闭后只显示记录类型、时间和标记。", Icon: Eye },
   { id: "smart", label: "默认智能搜索", hint: "在本机查找关键词和意思相近的摘录。", Icon: Search },
 ] as const;
 const onlineOption = {
   id: "online",
-  label: "显示在线问答入口",
-  hint: "在线回答前需预览并确认发送内容。",
+  label: "使用在线 AI",
+  hint: "使用在线模型时会发送相关正文、图片或问题。关闭后只在本机处理。",
   Icon: Globe,
 } as const;
+
+const deviceStatus: Record<string, string> = {
+  available: "可用",
+  deviceNotEligible: "系统未允许此设备向 App 提供模型，可能与机型或地区有关。",
+  appleIntelligenceNotEnabled: "请在系统设置的「Apple 智能与 Siri」中开启 Apple 智能。",
+  modelNotReady: "模型正在准备中。请连接无线网络和电源，稍后再试。",
+  unsupportedOS: "需要 iOS 26 或更新版本。",
+  unknown: "暂时无法确认模型状态，请稍后重试。",
+};
 
 function bytesLabel(bytes: number) {
   const power = Math.min(3, Math.floor(Math.log(Math.max(1, bytes)) / Math.log(1024)));
@@ -100,13 +112,25 @@ export function Settings({
 }) {
   const [usage, setUsage] = useState<Usage | null>();
   const [sync, setSync] = useState(openSync);
-  const [model, setModel] = useState<boolean>();
+  const [model, setModel] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    invoke<boolean>("model_available")
-      .then(setModel)
-      .catch(() => setModel(false));
+    let active = true;
+    const check = () => {
+      if (document.hidden) return;
+      void invoke<string>("model_status").then(result => {
+        if (active) setModel(result);
+      }).catch(() => { if (active) setModel("unknown"); });
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
   }, []);
   useEffect(() => {
     if (busy) return;
@@ -161,7 +185,7 @@ export function Settings({
       <header>
         <button onClick={syncPage.dismiss}>
           <ChevronLeft size={23} />
-          {openSync ? "收件箱" : "设置"}
+          {openSync ? "知识库" : "设置"}
         </button>
         <h1>NAS 同步</h1>
       </header>
@@ -173,9 +197,9 @@ export function Settings({
     <>
       <main ref={settingsPage.page} className="settings overlay" aria-label="设置" aria-hidden={sync}>
         <header>
-          <button onClick={settingsPage.dismiss} aria-label="返回收件箱">
+          <button onClick={settingsPage.dismiss} aria-label="返回知识库">
             <ChevronLeft size={23} />
-            收件箱
+            知识库
           </button>
           <h1>设置</h1>
         </header>
@@ -236,9 +260,9 @@ export function Settings({
           ))}
         </div>
 
-        <h2>收件箱与查找</h2>
+        <h2>浏览与查找</h2>
         <div className="settings-group">{inboxOptions.map(preference)}</div>
-        <h2>知识库问答</h2>
+        <h2>AI 与知识库问答</h2>
         <div className="settings-group">
           {preference(onlineOption)}
           <button
@@ -253,13 +277,16 @@ export function Settings({
             <Sparkles size={20} />
             <span>
               <b>AI 设置</b>
-              <small>在手机上配置模型，或从电脑扫码导入。</small>
+              <small>选择轻量备用模型、按功能分配模型或扫码导入。</small>
             </span>
             <ChevronRight size={18} />
           </button>
           <div className="setting-line capability">
-            <span>设备端 AI</span>
-            <small>{model === undefined ? "检查中" : model ? "可用" : "不可用，仍可离线查原文"}</small>
+            <Smartphone size={20} />
+            <span>
+              <b>设备端 AI · {model === undefined ? "检查中" : model === "available" ? "可用" : "不可用"}</b>
+              {model && model !== "available" && <small>{deviceStatus[model] ?? deviceStatus.unknown}</small>}
+            </span>
           </div>
         </div>
         <small className="settings-version">

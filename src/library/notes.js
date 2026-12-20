@@ -64,7 +64,7 @@ export function parse(row) {
 export function patchNote(note, changes) {
   const {bom, nl, header, rest, sections, body, suffix,managed} = parts(note.raw);
   let head = header;
-  for (const field of ["title", "source", "summary", "summaryPosition", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument"]) {
+  for (const field of ["title", "source", "summary", "summaryPosition", "tags", "folder", "favorite", "pinned", "later", "read", "magpieDocument", "magpieOriginal", "images"]) {
     if (!(field in changes) || JSON.stringify(changes[field]) === JSON.stringify(note[field])) continue;
     if (!head && /^---\r?\n/.test(rest)) throw Error("属性区未闭合，请先检查原文。");
     if (!head) head = "---" + nl + "---" + nl;
@@ -87,10 +87,21 @@ export function patchNote(note, changes) {
     if (/^## 摘录\s*$/m.test(changes.thought)) throw Error("想法中不能单独使用“## 摘录”作为标题。");
     prefix = (sections?.[1] || "") + (changes.thought ? "## 我的想法" + nl + nl + format(changes.thought) + nl + nl : "") + "## 摘录" + nl + nl;
   }
+  // 只移除当前记录里不再使用的图片链接，保留录音、历史文件和其他记录共用的图片。
+  let tail=suffix;
+  if(changes.retainedImages){
+    const keep=new Set(changes.retainedImages);
+    let index=0;
+    if(note.images[0]?.startsWith("data:")){
+      if(!keep.has(index++))head=head.replace(/^image: "data:image\/[^\r\n]*\r?\n/m,"");
+    }
+    tail=tail.replace(/^!\[MagpieClip\]\((?:\.\.\/)*attachments\/[0-9a-f]{64}\.(?:png|jpg)\)(?:\r?\n|$)/gm,
+      line=>keep.has(index++)?line:"");
+  }
   const content=bom+head+prefix+next;
   const marked=managed||"summary" in changes||"summaryPosition" in changes
     ?withSummary(content,changes.summary??note.summary,changes.summaryPosition??note.summaryPosition):content;
-  return marked+(next && (suffix.startsWith("!") || suffix.startsWith("[原始录音](")) ? nl + nl : "")+suffix;
+  return marked+(next && (tail.startsWith("!") || tail.startsWith("[原始录音](")) ? nl + nl : "")+tail;
 }
 
 // 仅折叠两个位置中路径和版本均一致的副本。文件夹视图仍可访问每一份文件。

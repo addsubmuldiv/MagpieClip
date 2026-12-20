@@ -6,8 +6,13 @@ export function splitTags(raw) {
   return [...new Set(raw.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "").trim()).filter(Boolean))];
 }
 
+export function clipTitle(data,hasAudio=false) {
+  return data.title.trim() || data.body.replace(/!\[图片[1-8]\](?![[(])/g,"").trim().split(/\r?\n/)[0].replace(/^#{1,6}\s+/,"").slice(0, 80) || (hasAudio || data.recordings?.length?"语音记录":"图片摘录");
+}
+
 export function formatNote(data) {
-  return renderNote(data, new Date().toISOString(), []);
+  const body=data.body.trim() ? data.body : /^https?:\/\/\S+$/i.test(data.source.trim()) ? data.source.trim() : data.body;
+  return renderNote({...data,body}, new Date().toISOString(), []);
 }
 
 // 手机可能隔天才导入，附件已在本机按摘要落盘。只允许同一库根目录下的托管附件。
@@ -18,18 +23,19 @@ export function formatMobileNote({capture, files}) {
   const audio = capture.audio ?? [];
   if(!Array.isArray(audio)||audio.length>8||audio.some(name=>!audioType(name)))throw Error("录音尚未保存完整");
   const body = capture.body.trim() ? capture.body : capture.source.trim();
-  return renderNote({...capture, body, app:"iPhone", tags:"", magpieId:capture.id},
+  return renderNote({...capture, body, app:"iPhone", tags:capture.tags ?? "", magpieId:capture.id},
     new Date(capture.created).toISOString(), files, audio);
 }
 
 function renderNote(data, created, files, audio=[]) {
-  if (!data.body.trim() && !data.image && !data.images?.length && !files.length && !audio.length) throw new Error("请填写摘录内容");
+  if (!data.body.trim() && !data.image && !data.images?.length && !data.recordings?.length && !files.length && !audio.length) throw new Error("请填写摘录内容");
   const meta = {
     magpieId:data.magpieId,
     magpieOriginal:data.magpieOriginal,
-    title: data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0, 80) || (audio.length?"语音记录":"图片摘录"),
+    title: clipTitle(data,audio.length>0),
     summary: data.summary?.trim() || undefined,
     summaryPosition: data.summary?.trim() ? data.summaryPosition || "top" : undefined,
+    magpieAudio:data.recordings?.length ? data.recordings : undefined,
     image: data.images?.length ? undefined : data.image || undefined,
     images: data.images?.length ? data.images : undefined,
     magpieDocument: data.image || data.images?.length ? data.magpieDocument : undefined,
@@ -59,8 +65,9 @@ export function selectTemplate(templates, source) {
 export function applyTemplate(t, data) {
   if (!t) return data;
   if (!t.pattern.includes("{{正文}}")) throw Error("模板中需要保留 {{正文}}");
-  if (!data.body.trim() && !data.image && !data.images?.length) throw Error("请填写摘录内容");
-  const title = data.title.trim() || data.body.trim().split(/\r?\n/)[0].slice(0,80) || "图片摘录";
+  if (!data.body.trim() && /^https?:\/\/\S+$/i.test(data.source.trim())) data={...data,body:data.source.trim()};
+  if (!data.body.trim() && !data.image && !data.images?.length && !data.recordings?.length) throw Error("请填写摘录内容");
+  const title = clipTitle(data);
   const fields = {
     正文: data.body, 标题: title, 来源: data.source.trim(), 日期: new Date().toLocaleDateString("zh-CN"),
   };

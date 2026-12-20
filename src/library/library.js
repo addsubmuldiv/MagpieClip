@@ -1,3 +1,6 @@
+import {mediaTools} from "../desktop/mediaTools";
+import {richEditor} from "../shared/richEditor";
+import {readPhoto} from "../shared/photo";
 import {preferences} from "../desktop/storage.js";
 import {resolveEdit} from "../core/draft-library.js";
 import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
@@ -11,11 +14,12 @@ import {mountSearch} from "./search.js";
 import {createClient} from "../semantic/client.js";
 import {openTransport} from "../semantic/transport.js";
 import "./search.css";
-import {marked} from "./vendor/marked.js";
+import {richText} from "../shared/richText.js";
 const $=id=>document.getElementById(id);
 import {desktop} from "../desktop/library.js";
 
 import {mountResearch} from "./research.js";
+import {desktopReports} from "./deep.js";
 import {desktopJobs} from "./feed-jobs.js";
 import {mountFeed} from "./feed.js";
 import {mountDrafts} from "./drafts.js";
@@ -69,6 +73,7 @@ async function post(cmd,data={}){
     }
     finish(result);
     if(changed&&!target)research.start();
+    reports.resume();
   }catch(error){
     if(data.canApply){sync.failure(error);return;}
     loading=false;
@@ -114,36 +119,35 @@ function link(raw){
   try{const u=new URL(raw);if(["http:","https:"].includes(u.protocol)&&!u.username&&!u.password)return u.href;}catch{}
   return "";
 }
-// 不挂载来自文件的 HTML，不自动请求远程图片。只复制可阅读的元素和网页链接。
 function markdown(parent,raw,follow){
-  const tmp=document.createElement("template");
-  try {tmp.innerHTML=marked.parse(raw,{breaks:true});}catch{parent.append(el("pre",raw));return;}
-  const allowed=new Set("p h1 h2 h3 h4 h5 h6 br hr em i strong b code pre ul ol li del blockquote table thead tbody tr td th a s sup sub".split(" "));
-  function copy(node,target){
-    if(node.nodeType===3){
-      if(target.closest("code,pre,a")){target.append(node.data);return;}
-      let at=0;
-      for(const match of node.data.matchAll(/==([^=\n]+)==/g)){
-        target.append(node.data.slice(at,match.index),el("mark",match[1],"emphasis"));
-        at=match.index+match[0].length;
-      }
-      target.append(node.data.slice(at));return;
-    }
-    const name=node.localName;
-    if(name==="img"){target.append(node.alt||"［图片］");return;}
-    if(!allowed.has(name)){if(node.nodeType===1 && !["script","style"].includes(name))target.append(node.textContent);return;}
-    const child=el(name);
-    if(name==="a"){
-      const href=node.getAttribute("href");
-      const handler=follow?.(href);
-      if(handler){child.href="#";child.onclick=e=>{e.preventDefault();handler();};}
-      const url=follow?null:link(href);
-      if(url){child.href=url;child.onclick=e=>{e.preventDefault();post("link",{url});};}
-    }
-    target.append(child);
-    for(const sub of node.childNodes)copy(sub,child);
+  richText(parent,raw,{follow,open:url=>post("link",{url})});
+}
+function renderBody(parent,n,body,thought=""){
+  const photo=(file,alt)=>{
+    const img=attachmentImage(n,file);
+    const zoom=button("",e=>{
+      e.preventDefault();e.stopPropagation();
+      if(img.naturalWidth)showImage(n,img.src);
+    },"zoom");
+    zoom.setAttribute("aria-label","放大"+alt);
+    zoom.append(img);
+    return zoom;
+  };
+  const used=new Set();
+  const options={files:n.images,photo,used,open:url=>post("link",{url})};
+  if(thought){
+    const aside=el("div",null,"thought");
+    aside.append(el("b","我的想法"));richText(aside,thought,options);parent.append(aside);
   }
-  for(const n of tmp.content.childNodes)copy(n,parent);
+  richText(parent,body,options);
+  const paragraph=parent.lastElementChild;
+  if(body.trim()===n.title.trim()&&paragraph?.matches("p")&&!paragraph.childElementCount&&
+     paragraph.textContent.trim()===n.title.trim())paragraph.remove();
+  const extra=n.images.flatMap((file,i)=>used.has(i)?[]:[photo(file,"图片"+(i+1))]);
+  if(extra.length){
+    const gallery=el("div",null,extra.length>1?"originals":"");
+    gallery.append(...extra);parent.append(gallery);
+  }
 }
 function highlight(root){
   if(!words.length)return;
@@ -277,13 +281,14 @@ function list(){
     row.classList.toggle("checked",tick.checked);
     const hit=similar.get(n);
     const preview=hit?.quote||[n.summary,n.body,n.thought].find(text=>text.trim()&&text.trim()!==n.title.trim());
-    const summary=(preview||"").replace(/\s+/g," ");
+    const summary=(preview||"").slice(0,2500).replace(/!\[图片[1-8]\](?![[(])|!\[[^\]]*\]\([^)]+\)/g," ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/^ *(?:~{3,}|\x60{3,}).*$|^(?:#{1,6}|>|[-*])\s+(?:\[[ xX]\] )?|^ *\|.*\| *$|(\*\*|~~|==|\x60+)/gm,"").replace(/\s+/g," ").trim();
     const index=!hit&&words.length?key(summary).indexOf(words[0]):-1;
     const start=Math.max(0,index-25);
     if(n.image&&$("layout").value==="cards"){
       card.append(attachmentImage(n,n.image,true));
     }
-    card.append(el("b",(n.later?"◷ ":"")+(n.read?"✓ ":"")+(n.pinned?"↑ ":"")+(n.favorite?"★ ":"")+n.title));
+    card.append(el("b",(n.later?"◷ ":"")+(n.pinned?"↑ ":"")+(n.favorite?"★ ":"")+n.title));
     if(summary)card.append(el("p",(start?"…":"")+summary.slice(start,start+155)));
     card.append(el("small",(n.replica?"本地 + NAS · ":n.name.startsWith("nas:")?"NAS · ":"本地 · ")+(isNaN(n.date)?"日期未知":n.date.toLocaleDateString("zh-CN"))+"  ·  "+(n.tags.map(t=>"#"+t).join(" ")||"未分类"),"ellipsis"));
     if(table){
@@ -386,7 +391,7 @@ function read(){
   if(!n.trash&&!sync.readOnly){
     title.title="双击编辑标题";title.ondblclick=()=>write(n,"title");
     const editLabel=n.audio?.length?(n.body.trim()?"校对转写":"补充转写"):"编辑";
-    const editButton=button(editLabel,()=>write(n,n.audio?.length?"body":"title")),favorite=button(n.favorite?"已收藏":"收藏",()=>toggle(n,"favorite"));
+    const editButton=button(editLabel,()=>write(n,"body")),favorite=button(n.favorite?"已收藏":"收藏",()=>toggle(n,"favorite"));
     editButton.prepend(icon("edit"));favorite.prepend(icon("favorites"));
     if(n.favorite)favorite.className="starred";
     toolbar.append(editButton,favorite);
@@ -405,9 +410,15 @@ function read(){
     playback.append(...recordingPlayers(n));
     root.append(playback);
   }
-  const summary=el("p",n.summary,"summary");
+  const summary=el("div",null,"summary");
+  if(n.summary)markdown(summary,n.summary);
   const showSummary=n.summary.trim()&&![n.title.trim(),n.body.trim()].includes(n.summary.trim());
   if(showSummary&&n.summaryPosition!=="bottom")root.append(summary);
+  if(n.magpieOriginal){
+    const original=el("details",null,"prior-text");
+    original.append(el("summary",n.audio?.length?"整理前的转写":"整理前的正文"),el("pre",n.magpieOriginal));
+    root.append(original);
+  }
   if(n.source){
     const url=link(n.source);
     const source=url?button("↗ "+n.source,()=>post("link",{url}),"link ellipsis"):el("small",n.source);
@@ -418,28 +429,16 @@ function read(){
   const editBtn=button(n.tags.length?"编辑标签":"＋ 添加标签",()=>edit(n));editBtn.id="edit";if(!n.trash&&!sync.readOnly)chips.append(editBtn);
   root.append(chips);
   const controls=el("div",null,"reading");
-  if(!n.trash&&!sync.readOnly)controls.append(button(n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")),button(n.read?"标为未读":"标为已读",()=>toggle(n,"read")));
+  if(!n.trash&&!sync.readOnly)controls.append(button(n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")));
   root.append(controls);
   const researchPanel=el("div",null,"researchPanel");
   if(!n.trash){root.append(researchPanel);showRelated(root,n);}
-  for(const file of n.images){
-    const img=attachmentImage(n,file);
-    const zoom=button("",()=>{if(img.naturalWidth)showImage(n,img.src);},"zoom");
-    zoom.append(img);root.append(zoom);
-  }
   root.append(content);
   if(showSummary&&n.summaryPosition==="bottom")root.append(summary);
   view.append(root);
   function render(){
     content.replaceChildren();
-    if(n.thought){
-      const aside=el("div",null,"thought");aside.append(el("b","我的想法"));markdown(aside,n.thought);content.append(aside);
-    }
-    markdown(content,n.body);
-    // 只有单段纯文本与标题完全相同时才省去副本，保留链接、强调、代码等原始排版。
-    const paragraph=content.lastElementChild;
-    if(n.body.trim()===n.title.trim()&&paragraph?.matches("p")&&!paragraph.childElementCount&&
-      paragraph.textContent.trim()===n.title.trim())paragraph.remove();
+    renderBody(content,n,n.body,n.thought);
     highlight(content);
   }
   if(!n.trash)research.attach(researchPanel,n);
@@ -789,7 +788,7 @@ function batchActions(rows){
   const common=[["导出 Markdown…",()=>run("export",rows)],[rows[0].trash?"彻底删除…":"移入回收站…",()=>removeNotes(rows),"danger"]];
   if(rows[0].trash)return [["恢复",()=>run("restore",rows)],...common];
   const actions=[];
-  for(const [field,yes,no] of [["read","标为已读","标为未读"],["later","加入稍后阅读","移出稍后阅读"],["favorite","收藏","取消收藏"]]){
+  for(const [field,yes,no] of [["later","加入稍后阅读","移出稍后阅读"],["favorite","收藏","取消收藏"]]){
     for(const value of [true,false]){
       const targets=rows.filter(n=>n[field]!==value);
       if(targets.length)actions.push([value?yes:no,()=>changeNotes(targets,()=>({[field]:value})).catch(e=>notify(String(e)))]);
@@ -820,9 +819,10 @@ function singleMenu(n,e,rows){
   const options=[
     ["编辑摘录",()=>write(n)],["AI 智能整理…",()=>organizeSelected(rows)],
     [n.pinned?"取消置顶":"置顶",()=>toggle(n,"pinned")],[n.favorite?"取消收藏":"收藏",()=>toggle(n,"favorite")],
-    [n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")],[n.read?"标为未读":"标为已读",()=>toggle(n,"read")],
+    [n.later?"移出稍后阅读":"稍后阅读",()=>toggle(n,"later")],
     ["历史版本",()=>sync.history(n)],["编辑标签",()=>edit(n)],["移动到…",()=>moveNotes(rows)],
     ["复制正文",()=>copy(n.body)],["复制 Markdown",()=>copy(n.raw)]];
+  if(n.magpieId&&n.body.trim())options.splice(2,0,["深度研究…",()=>reports.study(n.magpieId,n.body).catch(e=>notify(String(e)))]);
   if(link(n.source))options.push(["打开原文",()=>post("link",{url:link(n.source)})]);
   if(n.source)options.push(["复制来源",()=>copy(n.source)]);
   popup(e,[...options,...batchActions(rows).slice(-2)]);
@@ -834,8 +834,7 @@ function write(n,focus="title",ai=false,entry=null){
   const originalIdentity=identity;
   const d=$("write"),form=d.querySelector("form"),fields=["title","source","summary","tags","thought","body"];
   for(const name of fields)$(name+"Input").value=name==="tags"?n.tags.join("，"):n[name];
-  $("bodyInput").required=!n.image&&!n.audio?.length;
-  $("bodyLabelText").textContent=n.audio?.length?"转写文字 · 可边听边改":"正文 · Markdown";
+  $("bodyLabelText").textContent=n.audio?.length?"转写文字 · 可边听边改":"正文";
   // 复用阅读页的播放器，进入校对时保留进度，也避免再次从 NAS 读取整段录音。
   const recordings=$("writeRecordings"),reader=$("readerRecordings");
   const reuse=n.audio?.length&&reader?.dataset.name===n.name&&reader.dataset.version===(n.version||"");
@@ -843,28 +842,67 @@ function write(n,focus="title",ai=false,entry=null){
   document.querySelectorAll("audio").forEach(player=>player.pause());
   recordings.replaceChildren(...(reuse?reader.children:recordingPlayers(n)));
   d.onclose=()=>{
+    editor.destroy();
     recordings.querySelectorAll("audio").forEach(player=>player.pause());
     if(reuse&&reader.isConnected)reader.replaceChildren(...recordings.children);
     else recordings.replaceChildren();
   };
+  const files=[...n.images];
+  const retained=()=>n.images.map((_,i)=>i).filter(i=>files.includes(n.images[i]));
+  const added=()=>files.filter(file=>!n.images.includes(file));
+  let original=n.magpieOriginal||"";
   let summaryPosition=n.summaryPosition;
-  const values=()=>({...Object.fromEntries(fields.map(name=>[name,$(name+"Input").value])),summaryPosition});
+  const values=()=>({
+    ...Object.fromEntries(fields.map(name=>[name,$(name+"Input").value])),
+    summaryPosition,magpieOriginal:original,originalCount:String(retained().length),
+    retainedPhotos:JSON.stringify(retained()),addedPhotos:JSON.stringify(added())
+  });
   const before=values(),initial=JSON.stringify(before),dir=directory();
   if(entry?.values.summaryPosition)summaryPosition=entry.values.summaryPosition;
   if(entry)for(const name of fields)$(name+"Input").value=entry.values[name]??before[name];
+  if(entry?.values.magpieOriginal)original=entry.values.magpieOriginal;
+  if(entry?.values.addedPhotos){
+    try{
+      const kept=JSON.parse(entry.values.retainedPhotos??before.retainedPhotos);
+      const recovered=JSON.parse(entry.values.addedPhotos);
+      if(!Array.isArray(kept)||kept.some((i,j)=>!Number.isInteger(i)||!n.images[i]||(j&&i<=kept[j-1]))||
+        !Array.isArray(recovered)||recovered.length+kept.length>8||
+        recovered.some(src=>typeof src!=="string"||!/^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/]+=*$/.test(src)))throw Error();
+      files.splice(0,files.length,...kept.map(i=>n.images[i]),...recovered);
+    }catch{return notify("草稿图片损坏，已保留原草稿。");}
+  }
   drafts.edit({...n,identity},values,entry?.id);
-  const preview=$("preview");
-  preview.hidden=true;$("bodyLabel").hidden=false;$("previewToggle").textContent="预览 Markdown";
-  $("previewToggle").onclick=()=>{
-    if(preview.hidden&&!n.image&&!n.audio?.length&&!$("bodyInput").value.trim())return $("bodyInput").focus();
-    preview.hidden=!preview.hidden;$("bodyLabel").hidden=!preview.hidden;
-    $("previewToggle").textContent=preview.hidden?"预览 Markdown":"继续编辑";
-    preview.replaceChildren();
-    if(!preview.hidden)markdown(preview,$("bodyInput").value);
-  };
-  $("writeError").textContent="";
+  const body=$("bodyInput"),fileInput=$("morePictures");
+  const report=message=>{$("writeError").textContent=message;};
+  async function addPictures(inputs){
+    if(!inputs.length||form.inert)return;
+    if(files.length+inputs.length>8)return report("每条最多 8 张图片。");
+    report("");
+    form.inert=$("writeSave").disabled=true;
+    const batch=[];
+    try{
+      for(const input of inputs)batch.push(await readPhoto(input));
+    }catch(error){report(error.message);return;}
+    finally{form.inert=$("writeSave").disabled=false;}
+    editor.insert(batch);
+  }
+  const editor=richEditor($("noteEditor"),body,{
+    files,image:file=>attachmentImage(n,file),attach:addPictures,error:report
+  });
+  $("addPicture").onclick=()=>fileInput.click();
+  fileInput.onchange=()=>{void addPictures([...fileInput.files]);fileInput.value="";};
+  report("");
   $("keepEdit").disabled=false;
-  $("organize").onclick=()=>organize(values(),position=>{if(position)summaryPosition=position;drafts.changed();});
+  const refreshEditor=()=>{editor.sync();drafts.changed();};
+  $("mediaTools").onclick=()=>mediaTools(values(),files.length,async i=>{
+    const file=files[i];
+    return file.startsWith("data:")?file:desktop.readAttachment(n.name,file);
+  },next=>{
+    original=next.magpieOriginal||original;
+    for(const name of ["title","summary","body","tags"])$(name+"Input").value=next[name];
+    refreshEditor();
+  },n.audio?.length?"voice":"index");
+  $("organize").onclick=()=>organize(values(),position=>{if(position)summaryPosition=position;refreshEditor();});
   const close=async keep=>{
     if($("writeSave").disabled)return;
     form.inert=$("writeSave").disabled=$("keepEdit").disabled=true;
@@ -889,13 +927,16 @@ function write(n,focus="title",ai=false,entry=null){
     e.preventDefault();
     if($("writeSave").disabled)return;
     const data=values();
-    if(!data.title.trim()||(!data.body.trim()&&!n.image&&!n.audio?.length)){$("writeError").textContent="请填写标题和正文。";return;}
+    if(!data.title.trim()||(!data.body.trim()&&!files.length&&!n.audio?.length)){$("writeError").textContent="请填写标题和正文。";return;}
     form.inert=$("writeSave").disabled=$("writeBack").disabled=$("organize").disabled=true;
     try{
       if(directory()!==dir||identity!==originalIdentity||sync.readOnly)throw Error("存储位置已变化，请先复制修改后的内容。");
       const changed=Object.fromEntries(Object.entries(data).filter(([k,v])=>v!==before[k]));
       if("tags" in changed)changed.tags=split(changed.tags);
-      if(Object.keys(changed).length)await changeNotes([n],()=>changed);
+      if(added().length||retained().length!==n.images.length){
+        const raw=patchNote(n,{...changed,...(added().length?{images:added()}:{}),retainedImages:retained()});
+        await manageNotes("edit",[{...item(n),raw}]);
+      }else if(Object.keys(changed).length)await changeNotes([n],()=>changed);
       await drafts.clear();
       d.close();
     }catch(e){$("writeError").textContent=String(e);}
@@ -903,15 +944,13 @@ function write(n,focus="title",ai=false,entry=null){
   };
   d.onkeydown=e=>{
     if(!e.isComposing&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="s"){
-      e.preventDefault();if(!$("command").open&&!$("suggestion").open)form.requestSubmit();
+      e.preventDefault();if(!$("command").open&&!$("suggestion").open&&!document.querySelector(".media-tools[open]"))form.requestSubmit();
     }
   };
   d.showModal();
   const input=$(focus+"Input");
-  if(focus==="body"&&n.audio?.length){
-    input.focus();
-    input.setSelectionRange(0,0);
-  }else input.select();
+  if(focus==="body")editor.focus();
+  else input.select();
   if(ai)$("organize").click();
 }
 function resumeEdit(entry){
@@ -931,6 +970,7 @@ const research=mountResearch({semantic,storage:desktop.research,notify,markdown,
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();
 }});
+const reports=desktopReports({library,semantic,research,reload:()=>requestRefresh(),open:n=>{selected=n.name;reset();}});
 const feed=mountFeed({createJobs:desktopJobs(storage.manage),research,notify,directory,reload:()=>post("load"),openSettings});
 const drafts=mountDrafts({notify,resume:resumeEdit,page:research.page});
 const tagsPage=research.page($("manage"),"管理标签");

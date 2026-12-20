@@ -1,2 +1,3 @@
 extern "C" void start_app();
-int main() { start_app(); return 0; }
+extern "C" void magpie_reports_setup();
+int main() { magpie_reports_setup(); start_app(); return 0; }

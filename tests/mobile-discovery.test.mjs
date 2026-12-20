@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { find, initial, gather, promptFor, snippet, normalizeFilters, searchLabel } from "../mobile/src/discovery.js";
+import { find, initial, gather, promptFor, snippet, normalizeFilters, normalizeSavedSearches, searchLabel } from "../mobile/src/discovery.js";
 import { parse, patchNote } from "../src/library/notes.js";
 import { buildIndex } from "../src/core/search.js";
 import { formatMobileNote } from "../src/core/clip-format.js";
@@ -41,15 +41,22 @@ test("桌面兼容的标记、标签和组合筛选，不丢失图片", () => {
   });
   assert.deepEqual(edited.images, coast.images);
   const idx = buildIndex([garden, edited]);
-  for (const kind of ["favorite", "later", "image", "link", "read", "thought"]) {
+  for (const kind of ["favorite", "later", "image", "link", "thought"]) {
     assert.deepEqual(
       find(idx, { ...initial, kind, days: 1, site: "example.com", tag: "旅行", text: "海边 -夜间" }).visible,
       [edited],
     );
   }
-  assert.deepEqual(find(idx, { ...initial, kind: "unread" }).visible, [garden]);
+  assert.deepEqual(find(idx, { ...initial, kind: "unread" }).visible, find(idx, initial).visible);
   assert.deepEqual(find(idx, { ...initial, text: "批注" }).visible, [edited]);
   assert.match(snippet(edited, ["海边"]), /海边/);
+});
+test("旧常用搜索移除阅读条件，保留关键词和稍后读，去掉空项和重复项", () => {
+  assert.deepEqual(normalizeSavedSearches([
+    { kind: "unread" }, { reading: "read" }, { text: null },
+    { reading: "read", later: true }, { kind: "later" },
+    { reading: "unread", text: "旅行" }, { text: "旅行" },
+  ]), [{ ...initial, later: true }, { ...initial, text: "旅行" }]);
 });
 test("常用搜索兼容旧标记，资料类型与标记组合时只保留同时命中的条目", () => {
   const recording = { ...coast, favorite: true, audio: ["clip.m4a"] };
@@ -59,7 +66,8 @@ test("常用搜索兼容旧标记，资料类型与标记组合时只保留同�
   const saved = normalizeFilters({ kind: "favorite", smart: false });
   assert.equal(saved.kind, "");
   assert.equal(saved.favorite, true);
-  assert.equal(normalizeFilters({ kind: "unread" }).reading, "unread");
+  assert.deepEqual(normalizeFilters({ kind: "unread" }), initial);
+  assert.deepEqual(normalizeFilters({ reading: "read", later: true }), { ...initial, later: true });
   assert.equal(normalizeFilters({ kind: "related" }).relation, "related");
   assert.equal(saved.smart, false);
   assert.equal(find(index, saved).visible.length, 2);
@@ -67,7 +75,7 @@ test("常用搜索兼容旧标记，资料类型与标记组合时只保留同�
   assert.equal(searchLabel(combined), "录音 · 收藏");
   assert.deepEqual(find(index, combined).visible, [recording]);
   assert.deepEqual(find(index, { ...combined, reading: "unread", thought: true }).visible, [recording]);
-  assert.deepEqual(find(index, { ...combined, reading: "read" }).visible, []);
+  assert.deepEqual(find(index, { ...combined, reading: "read" }).visible, [recording]);
   assert.deepEqual(find(index, { ...combined, later: true }).visible, []);
   assert.deepEqual(find(index, { ...combined, text: "植物园" }).visible, []);
 });

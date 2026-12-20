@@ -41,6 +41,7 @@ pub mod discovery;
 pub mod service;
 pub mod drafts;
 pub mod library;
+pub mod voice;
 mod local;
 pub mod locations;
 
@@ -119,6 +120,8 @@ fn launch(
             },
         );
         let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("clip.html".into()))
+            // 让正文编辑器按落点接收图片，尤其是 Windows 的 HTML5 拖放。
+            .disable_drag_drop_handler()
             .title(format!("MagpieClip · 快捷摘录 {id}"))
             .inner_size(550., 700.)
             .min_inner_size(360., 420.)

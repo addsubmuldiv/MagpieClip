@@ -133,7 +133,7 @@
   border-radius: 50%;
 }
 .setting-line[aria-checked="true"] .setting-switch {
-  background: #434cdd;
+  background: var(--control);
 }
 .setting-line[aria-checked="true"] .setting-switch::before {
   transform: translateX(19px);

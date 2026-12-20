@@ -5,4 +5,4 @@
 .draftConfirm>div{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
 .draftConfirm button{font-size:13px;padding:7px 9px}
 .draftConfirm .giveUp{margin-right:auto;color:var(--danger,light-dark(#be2832,#ff9187))}
-.draftConfirm :is(.keep,.save){background:var(--accent);color:white}
+.draftConfirm :is(.keep,.save){background: var(--action); color: var(--on-action)}

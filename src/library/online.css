@@ -8,7 +8,7 @@
 .onlineStudy select{max-width:55%;padding:6px;color:inherit;background:var(--side);border-radius:7px;border:1px solid var(--line)}
 .onlineStudy input[type=checkbox]{width:auto;accent-color:var(--accent);margin-right:5px}
 .onlineStudy input[type=number]{width:85px}
-.onlineStudy .primary{background:var(--accent);color:var(--on-accent)}
+.onlineStudy .primary{background:var(--action);color:var(--on-action)}
 .onlineStudy .link,.onlineItem .link{color:var(--accent);padding-left:0}
 .onlineItem{padding:10px 0;border-top:1px solid var(--line)}
 .onlineSubscribe{margin:10px 0;background:var(--side);padding:10px;border-radius:9px}

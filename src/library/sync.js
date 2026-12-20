@@ -8,7 +8,7 @@ const rawText=n=>n.raw.replace(/^image: "data:image[^\n]+/m,"[图片]");
 const fields=[
   ["正文",n=>n.body],["我的想法",n=>n.thought],["标签",n=>n.tags.join("、")],
   ["标题",n=>n.title],["摘要",n=>n.summary],["来源",n=>n.source],
-  ["阅读状态",n=>[n.read?"已读":"未读",n.later&&"稍后阅读",n.pinned&&"置顶",n.favorite&&"收藏"].filter(Boolean).join("、")]
+  ["标记",n=>[n.later&&"稍后阅读",n.pinned&&"置顶",n.favorite&&"收藏"].filter(Boolean).join("、")]
 ];
 
 // 只截取首尾一致区间之间的变化。大段文字不建立二次方大小的比较表，完整原文可另行展开。

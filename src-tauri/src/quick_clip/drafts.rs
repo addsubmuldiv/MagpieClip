@@ -55,7 +55,7 @@ pub fn begin_install(app: &AppHandle) -> Result<std::sync::RwLockWriteGuard<'sta
     }
     Ok(guard)
 }
-const LIMIT: u64 = 40 * 1024 * 1024;
+const LIMIT: u64 = 56 * 1024 * 1024;
 
 pub(super) fn forget(label: &str) {
     let mut windows = WINDOWS.lock().unwrap();
@@ -432,7 +432,7 @@ pub async fn draft_export(window: WebviewWindow, content: String) -> Result<bool
         .create_new(true)
         .open(file.path())
         .map_err(|_| "无法创建文件，请改用新文件名。")?;
-    out.write_all(content.as_bytes())
+    out.write_all(super::library::attachments::portable(&content).as_bytes())
         .and_then(|_| out.sync_all())
         .map_err(|_| "未能完整写入，请检查工作目录。")?;
     Ok(true)

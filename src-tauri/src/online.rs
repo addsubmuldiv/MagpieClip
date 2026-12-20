@@ -1,4 +1,4 @@
-//! 联网研究只接受来源枚举和用户确认的检索词。固定 HTTPS 地址，禁止跳转，
+//! 联网研究只接受来源枚举和授权范围内的检索词。固定 HTTPS 地址，禁止跳转，
 //! 不带知识库、模型或 NAS 凭据。历史检索词不得通过错误消息或日志泄露。
 use futures_util::future::{AbortHandle, Abortable};
 use serde_json::Value;
@@ -12,21 +12,7 @@ use tauri::WebviewWindow;
 static PENDING: LazyLock<Mutex<HashMap<String, AbortHandle>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn query_url(source: &str, term: &str) -> Result<reqwest::Url, String> {
-    let term = term.trim();
-    if term.chars().count() > 160 || term.is_empty() || term.chars().any(char::is_control) {
-        return Err("请填写不超过 160 字的单行检索词。".into());
-    }
-    let (url,key)=match source {
-        "paper"=>("https://api.crossref.org/works?rows=8&select=DOI,title,author,published,abstract,type,relation","query.bibliographic"),
-        "code"=>("https://api.github.com/search/repositories?per_page=8","q"),
-        "web"=>("https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=8","query"),
-        _=>return Err("请选择支持的检索来源。".into()),
-    };
-    let mut endpoint = reqwest::Url::parse(url).map_err(|_| "检索来源不可用")?;
-    endpoint.query_pairs_mut().append_pair(key, term);
-    Ok(endpoint)
-}
+use crate::public_search::{query_url, recent_url};
 
 async fn fetch(endpoint: reqwest::Url) -> Result<Value, String> {
     let mut response = reqwest::Client::builder()
@@ -66,6 +52,7 @@ pub async fn search_work(
     request: String,
     source: String,
     query: String,
+    recent: Option<bool>,
 ) -> Result<Value, String> {
     if window.label() != "library"
         || request.len() != 32
@@ -73,7 +60,7 @@ pub async fn search_work(
     {
         return Err("请从知识库发起检索。".into());
     }
-    let endpoint = query_url(&source, &query)?;
+    let endpoint = if recent == Some(true) { recent_url(&source, &query)? } else { query_url(&source, &query)? };
     let (handle, reg) = AbortHandle::new_pair();
     {
         let mut active = PENDING.lock().unwrap();

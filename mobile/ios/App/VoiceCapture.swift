@@ -94,6 +94,7 @@ private final class Dictation: ObservableObject {
     @Published var listening = false
     @Published var running = false
     @Published var ready = false
+    @Published var waitingForInput = false
     @Published var quiet = false
     @Published var seconds = 0
     @Published var levels = Array(repeating: Float.zero, count: 44)
@@ -105,6 +106,21 @@ private final class Dictation: ObservableObject {
     private var task: SFSpeechRecognitionTask?
     private var timer: Task<Void, Never>?
     private var silentInput = false
+    private var recordingURL: URL?
+    private var deadline: Task<Void, Never>?
+    private var speechProblem = "本机暂时无法转写普通话"
+    private var recordingStatus: String {
+        task != nil ? "正在录音并转写普通话" : "正在录音，" + speechProblem
+    }
+
+    var audioURL: URL? { ready ? recordingURL : nil }
+    private var inputAdvice: String {
+        if AVAudioApplication.shared.isInputMuted { return "麦克风已静音，请先解除静音。" }
+        if presentationRoot()?.traitCollection.sceneCaptureState == .active {
+            return "没收到声音。如果 Mac 正在显示手机画面，请关闭 Device Hub 或镜像，再对着手机说话。"
+        }
+        return "没收到声音，请对着手机说话，并检查麦克风是否被遮挡。"
+    }
     private var ext = "m4a"
     private let maxBytes = 32 * 1024 * 1024
 
@@ -117,6 +133,7 @@ private final class Dictation: ObservableObject {
         guard !running, !ready else { return }
         running = true
         silentInput = false
+        waitingForInput = false
         quiet = false
         text = ""
         levels = Array(repeating: 0, count: levels.count)
@@ -128,6 +145,7 @@ private final class Dictation: ObservableObject {
             return end("请选择 M4A、MP3、WAV、AAC、FLAC、CAF 或 AIFF 录音。")
         }
         let url = folder.appendingPathComponent("voice." + ext)
+        recordingURL = url
         if let original = file {
             let access = original.startAccessingSecurityScopedResource()
             defer { if access { original.stopAccessingSecurityScopedResource() } }
@@ -148,18 +166,22 @@ private final class Dictation: ObservableObject {
             guard allowed else { return end("请在系统设置中允许使用麦克风。") }
         }
 
+        speechProblem = "本机暂时无法转写普通话"
         var speech = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
         if speech?.supportsOnDeviceRecognition == true && speech?.isAvailable == true {
             let permission = await withCheckedContinuation { c in
                 SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
             }
             guard current == generation else { return }
-            if permission != .authorized { speech = nil }
+            if permission != .authorized {
+                speech = nil
+                speechProblem = "请在系统设置中允许语音识别"
+            }
         } else { speech = nil }
         recognizer = speech
         let request: SFSpeechRecognitionRequest?
         if file != nil {
-            guard speech != nil else { return end("本机暂时无法转写，可直接加入原录音。") }
+            guard speech != nil else { return end(speechProblem + "，可直接加入原音。") }
             request = SFSpeechURLRecognitionRequest(url: url)
             status = "正在转写录音…"
         } else {
@@ -194,19 +216,22 @@ private final class Dictation: ObservableObject {
                 sink = writer
                 try mic.start()
                 listening = true
-                status = speech == nil ? "正在录音，本机暂时无法转写" : "正在录音并转写普通话"
+                status = speech == nil ? recordingStatus : "正在录音并转写普通话"
                 timer = Task { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(120))
                         guard !Task.isCancelled, let self, self.generation == current else { return }
                         let reading = writer.meter()
                         self.levels = Array(self.levels.dropFirst()) + [reading.level]
+                        // 权限和采样时钟正常时，远程显示仍可能暂时送来全零。
+                        // 保持采集，恢复输入后继续同一段录音。轻声也算有效输入。
+                        let waiting = reading.seconds >= 2 && reading.silent
+                        if waiting != self.waitingForInput {
+                            self.waitingForInput = waiting
+                            self.status = waiting ? self.inputAdvice : self.recordingStatus
+                        }
                         guard self.seconds != reading.seconds else { continue }
                         self.seconds = reading.seconds
-                        if reading.seconds >= 2 && reading.silent {
-                            self.end("没有收到麦克风声音，请检查麦克风后重试。")
-                            return
-                        }
                         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                         if size >= self.maxBytes - 512 * 1024 || self.seconds >= 3600 {
                             self.end("本段已达上限，加入草稿后可继续录下一段。")
@@ -219,24 +244,65 @@ private final class Dictation: ObservableObject {
             }
         }
         guard let speech, let request else { return }
+        recognize(speech, request: request, live: file == nil)
+    }
+
+    // 实时识别提前结束或漏掉整段时，只拿已关闭的原音补转一次。
+    // 重试保留旧文字，直到新结果完整返回。旧请求的回调不能覆盖下一次转写。
+    private func recognize(_ speech: SFSpeechRecognizer, request: SFSpeechRecognitionRequest, live: Bool) {
+        let current = generation
+        let keepText = !text.isEmpty
         request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
+        request.shouldReportPartialResults = !keepText
         request.addsPunctuation = true
         task = speech.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self, self.generation == current else { return }
-                if let result { self.text = result.bestTranscription.formattedString }
-                if result?.isFinal == true || error != nil {
-                    if self.listening {
-                        self.sink?.stopRecognition()
-                        self.status = "仍在录音，实时转写已停止"
-                        self.task = nil
+                guard let self, self.generation == current, self.task != nil else { return }
+                if let result, !result.bestTranscription.formattedString.isEmpty,
+                   !keepText || (result.isFinal && error == nil) {
+                    self.text = result.bestTranscription.formattedString
+                }
+                guard result?.isFinal == true || error != nil else { return }
+                if self.listening {
+                    self.sink?.stopRecognition()
+                    self.task = nil
+                    self.speechProblem = "停止后会从原音补转"
+                    if !self.waitingForInput { self.status = self.recordingStatus }
+                } else if live && (error != nil || self.text.isEmpty) {
+                    self.transcribeFile()
+                } else {
+                    if error != nil {
+                        self.end(self.text.isEmpty ? "本机转写失败，已保留原音。可以重新转写。" :
+                            "转写中断，已保留原音和已有文字。")
                     } else {
-                        self.end(error == nil ? "转写完成，请核对文字。" : "转写中断，可加入原录音和已有文字。")
+                        self.end(self.text.isEmpty ? "未识别出文字，原音已保留。" : "转写完成，请核对文字。")
                     }
                 }
             }
         }
+        if !live {
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(20, min(180, self?.seconds ?? 0))))
+                guard !Task.isCancelled, let self, current == self.generation else { return }
+                self.end("转写超时，已保留原音和已有文字。")
+            }
+        }
+    }
+
+    func transcribeFile() {
+        guard let url = audioURL else { return }
+        end("")
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            return end("请在系统设置中允许语音识别，原音已保留。")
+        }
+        guard let speech = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+              speech.supportsOnDeviceRecognition, speech.isAvailable else {
+            return end("本机暂时无法转写普通话，原音已保留。")
+        }
+        running = true
+        recognizer = speech
+        status = "正在从原音转写普通话…"
+        recognize(speech, request: SFSpeechURLRecognitionRequest(url: url), live: false)
     }
 
     private func closeMic() {
@@ -250,51 +316,120 @@ private final class Dictation: ObservableObject {
         mic.stop()
         mic.inputNode.removeTap(onBus: 0)
         engine = nil
+        ready = sink?.close() ?? false
         if let sink {
             let reading = sink.meter()
             seconds = max(1, reading.seconds)
-            silentInput = reading.silent
+            silentInput = !ready && reading.silent
+            quiet = ready && sink.tooQuiet
         }
-        ready = sink?.close() ?? false
-        quiet = ready && sink?.tooQuiet == true
+        waitingForInput = false
         sink = nil
         listening = false
     }
 
     func stop() {
+        guard listening else { return }
         closeMic()
-        if silentInput { return end("") }
-        guard task != nil else { return end(ready ? "录音已停止" : "没有录到声音，请重试。") }
+        guard ready else { return end("没有录到声音，请重试。") }
+        guard task != nil else {
+            if recognizer != nil { return transcribeFile() }
+            return end(speechProblem + "，原音已保留。")
+        }
         status = "正在补全最后一句…"
         let current = generation
-        Task {
+        deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            if generation == current { end("录音已保留，请核对文字。") }
+            guard !Task.isCancelled, let self, self.generation == current else { return }
+            if self.text.isEmpty { self.transcribeFile() }
+            else { self.end("已保留原音，请核对文字。") }
         }
     }
 
     func end(_ message: String) {
         generation = UUID()
+        deadline?.cancel()
+        deadline = nil
         closeMic()
         task?.cancel()
         task = nil
         recognizer = nil
-        if silentInput {
-            if AVAudioApplication.shared.isInputMuted {
-                status = "麦克风已静音，请解除静音后重新录音。"
-            } else if presentationRoot()?.traitCollection.sceneCaptureState == .active {
-                status = "没有收到声音。请退出镜像或录屏，直接在 iPhone 上重新录音。"
-            } else {
-                status = "没有收到声音。请检查麦克风后重新录音。"
-            }
-        } else {
-            status = message
-        }
+        status = silentInput ? inputAdvice : message
         running = false
     }
 }
 
+// 与草稿、详情页共用播放器和输出提示，预览退出时释放会话。
+@MainActor private struct OriginalAudio: View {
+    let url: URL
+    @State private var playback = Playback()
+    @State private var state: Playback.State?
+    @State private var seeking: Double?
+
+    private func timestamp(_ seconds: Double) -> String {
+        String(format: "%02d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("原始录音", systemImage: "waveform").font(.headline)
+            if let info = state, info.duration > 0 {
+                HStack(spacing: 12) {
+                    Button {
+                        Haptic.tap.play()
+                        state = playback.control(info.playing ? "pause" : "play")
+                    } label: {
+                        Image(systemName: info.playing ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 42)).frame(width: 46, height: 46)
+                    }.accessibilityLabel(info.playing ? "暂停录音" : "播放录音")
+                    VStack {
+                        Slider(value: Binding(get: { seeking ?? info.time }, set: { value in
+                            if seeking != nil { seeking = value }
+                            else { state = playback.control("seek", position: value) }
+                        }), in: 0...info.duration) { editing in
+                            if editing { seeking = info.time }
+                            else if let value = seeking {
+                                state = playback.control("seek", position: value)
+                                seeking = nil
+                            }
+                        }.accessibilityLabel("录音进度")
+                        HStack {
+                            Text(timestamp(seeking ?? info.time))
+                            Spacer()
+                            Text(timestamp(max(1, info.duration)))
+                        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                if info.playing {
+                    Text(info.muted ? "媒体音量为零，请调高音量。" : "正在通过" + info.output + "播放")
+                        .foregroundStyle(.secondary).font(.footnote)
+                }
+            } else {
+                Text("暂时无法回听，可以先加入草稿。").font(.callout)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .onAppear {
+            try? playback.prepare(url)
+            state = playback.control("status")
+        }
+        .task(id: state?.playing) {
+            while state?.playing == true {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                state = playback.control("status")
+            }
+        }
+        .onDisappear { playback.close() }
+    }
+}
+
 private struct VoiceSheet: View {
+    // 与网页主按钮共用天蓝底和深色文字，停止录音保留系统红色。
+    private let action = Color(red: 89/255, green: 200/255, blue: 250/255)
+    private let onAction = Color(red: 5/255, green: 43/255, blue: 66/255)
     @StateObject private var model = Dictation()
     @State private var choosing = false
     @State private var discard = false
@@ -306,10 +441,12 @@ private struct VoiceSheet: View {
             VStack(spacing: 18) {
                 ScrollView {
                     VStack(spacing: 16) {
-                        if model.listening || model.ready {
+                        if let url = model.audioURL {
+                            OriginalAudio(url: url)
+                        } else if model.listening {
                             Text(String(format: "%02d:%02d", model.seconds / 60, model.seconds % 60))
                                 .font(.system(size: 48, weight: .medium, design: .rounded).monospacedDigit())
-                                .foregroundStyle(model.listening ? Color.red : Color.primary)
+                                .foregroundStyle(Color.red)
                                 .padding(.top, 22)
                             if !file {
                                 HStack(spacing: 3) {
@@ -318,25 +455,34 @@ private struct VoiceSheet: View {
                                     }
                                 }
                                 .frame(height: 72)
-                                .foregroundStyle(model.listening ? Color.red : Color.accentColor)
+                                .foregroundStyle(Color.red)
                                 .accessibilityHidden(true)
                             }
                         } else if model.running {
                             ProgressView()
                         }
-                        Label(model.status, systemImage: model.listening ? "mic.fill" : model.ready ? "waveform" : "info.circle")
-                            .foregroundStyle(.secondary)
+                        Label(model.status, systemImage: model.waitingForInput ? "mic.slash" : model.listening ? "mic.fill" : "info.circle")
+                            .foregroundStyle(model.waitingForInput ? Color.orange : Color.secondary)
                             .multilineTextAlignment(.center)
                         if model.quiet {
-                            Label("录到的声音很轻，请检查麦克风，加入草稿后可回听。", systemImage: "exclamationmark.triangle")
+                            Label("录到的声音很轻，请回听确认。", systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.orange).font(.callout)
                         }
                         if !model.text.isEmpty || model.ready {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(model.text.isEmpty ? "暂无转写" : "转写内容")
+                                Text("转写文字")
                                     .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                                Text(model.text.isEmpty ? "可以先保存原录音，稍后回听并补写文字。" : model.text)
-                                    .lineSpacing(5)
+                                if !model.text.isEmpty {
+                                    Text(model.text).lineSpacing(5).textSelection(.enabled)
+                                } else if model.running {
+                                    ProgressView("正在转写…")
+                                } else {
+                                    Text("可以先保留原音，在草稿里补写文字。")
+                                }
+                                if model.ready && !model.running {
+                                    Button("重新转写") { model.transcribeFile() }
+                                        .frame(minHeight: 44)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
@@ -344,7 +490,7 @@ private struct VoiceSheet: View {
                         }
                     }.padding(.horizontal, 2)
                 }
-                Text("仅在本机转写。加入草稿后可回听和校对。已连接个人库时，保存后会同步原录音。")
+                Text("仅在本机转写，加入草稿后可校对文字。连接个人库后，保存时会同步原音。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if model.ready && !model.running {
                     Button {
@@ -354,6 +500,7 @@ private struct VoiceSheet: View {
                     } label: {
                         Label("加入草稿", systemImage: "checkmark").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
+                        .tint(action).foregroundStyle(onAction)
                 } else {
                     Button {
                         if model.listening { model.stop(); Haptic.tap.play() }
@@ -365,7 +512,8 @@ private struct VoiceSheet: View {
                               systemImage: model.running ? "stop.fill" : file ? "folder" : "mic.fill")
                             .frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
-                        .tint(model.listening ? .red : .accentColor)
+                        .tint(model.listening ? .red : action)
+                        .foregroundStyle(model.listening ? .white : onAction)
                 }
             }
             .padding().navigationTitle(file ? "录音转文字" : "语音记录").navigationBarTitleDisplayMode(.inline)

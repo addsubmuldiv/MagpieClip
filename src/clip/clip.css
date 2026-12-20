@@ -1,15 +1,17 @@
+@import "../shared/brand.css";
+
 * { box-sizing: border-box; }
-:root { color-scheme: light dark; font: 14px/1.45 system-ui, "Microsoft YaHei", sans-serif; --accent: light-dark(#5e5ce6,#8684ff);
-  --strong: light-dark(#5e5ce6,#a6a4ff);
-  --soft: light-dark(rgba(94,92,230,.1),rgba(134,132,255,.14));
-  --hover: light-dark(rgba(94,92,230,.07),rgba(125,122,255,.1));
+:root { color-scheme: light dark; font: 14px/1.45 system-ui, "Microsoft YaHei", sans-serif;
+  --strong: var(--accent);
+  --soft: var(--accent-soft);
+  --hover: var(--sky-hover);
   --surface: #fff; }
 @media (prefers-color-scheme: dark) {
   :root { --surface: linear-gradient(180deg, #34343c 0%, #2b2b31 100%); }
 }
 body { margin: 0; background: var(--surface); color: light-dark(#1c1c24,#ededf4); }
 form { padding: 18px 22px; min-height: 100vh; display: flex; flex-direction: column; gap: 10px; }
-header, footer, section div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header, footer, section > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 strong { font-size: 19px; }
 small { color: light-dark(#6e6e73,#9a9aa8); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 label { font-size: 13px; font-weight: 550; }
@@ -17,12 +19,12 @@ input, textarea { display: block; margin-top: 4px; width: 100%; padding: 8px 10p
 textarea { resize: vertical; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 section { display: flex; flex-direction: column; flex: 1; }
-#body { flex: 1; min-height: 105px; }
+
 button { font: inherit; cursor: pointer; color: var(--strong); background: transparent; border: 0; padding: 7px 12px; border-radius: 7px; }
 button:hover { background: var(--hover); }
 #toggle { padding: 0; font-size: 12px; }
 footer { justify-content: flex-end; }
-button[type=submit] { background: var(--accent); color: white; }
+button[type=submit] { background: var(--action); color: var(--on-action); }
 button:disabled { opacity: .55; cursor: default; }
 #error { color: light-dark(#e5484d,#ff6b61); white-space: normal; }
 #error:empty { display: none; }
@@ -37,7 +39,7 @@ button:disabled { opacity: .55; cursor: default; }
 
 [hidden], #duplicate:empty, #templateError:empty { display:none; }
 #origin { flex:1; }
-header, section div { gap:6px; font-size:13px; }
+header, section > div { gap:6px; font-size:13px; }
 #templates { max-width:37%; }
 select { color:inherit; background:light-dark(#f5f5f7,#282828); font:inherit; padding:5px; border:1px solid #8885; border-radius:7px; }
 #choose { margin-left:auto; }
@@ -66,7 +68,7 @@ header { flex-wrap:wrap; }
 header button { padding:6px 8px; }
 #more { background:var(--soft); }
 .compact > label, .compact :is(#templates,#clipOptions,footer .disclose,#ai,.metadata,#thought) { display:none; }
-.compact #body { order:-1; font-size:16px; padding:14px; line-height:1.65; }
+.compact #clipEditor{order:-1}
 .compact #bodyLabel { position:absolute; width:1px; height:1px; overflow:hidden; }
 .compact #choose { margin:0; padding-left:0; }
 #afterSave:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
@@ -92,10 +94,16 @@ header button { padding:6px 8px; }
 .actions .disclose[aria-expanded=true], .actions .disclose:hover { filter:brightness(.92); }
 #ai .actions > button:not(.disclose), form:not(.compact) footer .actions > button[type=submit] { border-radius:7px 0 0 7px; }
 #ai .disclose, footer .disclose { border-radius:0 7px 7px 0; box-shadow:inset 1px 0 #8884; }
-footer .disclose { background:var(--accent); color:white; padding-inline:8px; box-shadow:inset 1px 0 #fff5; }
+footer .disclose { background: var(--action); color: var(--on-action); padding-inline:8px; box-shadow:inset 1px 0 #fff5; }
 .choices { position:absolute; z-index:2; top:calc(100% + 4px); right:0; min-width:130px; padding:4px; border-radius:10px;
   background:light-dark(#fff,#393940); border:1px solid #8884; box-shadow:0 5px 20px #0003; }
 #aiTools { left:0; right:auto; }
 #saveTools { top:auto; bottom:calc(100% + 4px); }
 .choices button { display:block; width:100%; text-align:left; background:transparent; color:inherit; font-size:13px; padding:7px 10px; }
 .choices button:hover, .choices button:focus-visible { background:var(--soft); }
+
+section>div:first-child{flex-wrap:wrap;justify-content:flex-start}
+section>div:first-child button{font-size:13px;padding:5px 7px}
+#clipEditor{flex:1;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0}
+#clipEditor .ProseMirror{flex:1;min-height:145px;max-height:46vh}
+.compact #clipEditor .ProseMirror{max-height:calc(100vh - 232px)}

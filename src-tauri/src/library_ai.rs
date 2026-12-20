@@ -4,6 +4,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{ipc::Channel, AppHandle, WebviewWindow};
 
+// 快捷摘录和编辑页均可预览本次接收图片或文字的模型，不允许摘录窗调用研究任务。
+fn check_organizer(window: &WebviewWindow, task: Option<&str>) -> Result<(), String> {
+    if window.label().starts_with("quick-clip-") && matches!(task, Some("organize" | "polish")) {
+        return Ok(());
+    }
+    check(window)
+}
+
 fn destination(provider: &settings::Provider) -> String {
     let endpoint = format!(
         "{}\n{}",
@@ -19,7 +27,10 @@ pub fn library_model(
     window: WebviewWindow,
     task: Option<String>,
 ) -> Result<Value, String> {
-    check(&window)?;
+    // 摘录窗口仅可预览研究模型，发送仍限知识库窗口。
+    if !(window.label().starts_with("quick-clip-") && task.as_deref() == Some("deepResearch")) {
+        check_organizer(&window, task.as_deref())?;
+    }
     let s = settings::current(&app);
     Ok(ai::pick_provider(&s, None, task.as_deref())?
         .map(|p| {
@@ -44,7 +55,7 @@ pub fn library_generate(
     messages: Vec<Value>,
     channel: Channel<ai::AiEvent>,
 ) -> Result<(), String> {
-    check(&window)?;
+    check_organizer(&window, task.as_deref())?;
     let prefs = settings::current(&app);
     let selected = ai::pick_provider(&prefs, None, task.as_deref())?
         .filter(|p| {
@@ -55,12 +66,15 @@ pub fn library_generate(
                     .map_or(true, |fingerprint| *fingerprint == self::destination(p))
         })
         .ok_or("模型或服务地址已更改，请重新确认")?;
-    ai::start(window.label(), request, selected, messages, channel)
+    let limit = (task.as_deref() == Some("deepResearch")).then_some(16_384);
+    ai::start(window.label(), request, selected, messages, channel, limit)
 }
 
 #[tauri::command]
 pub fn library_cancel(window: WebviewWindow, request: String) -> Result<(), String> {
-    check(&window)?;
+    if !window.label().starts_with("quick-clip-") {
+        check(&window)?;
+    }
     ai::cancel(window.label(), Some(&request));
     Ok(())
 }

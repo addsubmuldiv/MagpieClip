@@ -16,6 +16,11 @@ void initLocale();
 function resumeResearch() {
   try {
     const pending = Object.keys(localStorage).some(key => {
+      if (key === "magpie.deep.receiver") return true;
+      if (key.startsWith("magpie.deep.job.")) {
+        try { return ["pending","sending"].includes(JSON.parse(localStorage.getItem(key) || "{}").state); }
+        catch { return false; }
+      }
       if (!key.startsWith("magpieclip.job.") && !key.startsWith("magpieclip.sub.")) return false;
       try {
         const row = JSON.parse(localStorage.getItem(key) || "null");

@@ -60,7 +60,7 @@ final class CaptureUITests: XCTestCase {
         remember.tap()
         let memory = app.buttons["记忆 · 1"]
         XCTAssertTrue(memory.waitForExistence(timeout: 6))
-        // 保存原句之后再改阅读状态，重启核对引用仍指向同一段文字。
+        // 保存原句之后再改稍后读标记，重启核对引用仍指向同一段文字。
         app.buttons["返回"].tap()
         app.buttons["取消选择"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 6))
@@ -121,6 +121,26 @@ final class CaptureUITests: XCTestCase {
         let citation = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", String(text))).firstMatch
         XCTAssertTrue(citation.waitForExistence(timeout: 5))
         citation.tap()
-        XCTAssertTrue(app.buttons["标记已读"].waitForExistence(timeout: 6))
+        func waitForLater(_ value: String) {
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: later)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed)
+        }
+        XCTAssertTrue(later.waitForExistence(timeout: 6))
+        later.tap()
+        waitForLater("0")
+        app.buttons["返回"].tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 6))
+        citation.tap()
+        waitForLater("0")
+        later.tap()
+        waitForLater("1")
+        app.buttons["编辑资料"].tap()
+        let body = app.textViews["正文"]
+        XCTAssertTrue(body.waitForExistence(timeout: 6))
+        body.typeText(" revised")
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.buttons["编辑资料"].waitForExistence(timeout: 6))
+        app.buttons["返回"].tap()
+        XCTAssertTrue(app.staticTexts["所选资料已更改，请重新选择后提问。"].waitForExistence(timeout: 6))
     }
 }

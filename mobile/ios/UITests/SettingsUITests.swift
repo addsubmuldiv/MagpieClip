@@ -28,7 +28,7 @@ final class SettingsUITests: XCTestCase {
         XCTAssertTrue(lookup.isEnabled && lookup.isHittable)
         XCTAssertTrue(settings.isHittable)
         settings.tap()
-        app.buttons["返回收件箱"].tap()
+        app.buttons["返回知识库"].tap()
         XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 6))
         app.swipeUp()
         XCTAssertEqual(app.buttons["记录"].frame.midX, app.frame.midX, accuracy: 2)
@@ -43,9 +43,9 @@ final class SettingsUITests: XCTestCase {
         let settings = app.buttons["设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
-        let preview = app.switches["收件箱预览"]
+        let preview = app.switches["列表内容预览"]
         let smart = app.switches["默认智能搜索"]
-        let online = app.switches["显示在线问答入口"]
+        let online = app.switches["使用在线 AI"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         // WKWebView 的静态文本可能通过 value 或 label 暴露，版本号本身仍需完整匹配。
         let pattern = #"^\s*(MagpieClip\s*)?[0-9]+[.][0-9]+[.][0-9]+\s*$"#
@@ -79,7 +79,7 @@ final class SettingsUITests: XCTestCase {
         app.buttons["AI 设置"].tap()
         XCTAssertTrue(app.buttons["取消"].waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
-        app.buttons["返回收件箱"].tap()
+        app.buttons["返回知识库"].tap()
         XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 5))
     }
 }

@@ -13,6 +13,7 @@ mod i18n;
 mod obsidian;
 mod quick_clip;
 mod online;
+mod public_search;
 mod clip_scheduler;
 mod library_ai;
 mod ocr;
@@ -823,6 +824,7 @@ fn main() {
             model_list::list_ai_models,
             entities::detect_dates,
             obsidian::obsidian_append,
+            quick_clip::library::open_research_report,
             quick_clip::library::load_library,
             quick_clip::library::research::research_digest,
             quick_clip::library::research::research_read,
@@ -852,6 +854,7 @@ fn main() {
             quick_clip::library::sync::library_history,
             quick_clip::library::sync::restore_version,
             quick_clip::clip_image_ocr,
+            quick_clip::voice::clip_transcribe,
             quick_clip::locations::storage_info,
             online::search_work,
             online::cancel_search,
@@ -862,6 +865,7 @@ fn main() {
             quick_clip::service::service_account,
             quick_clip::service::service_admin,
             quick_clip::service::copy_pair_ticket,
+            quick_clip::service::report_mailbox,
             quick_clip::service::service_analyze,
             quick_clip::locations::choose_folder,
             quick_clip::locations::configure_storage,

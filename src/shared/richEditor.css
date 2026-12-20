@@ -1,0 +1,49 @@
+.rich-editor{
+  border:1px solid var(--line,#8885);border-radius:11px;overflow:hidden;
+  background:var(--card,light-dark(white,#24252a));color:var(--text,inherit);min-width:0
+}
+.rich-editor:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.rich-tools{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:5px 8px;
+  border-bottom:1px solid var(--line,#8883);color:var(--sec,inherit);background:var(--side,#8881)}
+.rich-tools button,.rich-tools select{
+  border:none;border-radius:6px;background:transparent;color:inherit;flex:none;
+  font:14px system-ui;padding:0 5px;height:29px;min-width:29px;line-height:1;
+  text-align:center;white-space:nowrap;cursor:pointer
+}
+.rich-tools select{font-size:13px;margin-right:4px}
+.rich-tools button:hover:not(:disabled),.rich-tools select:hover{background:#8882}
+.rich-tools button[aria-pressed=true]{color:var(--accent);background:var(--accent-soft)}
+.rich-tools button:disabled{opacity:.35;cursor:default}
+.rich-tools .format-strong{font-weight:800}
+.rich-tools .format-em{font:italic bold 17px Georgia,serif}
+.rich-tools .format-strike{text-decoration:line-through}
+.rich-tools .format-highlight{text-decoration:underline 4px #edba42;text-underline-offset:1px}
+.rich-tools .format-undo{margin-left:auto}
+.rich-tools .format-undo,.rich-tools button:last-child{font-size:19px}
+.rich-editor .ProseMirror{padding:14px 18px;min-height:33vh;max-height:49vh;overflow:auto;outline:none;
+  white-space:pre-wrap;line-height:1.75;scroll-padding:16px;cursor:text;user-select:text;-webkit-user-select:text}
+.rich-editor .ProseMirror>p{margin:0 0 .65em}
+.rich-editor .ProseMirror>p:last-child{margin-bottom:0}
+.rich-editor .ProseMirror .photo-line{text-align:center;line-height:1.3}
+.rich-editor .photo-line .editor-photo{display:inline-block;vertical-align:middle;margin:3px 0}
+.rich-editor .rich-link:not([hidden]){display:flex;align-items:center;gap:5px;padding:5px 10px;background:var(--side,#8881)}
+.rich-editor .rich-link input{flex:1;min-width:0}
+.rich-editor .rich-tools .format-link{font-size:12px}
+.rich-editor .editor-photo{display:block;margin:10px auto;max-width:100%;max-height:35vh;border-radius:8px;cursor:grab}
+.rich-editor .editor-photo.ProseMirror-selectednode{outline:2px solid var(--accent);outline-offset:2px}
+.rich-editor .ProseMirror input[type=checkbox]{padding:0!important;cursor:pointer;accent-color:var(--accent)}
+.rich-editor .ProseMirror li:has(>p>input[type=checkbox]){list-style:none}
+.rich-editor .ProseMirror a{color:var(--accent);text-decoration:underline}
+.rich-editor.is-empty .ProseMirror::before{content:var(--prompt,"写下正文…");float:left;height:0;
+  pointer-events:none;color:var(--muted,light-dark(#868690,#9696a4))}
+.rich-editor .ProseMirror .ProseMirror-trailingBreak{line-height:1px}
+.rich-editor .ProseMirror img.ProseMirror-separator{display:inline!important;width:0!important;margin:0!important}
+.compact #clipEditor{--prompt:"记下刚才的想法…"}
+
+
+@media(max-width:445px){
+  #clipEditor .rich-tools{padding:4px;gap:0}
+  #clipEditor .rich-tools button{padding:0 2px;min-width:24px;font-size:12px}
+  #clipEditor .rich-tools select{padding:0;width:60px;font-size:11px;margin-right:0}
+  #clipEditor .rich-tools .format-undo,#clipEditor .rich-tools button:last-child{font-size:17px}
+}

@@ -80,7 +80,7 @@ export function ClipPreferences() {
       <Toggle title="允许自动研究参考其他课题" checked={policy.cross} disabled={policy.localOnly||!policy.research}
         change={cross=>update({cross})} detail="把以上候选范围扩大到同一知识库中允许跨课题联想的资料。" />
       <Toggle title="允许联网检索" checked={policy.network} disabled={policy.localOnly}
-        change={network=>update({network})} detail="仅向选定来源发送你确认的检索词。未订阅时需每次确认。关闭后停止本机检索和订阅，不影响手动使用 AI。" />
+        change={network=>update({network})} detail="仅向选定来源发送检索词。深度研究可在确认保存时自动提词检索。关闭后停止后续检索和订阅，不影响手动使用 AI。" />
     </div>
     {error && <div role="alert" className="row-sub bad">{error} <button className="btn sm" onClick={load}>重新读取</button></div>}
   </div>;

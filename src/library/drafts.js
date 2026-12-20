@@ -94,7 +94,7 @@ export function mountDrafts({notify,resume,page}){
     }
     if(!editor.open||!editing?.dirty){await closeWindow();return;}
     closing=true;
-    try{await confirmClose(editing,()=>draftMarkdown(readValues()),()=>editor.querySelector("form").requestSubmit());}
+    try{await confirmClose(editing,()=>draftMarkdown(readValues(),true),()=>editor.querySelector("form").requestSubmit());}
     finally{closing=false;}
   }
   void watchClose(close).catch(e=>notify(String(e)));

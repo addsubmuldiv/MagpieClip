@@ -1,0 +1,95 @@
+/* 格式栏始终只占一行。正文单独滚动，避免输入法弹起后挤掉采集入口。 */
+.mobile-rich {
+  min-width: 0;
+  color: var(--ink);
+  --muted: var(--quiet);
+  --accent-soft: var(--hint);
+}
+.mobile-rich .rich-tools {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 0 3px;
+  gap: 1px;
+  color: var(--quiet);
+  background: transparent;
+  scrollbar-width: none;
+}
+.mobile-rich .rich-tools::-webkit-scrollbar { display: none; }
+.mobile-rich .rich-tools :is(button,select) {
+  min-width: 40px;
+  min-height: 44px;
+  font-size: 16px;
+  color: var(--quiet);
+  padding-inline: 4px;
+}
+.mobile-rich .rich-tools select { width: 82px; margin: 0; }
+.mobile-rich .rich-tools .format-undo, .mobile-rich .rich-tools button:last-child {
+  font-size: 22px;
+  order: -1;
+  margin: 0;
+}
+.mobile-rich .rich-tools button[aria-pressed=true] { color: var(--blue); }
+.mobile-rich .rich-link input { font-size: 16px; color: var(--ink); margin: 0; padding: 6px; }
+.mobile-rich .rich-link button { font-size: 15px; }
+.mobile-rich .ProseMirror {
+  min-height: 68px;
+  font-size: 18px;
+  line-height: 1.65;
+  padding: 12px;
+  max-height: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: text;
+}
+.editor .mobile-rich, .editor .rich-editor {
+  display: flex;
+  flex: 1;
+  min-height: 120px;
+  flex-direction: column;
+}
+.editor .rich-editor { border: 0; box-shadow: none; border-radius: 0; }
+.editor .rich-tools { padding: 0; }
+.editor .ProseMirror { flex: 1; padding: 12px 0; }
+.detail .mobile-rich { margin: 0 0 12px; }
+.detail .ProseMirror { height: clamp(165px,calc(var(--viewport, 100dvh) * .39),380px); }
+.mobile-rich .rich-editor .editor-photo {
+  width: auto;
+  max-width: 100%;
+  max-height: min(30vh,230px);
+  object-fit: contain;
+  -webkit-touch-callout: none;
+}
+.mobile-rich .image-tools { display: none; }
+.mobile-rich:has(img.ProseMirror-selectednode) .image-tools,
+.detail .insert-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  gap: 4px;
+}
+.detail .insert-tools button { margin: 0; padding: 0 4px; font-size: 14px; }
+.mobile-rich .image-tools button:last-child { color: var(--danger,#d84c41); }
+.detail article.rich-body, .detail .rich-body blockquote { white-space: normal; }
+.detail article.rich-body img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 64vh;
+  margin: 12px auto;
+  object-fit: contain;
+}
+.detail .rich-body :is(h1,h2,h3) { line-height: 1.35; }
+.detail .rich-body :is(ul,ol) { padding-inline-start: 1.4em; }
+.detail article:empty { display: none; }
+
+.mobile-rich .rich-body p, .detail article.rich-body p {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.detail article.rich-body { font-size: 17px; }
+.mobile-rich .rich-body :is(h1,h2,h3,h4,h5,h6), .detail article.rich-body :is(h1,h2,h3,h4,h5,h6) {
+  color: inherit;
+}

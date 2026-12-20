@@ -193,6 +193,12 @@ impl Dav {
         Ok(Some(signal.revision))
     }
 
+    pub(super) async fn reports(&self, data: serde_json::Value) -> Result<serde_json::Value, String> {
+        let req=self.request(Method::POST,self.base.join("/v1/reports").unwrap()).json(&data);
+        serde_json::from_slice(&response_bytes(checked(req).await?,393216).await?)
+            .map_err(|_|"未能读取电脑研究任务".into())
+    }
+
     pub(super) async fn analyze(&self,path:&str,version:&str,cross:bool)->Result<bool,String>{
         let req=self.request(Method::POST,self.base.join("/v1/analyze").unwrap())
             .json(&serde_json::json!({"path":path,"version":version,"cross":cross}));

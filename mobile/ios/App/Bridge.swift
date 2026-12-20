@@ -33,6 +33,14 @@ func magpieHaptic(_ kind: UInt8) {
     Haptic(rawValue: kind)?.play()
 }
 
+// 只看屏幕键盘实际占用的高度，不根据外设推断输入方式。
+@MainActor @_cdecl("magpie_quick_keyboard")
+func quickKeyboard() -> UInt8 {
+    guard let root = presentationRoot(), root.presentedViewController == nil,
+          UIApplication.shared.applicationState == .active else { return 0 }
+    return root.view.keyboardLayoutGuide.layoutFrame.height > 120 ? 0 : 1
+}
+
 // WebView 的主题同时应用到系统键盘和原生录音、模型设置等表单。跟随系统时清除覆盖。
 @_cdecl("magpie_appearance")
 func magpieAppearance(_ mode: UInt8) {
@@ -153,5 +161,64 @@ func sourceAction(
         default:
             finish(ticket, false)
         }
+    }
+}
+
+import UserNotifications
+
+// 通知只携带本机任务编号。冷启动时先暂存点击，等知识库加载完成后再打开报告。
+private final class ReportNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ReportNotifications()
+    @MainActor var selected: String?
+    @MainActor var lease = UIBackgroundTaskIdentifier.invalid
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let id = response.notification.request.identifier
+        DispatchQueue.main.async {
+            if id.hasPrefix("research.") { self.selected = String(id.dropFirst(9)) }
+            completionHandler()
+        }
+    }
+
+    @MainActor func end() {
+        guard lease != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lease)
+        lease = .invalid
+    }
+}
+
+@_cdecl("magpie_reports_setup")
+func setupReports() {
+    UNUserNotificationCenter.current().delegate = ReportNotifications.shared
+}
+
+@_cdecl("magpie_research_event")
+func researchEvent(_ action: UnsafePointer<CChar>, _ id: UnsafePointer<CChar>, _ ticket: UInt,
+                   _ finish: @escaping @convention(c) (UInt, UnsafePointer<CChar>?) -> Void) {
+    let event = String(cString: action), record = String(cString: id)
+    Task { @MainActor in
+        let center = UNUserNotificationCenter.current(), reports = ReportNotifications.shared
+        switch event {
+        case "begin":
+            reports.end()
+            reports.lease = UIApplication.shared.beginBackgroundTask(withName: "深度研究") { reports.end() }
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        case "end": reports.end()
+        case "open":
+            if let selected = reports.selected {
+                reports.selected = nil
+                selected.withCString { finish(ticket, $0) }
+                return
+            }
+        case "done":
+            let content = UNMutableNotificationContent()
+            content.title = "深度研究已完成"
+            content.body = "轻点查看研究报告和参考资料。"
+            content.sound = .default
+            try? await center.add(UNNotificationRequest(identifier: "research." + record, content: content, trigger: nil))
+        default: break
+        }
+        finish(ticket, nil)
     }
 }

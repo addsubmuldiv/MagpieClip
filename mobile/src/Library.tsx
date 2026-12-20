@@ -1,3 +1,4 @@
+import { onReportLink, reports } from "./research";
 import { feedback, tap } from "./haptics";
 import { SwipeRow, type Revealed } from "./SwipeRow";
 import { usePushPage } from "./navigation";
@@ -5,6 +6,7 @@ import { useNas } from "./Nas";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   ArrowLeft,
+  BookOpenText,
   Bookmark,
   BookmarkPlus,
   Camera,
@@ -24,16 +26,15 @@ import {
   X,
 } from "lucide-react";
 import { buildIndex, queryIndex } from "../../src/core/search.js";
-import logo from "../../design/app-icon-magpie.svg";
+import logo from "../../src-tauri/icons/128x128@2x.png";
 import { useKnowledge, type Reference } from "./knowledge";
 import {
   find,
   initial,
   kinds,
   marks,
-  readings,
   relations,
-  normalizeFilters,
+  normalizeSavedSearches,
   searchLabel,
   snippet,
 } from "./discovery.js";
@@ -76,13 +77,7 @@ const storageKey = "magpie.mobile.saved.v1";
 function readSaved(): Filters[] {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
-    return Array.isArray(saved)
-      ? saved
-          .map(normalizeFilters)
-          .filter(
-            (f) => f && Object.keys(initial).every((k) => typeof f[k] === typeof initial[k as keyof Filters]),
-          )
-      : [];
+    return normalizeSavedSearches(saved);
   } catch {
     return [];
   }
@@ -133,6 +128,11 @@ export function Library({
   const [revealed, reveal] = useState<Revealed>(null);
   const [selection, select] = useState<string[] | null>(null);
   const [detail, open] = useState<Reference>();
+  useEffect(() => onReportLink((note, quote) => {
+    showSettings(null);
+    open({ note, quote });
+    void reload(true);
+  }), [reload]);
   const [scope, ask] = useState<{ docs: Entry[]; label: string }>();
   const [limit, setLimit] = useState(50);
   const inbox = useRef<HTMLElement>(null);
@@ -208,7 +208,8 @@ export function Library({
     ask({ docs: selected, label: selection ? "已选资料" : label ? "本次结果" : "本机知识库" });
   }
   function read(ref: Reference) {
-    open(ref);
+    // 引用可能来自几轮之前。再次打开时要带上最新的标记和保存版本。
+    open({ ...ref, note: latest.get(ref.note.id) ?? ref.note });
   }
   function filterChoice(value: Filters) {
     void feedback("selection");
@@ -231,8 +232,10 @@ export function Library({
   useEffect(() => {
     reveal(null);
   }, [search, covered, !!selection]);
-  const versions = useMemo(() => new Map(records.map((n) => [n.id, n.version])), [records]);
-  const needsRefresh = scope?.docs.some((doc) => versions.get(doc.id) !== doc.version);
+  // 与研究记忆使用相同的内容版本。收藏和稍后读不应让整段问答消失。
+  const latest = useMemo(() => new Map(records.map((n) => [n.id, n])), [records]);
+  const needsRefresh = scope?.docs.some((doc) => latest.get(doc.id)?.memoryVersion !== doc.memoryVersion);
+  const currentDocs = useMemo(() => scope?.docs.map((doc) => latest.get(doc.id) ?? doc) ?? [], [scope, latest]);
   const preview = search || preferences.preview;
   return (
     <>
@@ -271,6 +274,9 @@ export function Library({
                   {nas.label}
                 </button>
               )}
+              <button aria-label="深度研究" onClick={tap(() => reports.show())}>
+                <BookOpenText size={21} />
+              </button>
               <button aria-label="设置" onClick={tap(() => showSettings("general"))}>
                 <Gear size={21} />
               </button>
@@ -279,11 +285,11 @@ export function Library({
         )}
         <div className="heading">
           {search ? (
-            <button aria-label="回收件箱" onClick={close}>
+            <button aria-label="返回知识库" onClick={close}>
               <ArrowLeft size={20} />
             </button>
           ) : null}
-          <h1>{search ? "查找" : "收件箱"}</h1>
+          <h1>{search ? "查找" : "知识库"}</h1>
           <button className="ask-btn" disabled={searching || !selected.length || noBody} onClick={tap(askAll)}>
             <Sparkles size={17} />
             {selection ? "问已选 " + selected.length : search && label ? "问结果" : "问 AI"}
@@ -497,7 +503,6 @@ export function Library({
                       </span>
                     )}
                     <small>
-                      {row.read && "已读 · "}
                       {preview && row.audio.length > 0 && <em>{row.audio.length} 段录音 · </em>}
                       {match && <em>语义相近 · </em>}
                       {search
@@ -595,24 +600,15 @@ export function Library({
                   ))}
                 </select>
               </label>
-              {(
-                [
-                  ["reading", "阅读状态", readings],
-                  ["relation", "资料关联", relations],
-                ] as const
-              ).map(([key, label, options]) => (
-                <label key={key}>
-                  {label}
-                  <select value={panel[key]} onChange={(e) => setPanel({ ...panel, [key]: e.target.value })}>
-                    <option value="">不限</option>
-                    {Object.entries(options).map(([value, name]) => (
-                      <option key={value} value={value}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+              <label>
+                资料关联
+                <select value={panel.relation} onChange={(e) => setPanel({ ...panel, relation: e.target.value })}>
+                  <option value="">不限</option>
+                  {Object.entries(relations).map(([value, name]) => (
+                    <option key={value} value={value}>{name}</option>
+                  ))}
+                </select>
+              </label>
               <label>
                 排序
                 <select value={panel.sort} onChange={(e) => setPanel({ ...panel, sort: e.target.value })}>
@@ -659,9 +655,10 @@ export function Library({
       )}
       {scope && !needsRefresh && (
         <Assistant
+          key={scope.label}
           covered={!!detail}
           onlineEnabled={preferences.online}
-          docs={scope.docs}
+          docs={currentDocs}
           scope={scope.label}
           client={client}
           phase={phase}
@@ -669,7 +666,7 @@ export function Library({
           back={() => ask(undefined)}
         />
       )}
-      {scope && needsRefresh && (
+      {scope && needsRefresh && !detail && (
         <main className="overlay">
           <p>所选资料已更改，请重新选择后提问。</p>
           <button onClick={() => ask(undefined)}>返回</button>

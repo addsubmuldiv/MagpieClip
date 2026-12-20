@@ -4,6 +4,7 @@ import https from "node:https";
 import {init,valid,fail,digest,atomic,attachment,audio,maxAudio,research,history,note,validatePage} from "./store.mjs";
 import {AccessError,authorize,libraries,manage,openSpace,pair} from "./access.mjs";
 import {accounts} from "./accounts.mjs";
+import {mailbox} from "./reports.mjs";
 import {queue} from "./jobs.mjs";
 
 const tag=data=>'"'+digest(data)+'"';
@@ -121,13 +122,17 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       }
       // 仅放宽合法音频路径的上限。正文、图片及其他接口沿用原限制。
       const upload=method==="PUT"&&audio(rel(url));
-      const data=await body(req,upload?maxAudio:method==="PUT"?4194304:8192);
+      const data=await body(req,url==="/v1/reports"&&method==="POST"?393216:upload?maxAudio:method==="PUT"?4194304:8192);
       // 接收正文可能很慢，使用最新的设备和成员授权。只缓存每库独立的队列和文件实例。
       const {id:device,device:policy,key,user,access}=authorize(admin,req,write);
       if(url==="/v1/libraries"&&method==="GET")return send(200,libraries(access,user,policy));
       const {store,jobs}=scope(key);
       const {storageOnly}=store;
       if(method==="GET"&&url==="/v1/sync-revision")return send(200,{revision:store.syncRevision()});
+      if(url==="/v1/reports"&&method==="POST"){
+        if(policy.appendOnly||(headers["x-magpie-library"]??"personal")!=="personal")fail(403);
+        return send(200,mailbox(store,device,json(data)));
+      }
       if(write){
         if(policy.appendOnly&&(method!=="PUT"||headers["if-none-match"]!=="*"||headers["if-match"]||
           !note(rel(url))||headers["x-magpie-research"]==="yes"))fail(403);

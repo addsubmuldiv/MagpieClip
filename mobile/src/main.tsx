@@ -1,18 +1,40 @@
+import { askResearch, reports, resumeResearch, collectReports } from "./research";
+import { queueResearch } from "../../src/shared/DeepResearch";
+import { OrganizeButton } from "./OrganizeSheet";
 import { feedback, tap } from "./haptics";
 import { useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Camera, Mic, ScanText, ImagePlus, Link2, LockKeyhole, X } from "lucide-react";
+import { Camera, Mic, ScanText, ImagePlus, Link2, LockKeyhole } from "lucide-react";
 import { Recordings, stopPlayback } from "./Recordings";
-import { Photo } from "./Photo";
+import { RichBody, type BodyHandle } from "./RichBody";
 import { Library } from "./Library";
 import { invoke } from "@tauri-apps/api/core";
 import { quickKey, storeDraft, readDraft, readPhotos, writePhotos, type QuickDraft } from "./LocalDraft";
-import { type FailedCapture, identifier, quickEntry, refresh, save, type Entry } from "./inbox";
+import { type FailedCapture, choosePhotos, identifier, onIndexed, quickEntry, refresh, save, type Entry } from "./inbox";
 import "./style.css";
 import "./library.css";
+import "./richMobile.css";
+
+function metadata(saved?: QuickDraft) {
+  return { title: saved?.title ?? "", tags: saved?.tags ?? "", summary: saved?.summary ?? "",
+    magpieOriginal: saved?.magpieOriginal ?? "" };
+}
 
 function App() {
+  const [meta, setMeta] = useState(metadata());
+  useEffect(() => {
+    const check = () => { void resumeResearch(); };
+    check();
+    const timer = setInterval(() => { if (!document.hidden) void collectReports(); }, 20000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
   const [records, setRecords] = useState<Entry[]>([]);
   const [ready, setReady] = useState(false);
   const [failures, setFailures] = useState<FailedCapture[]>([]);
@@ -23,6 +45,7 @@ function App() {
   const [generation, setGeneration] = useState(0);
   const [editing, setEditing] = useState(false);
   const [typing, setTyping] = useState(false);
+  const keyboardRequest = useRef(0);
   const [body, setBody] = useState("");
   const [source, setSource] = useState("");
   const [audio, setAudio] = useState<string[]>([]);
@@ -30,8 +53,7 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const [discard, setDiscard] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const camera = useRef<HTMLInputElement>(null);
+  const input = useRef<BodyHandle>(null);
   const busy = useRef(false);
   const draft = useRef({ id: "", created: "" });
   const [resumeDraft, setResumeDraft] = useState(false);
@@ -47,7 +69,7 @@ function App() {
     if (!old) return;
     async function restore(saved: QuickDraft) {
       try {
-        // 如果结束进程恰好发生在原生端提交后，不再把已收件记录当成草稿。
+        // 如果结束进程恰好发生在原生端提交后，不再把已入库的记录当成草稿。
         if (await invoke<boolean>("submitted", { id: saved.id })) {
           for (const name of saved.audio ?? []) void invoke("drop_audio", { name }).catch(() => {});
           storeDraft(quickKey);
@@ -58,6 +80,7 @@ function App() {
         setAudio(saved.audio ?? []);
         setBody(saved.body);
         setSource(saved.source);
+        setMeta(metadata(saved));
         setResumeDraft(true);
         if (saved.count) {
           const restored = await readPhotos(saved.id).catch(() => []);
@@ -69,9 +92,10 @@ function App() {
         setAudio(saved.audio ?? []);
         setBody(saved.body);
         setSource(saved.source);
+        setMeta(metadata(saved));
         setResumeDraft(true);
         setFiles(await readPhotos(saved.id).catch(() => []));
-        setProblem("暂时不能核对收件状态，请先检查记录和图片。");
+        setProblem("暂时无法确认是否已保存，请先检查记录和图片。");
       } finally {
         setHydrating(false);
       }
@@ -82,11 +106,11 @@ function App() {
     if (!editing || hydrating) return;
     const next =
       body || source || audio.length || files.length
-        ? { ...draft.current, body, source, audio, count: files.length }
+        ? { ...draft.current, ...meta, body, source, audio, count: files.length }
         : undefined;
     setSafeText(storeDraft(quickKey, next));
     setResumeDraft(!!next);
-  }, [body, source, audio, files, editing, hydrating]);
+  }, [body, source, audio, files, editing, hydrating, meta]);
 
   function replacePhotos(next: File[]) {
     setFiles(next);
@@ -115,11 +139,55 @@ function App() {
       setIssue(failed.length ? "有 " + failed.length + " 条记录未导入" : "");
       return entries;
     } catch {
-      setIssue("暂时无法打开收件箱");
+      setIssue("暂时无法打开知识库");
     } finally {
       setReady(true);
     }
   }, []);
+  // 首次聚焦时只检查屏幕键盘是否已出现。
+  useEffect(() => {
+    const field = input.current?.input;
+    if (!editing || !typing || !field || document.activeElement !== field) return;
+    const request = ++keyboardRequest.current;
+    const viewport = window.visualViewport;
+    const visible = () => !!viewport && window.innerHeight - viewport.height > 120;
+    const controller = new AbortController();
+    const { signal } = controller;
+    function cancel() {
+      controller.abort();
+      window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => {
+      if (visible() || document.hidden || document.activeElement !== field) return cancel();
+      void invoke("check_quick_keyboard", { request }).catch(cancel);
+    }, 650);
+    window.addEventListener(
+      "magpie-keyboard",
+      (event) => {
+        const detail = (event as CustomEvent).detail;
+        if (detail.request !== request || visible() || document.hidden || document.activeElement !== field)
+          return;
+        cancel();
+        field.blur();
+        field.focus({ preventScroll: true });
+      },
+      { signal },
+    );
+    // 不抢走用户的光标、打断中文组词或在关闭页面后重新弹出键盘。
+    for (const name of ["keydown", "compositionstart", "beforeinput", "visibilitychange"]) {
+      document.addEventListener(name, cancel, { capture: true, signal });
+    }
+    document.addEventListener("pointerdown", cancel, { capture: true, signal });
+    viewport?.addEventListener(
+      "resize",
+      () => {
+        if (visible()) cancel();
+      },
+      { signal },
+    );
+    return cancel;
+  }, [editing, typing]);
+
   const begin = useCallback(
     (focus = true) => {
       if (hydrating) {
@@ -128,10 +196,12 @@ function App() {
       }
       if (!draft.current.id) draft.current = { id: identifier(), created: new Date().toISOString() };
       // iOS 只允许在手势回调中直接唤出键盘。
-      setTyping(focus);
-      if (!focus) return setEditing(true);
+      if (!focus) {
+        setTyping(false);
+        return setEditing(true);
+      }
       flushSync(() => setEditing(true));
-      input.current?.focus();
+      input.current?.focus(true);
     },
     [hydrating],
   );
@@ -142,7 +212,7 @@ function App() {
       return;
     }
     begin(false);
-    input.current?.blur();
+    input.current?.input.blur();
     if (audio.length >= 8) return setProblem("每条记录最多保留 8 段录音，请先保存。");
     busy.current = true;
     setProcessing("转写中…");
@@ -169,7 +239,7 @@ function App() {
   async function recognize() {
     if (busy.current) return;
     busy.current = true;
-    input.current?.blur();
+    input.current?.input.blur();
     setProblem("");
     let missed = 0;
     try {
@@ -211,10 +281,14 @@ function App() {
     resume();
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("focus", resume);
+    const stopIndexingUpdates = onIndexed((note, previous) => {
+      setRecords(rows => rows.map(row => row.id === note.id && row.version === previous ? note : row));
+    });
     window.addEventListener("magpie-quick", resume);
     return () => {
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("focus", resume);
+      stopIndexingUpdates();
       window.removeEventListener("magpie-quick", resume);
     };
   }, [reload, begin, voice]);
@@ -258,11 +332,12 @@ function App() {
     setFiles([]);
     setBody("");
     setSource("");
+    setMeta(metadata());
     setProblem("");
     setDiscard(false);
     setEditing(false);
   }
-  async function pickImages(fromFiles = false) {
+  async function pickImages(source: "album" | "files" | "camera" = "album") {
     if (busy.current || hydrating) return;
     if (files.length >= 8) {
       begin(false);
@@ -270,33 +345,26 @@ function App() {
       return;
     }
     busy.current = true;
-    input.current?.blur();
-    setProcessing("正在选图…");
+    input.current?.input.blur();
+    setProcessing(source === "camera" ? "正在拍照…" : "正在选图…");
     try {
-      const types = await invoke<string[]>("pick_images", { fromFiles, limit: 8 - files.length });
-      const photos: File[] = [];
-      for (const type of types) {
-        const data = await invoke<ArrayBuffer>("picked_image", { index: photos.length });
-        photos.push(new File([data], "image-" + photos.length, { type }));
+      const photos = await choosePhotos(source, 8 - files.length);
+      if (photos.length) {
+        if (!editing) flushSync(() => begin(false));
+        setProblem("");
+        input.current?.insert(photos);
       }
-      add(photos);
-    } catch {
+    } catch (error) {
       begin(false);
-      setProblem("未能载入图片，请确认每张不超过 40 MB，合计不超过 8 张。");
+      if (source === "camera") {
+        setProblem(typeof error === "string" ? error : "未能拍照，请重试或从相册选图。");
+      } else {
+        setProblem("未能载入图片，请确认每张不超过 40 MB，合计不超过 8 张。");
+      }
     } finally {
-      await invoke("clear_picked").catch(() => {});
       setProcessing("");
       busy.current = false;
     }
-  }
-  function add(list: FileList | File[] | null) {
-    const next = Array.from(list || []);
-    if (!next.length) return;
-    begin(false);
-    if (files.length + next.length > 8) return setProblem("一次最多选 8 张图片");
-    if (next.some((f) => !f.size || f.size > 40 * 1024 * 1024)) return setProblem("请选择不超过 40 MB 的图片");
-    setProblem("");
-    replacePhotos([...files, ...next]);
   }
   const valid = !!(body.trim() || source.trim() || files.length || audio.length);
   async function submit() {
@@ -306,14 +374,24 @@ function App() {
     setProblem("");
     const link = source.trim() || (/^https?:\/\/\S+$/i.test(body.trim()) ? body.trim() : "");
     try {
+      const job = await askResearch(draft.current.id, body.trim() || link);
+      if (job === null) return;
       const done = await save(
-        { ...draft.current, body, source: link, audio, count: files.length, note: "", title: "" },
+        { ...draft.current, ...meta, body, source: link, audio, count: files.length, note: "" },
         files,
       );
       if (done) void feedback("success");
       clear();
       setGeneration((i) => i + 1);
       setNotice(done ? "已存本机" : "已收进本机，等待导入");
+      if (job && done) {
+        try {
+          queueResearch(job);
+          setNotice("已保存，正在后台研究");
+          if (job.scope) void collectReports();
+          else void reports.run();
+        } catch { setNotice("已保存，未能安排研究，请检查本机空间"); }
+      }
       await reload();
     } catch {
       setProblem("保存未确认，请检查录音、图片和本机空间后重试");
@@ -325,33 +403,28 @@ function App() {
 
   return (
     <>
-      <input
-        hidden
-        ref={camera}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={(e) => {
-          add(e.target.files);
-          e.target.value = "";
-        }}
-      />
       {editing && (
         <main
           className="editor"
-          data-typing={typing}
-          onFocus={(event) => setTyping(event.target.matches("textarea,input"))}
+          onFocus={(event) => setTyping(event.target.matches("textarea,input,[contenteditable=true]"))}
           onBlur={() => setTyping(false)}
+          onMouseDown={(event) => {
+            // 在 click 到达前保持工具栏位置，避免收键盘时按钮移到手指下方。
+            if (typing && (event.target as Element).closest("button")) event.preventDefault();
+          }}
           onClickCapture={(event) => {
-            if (!(event.target as HTMLElement).matches("textarea,input")) setTyping(false);
+            if (typing && (event.target as Element).closest("button") && !(event.target as Element).closest(".mobile-rich")) {
+              (document.activeElement as HTMLElement)?.blur();
+            }
           }}
         >
           <header>
             <button disabled={locked} onClick={() => (valid ? setDiscard(true) : clear())}>
               取消
             </button>
-            <b>
-              快速记录{" "}
+            <button className="editor-title" type="button" aria-label="快速记录" aria-description="轻点收起键盘"
+              onClick={() => (document.activeElement as HTMLElement)?.blur()}>
+              快速记录
               <small>
                 <LockKeyhole size={13} />
                 {processing ||
@@ -361,11 +434,20 @@ function App() {
                       ? "草稿仅存本机"
                       : "仅存本机")}
               </small>
-            </b>
+            </button>
             <button className="done" disabled={!valid || locked} onClick={submit}>
               {saving ? "保存中" : "保存"}
             </button>
           </header>
+          {(meta.title || meta.tags || meta.summary || meta.magpieOriginal) && (
+            <details className="ai-applied">
+              <summary>{meta.title || "整理结果"} · 编辑</summary>
+              <input aria-label="标题" value={meta.title} placeholder="标题" onChange={e => setMeta({ ...meta, title: e.target.value })} />
+              <input aria-label="标签" value={meta.tags} placeholder="标签，用逗号分隔" onChange={e => setMeta({ ...meta, tags: e.target.value })} />
+              {meta.summary && <p>{meta.summary}</p>}
+              {meta.magpieOriginal && <details><summary>整理前的转写</summary><p>{meta.magpieOriginal}</p></details>}
+            </details>
+          )}
           <Recordings
             files={audio}
             disabled={locked}
@@ -374,38 +456,24 @@ function App() {
               void invoke("drop_audio", { name }).catch(() => setProblem("未能清除本机暂存的录音。"));
             }}
           />
-          <textarea
+          <RichBody
             ref={input}
             disabled={locked}
+            label="记录内容"
             placeholder={audio.length ? "校对转写或补充文字…" : "记下此刻的想法…"}
-            aria-label="记录内容"
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            photos={files}
+            onChange={setBody}
+            onPhotos={next => {
+              if (files.some((file, i) => file !== next[i])) draft.current.id = identifier();
+              replacePhotos(next as File[]);
+            }}
+            error={setProblem}
           />
           {files.length > 0 && (
-            <div className="photos">
-              <div className="previews">
-                {files.map((file, i) => (
-                  <div key={i}>
-                    <Photo file={file} />
-                    <button
-                      aria-label="移除图片"
-                      disabled={locked}
-                      onClick={() => {
-                        draft.current.id = identifier();
-                        replacePhotos(files.filter((_, j) => j !== i));
-                      }}
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button className="ocr-action" disabled={locked} onClick={tap(recognize)}>
-                <ScanText size={18} />
-                提取图片文字
-              </button>
-            </div>
+            <button className="ocr-action" disabled={locked} onClick={tap(recognize)}>
+              <ScanText size={18} /> 提取图片文字
+            </button>
           )}
           <div className="source">
             <Link2 size={17} />
@@ -416,7 +484,7 @@ function App() {
               placeholder="添加来源链接"
               onChange={(e) => setSource(e.target.value)}
             />
-            <button disabled={locked} onClick={tap(() => pickImages(true))}>
+            <button disabled={locked} onClick={tap(() => pickImages("files"))}>
               从文件选图
             </button>
           </div>
@@ -428,7 +496,7 @@ function App() {
               <Mic size={20} />
               <span>语音</span>
             </button>
-            <button aria-label="拍照" disabled={locked} onClick={tap(() => camera.current?.click())}>
+            <button aria-label="拍照" disabled={locked} onClick={tap(() => pickImages("camera"))}>
               <Camera size={20} />
               <span>拍照</span>
             </button>
@@ -436,6 +504,12 @@ function App() {
               <ImagePlus size={20} />
               <span>相册</span>
             </button>
+            <OrganizeButton fields={{ ...meta, body }} photos={files} audio={!!audio.length} disabled={locked}
+              apply={next => {
+                setMeta({ title: next.title, tags: next.tags, summary: next.summary, magpieOriginal: next.magpieOriginal || "" });
+                setBody(next.body);
+                void feedback("selection");
+              }} />
           </footer>
           {discard && (
             <div className="backdrop">
@@ -472,9 +546,12 @@ function App() {
           expanded={expanded}
           reload={reload}
           onUpdate={(note) => setRecords((prev) => prev.map((n) => (n.id === note.id ? note : n)))}
-          record={tap(() => begin())}
+          record={() => {
+            begin();
+            void feedback();
+          }}
           voice={voice}
-          camera={() => camera.current?.click()}
+          camera={() => pickImages("camera")}
           album={() => void pickImages()}
         />
       </div>

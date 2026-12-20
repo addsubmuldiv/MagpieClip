@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import UniformTypeIdentifiers
 import ImageIO
@@ -13,7 +14,7 @@ private func copyImage(_ url: URL, to dest: URL) throws -> String {
     return mime
 }
 
-@MainActor private final class ImagePicker: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+@MainActor private final class ImagePicker: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     static var active: ImagePicker?
     let folder: URL
     let limit: Int
@@ -24,9 +25,21 @@ private func copyImage(_ url: URL, to dest: URL) throws -> String {
         self.finish = finish
     }
 
-    func present(from root: UIViewController, files: Bool) {
+    // 滑选松手时 WebView 不一定允许触发文件输入框。两处拍照都从这里打开系统相机。
+    func present(from root: UIViewController, source: UInt8) async {
         let sheet: UIViewController
-        if files {
+        if source == 2 {
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return fail("unavailable") }
+            let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard allowed else { return fail("denied") }
+            guard root.viewIfLoaded?.window != nil, root.presentedViewController == nil else { return complete(nil) }
+            let camera = UIImagePickerController()
+            camera.sourceType = .camera
+            camera.cameraCaptureMode = .photo
+            camera.modalPresentationStyle = .fullScreen
+            camera.delegate = self
+            sheet = camera
+        } else if source == 1 {
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
             picker.allowsMultipleSelection = limit > 1
             picker.delegate = self
@@ -43,6 +56,36 @@ private func copyImage(_ url: URL, to dest: URL) throws -> String {
         }
         sheet.presentationController?.delegate = self
         root.present(sheet, animated: true)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true) { self.complete([]) }
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController,
+                               didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        let dest = folder.appendingPathComponent("0")
+        // 相机通常只返回 UIImage。优先保留原文件，没有文件时异步编码，避免阻塞关闭动画。
+        let file = info[.imageURL] as? URL
+        let image = info[.originalImage] as? UIImage
+        picker.dismiss(animated: true) {
+            Task {
+                let mime = await Task.detached { () -> String? in
+                    if let file, let type = try? copyImage(file, to: dest) { return type }
+                    guard let data = image?.jpegData(compressionQuality: 0.95),
+                          (1 ... 40 * 1024 * 1024).contains(data.count) else { return nil }
+                    do { try data.write(to: dest, options: .atomic); return "image/jpeg" }
+                    catch { return nil }
+                }.value
+                self.complete(mime.map { [$0] })
+            }
+        }
+    }
+
+    func fail(_ reason: String) {
+        guard Self.active === self else { return }
+        Self.active = nil
+        finish(reason)
     }
 
     func complete(_ types: [String]?) {
@@ -87,7 +130,7 @@ private func copyImage(_ url: URL, to dest: URL) throws -> String {
 }
 
 @_cdecl("magpie_pick_images")
-func pickImages(_ files: Bool, _ limit: UInt8, _ directory: UnsafePointer<CChar>, _ ticket: UInt,
+func pickImages(_ source: UInt8, _ limit: UInt8, _ directory: UnsafePointer<CChar>, _ ticket: UInt,
                 _ callback: @escaping @convention(c) (UInt, UnsafePointer<CChar>?) -> Void) {
     let folder = URL(fileURLWithPath: String(cString: directory), isDirectory: true)
     Task { @MainActor in
@@ -98,6 +141,6 @@ func pickImages(_ files: Bool, _ limit: UInt8, _ directory: UnsafePointer<CChar>
             reply.withCString { callback(ticket, $0) }
         }
         ImagePicker.active = picker
-        picker.present(from: root, files: files)
+        await picker.present(from: root, source: source)
     }
 }

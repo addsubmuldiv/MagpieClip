@@ -1,6 +1,18 @@
-export function draftMarkdown(v) {
+import {photoMark,photoParts} from "./inline-photos.js";
+export function draftMarkdown(v, exporting=false) {
   const front=["title","source","summary","tags"].map(k=>k+": "+JSON.stringify(k==="tags"?v.tags.split(/[,，、]/).map(t=>t.trim()).filter(Boolean):v[k]||""));
-  return "---\n"+front.join("\n")+"\n---\n\n"+(v.thought?"## 我的想法\n\n"+v.thought+"\n\n":"")+"## 摘录\n\n"+v.body;
+  // 编辑草稿只持有新增附件，导出改动时不能把原图的编号指向另一张图。
+  let body=v.body;
+  if(exporting){
+    const count=Number(v.originalCount||0);
+    const added=JSON.parse(v.addedPhotos||"[]");
+    if(!Array.isArray(added)||!Number.isInteger(count)||count<0||count+added.length>8)throw Error("草稿中的图片信息不完整。");
+    if(added.length)front.push("images: "+JSON.stringify(added));
+    if(v.magpieOriginal)front.push("magpieOriginal: "+JSON.stringify(v.magpieOriginal));
+    if(count)body=photoParts(body,count+added.length).map(({image,text})=>
+      image===undefined?text:image<count?"（原记录图片 "+(image+1)+"）":photoMark(image-count)).join("");
+  }
+  return "---\n"+front.join("\n")+"\n---\n\n"+(v.thought?"## 我的想法\n\n"+v.thought+"\n\n":"")+"## 摘录\n\n"+body;
 }
 
 export function resolveEdit(entry,{identity,notes,readOnly}){
@@ -38,7 +50,7 @@ export function createDraftLibrary(host){
     const row=await resume(key);
     if(!row)return;
     const content=draftMarkdown(row.values);
-    return {content,exportCopy:()=>{verify(key);return host.exportText(content);}};
+    return {content,exportCopy:()=>{verify(key);return host.exportText(draftMarkdown(row.values,true));}};
   }
   async function remove(key){verify(key);await host.remove(key);}
   async function scope(expected){

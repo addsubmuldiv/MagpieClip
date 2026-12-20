@@ -10,7 +10,6 @@ export const initial = {
   favorite: false,
   later: false,
   thought: false,
-  reading: "",
   relation: "",
   days: 0,
   tag: "",
@@ -33,18 +32,27 @@ export const relations = {
   duplicate: "重复内容",
   related: "同一来源",
 };
-export const readings = {
-  unread: "未读",
-  read: "已读",
-};
 // 旧版常用搜索把资料类型和标记都放在 kind。
 export function normalizeFilters(value) {
   const f = { ...initial, ...value };
   if (Object.hasOwn(marks, f.kind)) f[f.kind] = true;
-  if (Object.hasOwn(readings, f.kind)) f.reading = f.kind;
+  // 旧版阅读状态不再作为隐形条件缩小手机的查找范围。
+  delete f.reading;
   if (Object.hasOwn(relations, f.kind)) f.relation = f.kind;
   if (!Object.hasOwn(kinds, f.kind)) f.kind = "";
   return f;
+}
+
+// 去掉阅读条件后，原先不同的常用搜索可能相同或变成全库搜索。
+export function normalizeSavedSearches(saved) {
+  if (!Array.isArray(saved)) return [];
+  const unique = new Map();
+  for (const value of saved) {
+    const f = normalizeFilters(value);
+    if (!Object.keys(initial).every((key) => typeof f[key] === typeof initial[key])) continue;
+    if (searchLabel(f)) unique.set(JSON.stringify(f), f);
+  }
+  return [...unique.values()];
 }
 
 export function find(index, filters, hits = []) {
@@ -53,7 +61,6 @@ export function find(index, filters, hits = []) {
   const parts = [];
   if (kind === "image") parts.push("type:image");
   for (const key of Object.keys(marks)) if (f[key]) parts.push("is:" + key);
-  if (f.reading) parts.push("is:" + f.reading);
   if (f.relation) parts.push("is:" + f.relation);
   if (days) parts.push("days:" + days);
   if (tag) parts.push("tag:" + JSON.stringify(tag));
@@ -85,7 +92,6 @@ export function searchLabel(f) {
     f.text.trim(),
     f.kind && kinds[f.kind],
     ...Object.entries(marks).map(([key, label]) => f[key] && label),
-    readings[f.reading],
     relations[f.relation],
     f.days === 1 ? "今天" : f.days ? "近 " + f.days + " 天" : "",
     f.tag && "#" + f.tag,

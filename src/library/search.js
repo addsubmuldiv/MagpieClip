@@ -19,7 +19,7 @@ function joinQuery(keywords,filters){
   return [keywords.trim(),...filters.map(f=>f.raw)].filter(Boolean).join(" ");
 }
 const flags={
-  "is:unread":"未读","is:read":"已读","is:favorite":"收藏","is:later":"稍后阅读","is:pinned":"置顶",
+  "type:audio":"录音","type:link":"网页","type:plain":"随手记","is:favorite":"收藏","is:later":"稍后阅读","is:pinned":"置顶",
   "type:text":"有正文","type:image":"含图片","is:thought":"有个人想法","is:untagged":"无标签",
   "is:duplicate":"重复内容","is:related":"同源摘录","location:local":"本地","location:nas":"NAS"
 };
@@ -110,8 +110,6 @@ function filterForm(form,text,index,topics){
         const active=positive.find(f=>f.name===fieldName&&key(f.value)===fieldValue);
         const control=button(flags[raw],()=>{
           if(active)return remove(active);
-          const opposite=raw==="is:read"?"unread":raw==="is:unread"?"read":"";
-          if(opposite)parts.filters=parts.filters.filter(f=>f.neg||f.name!=="is"||key(f.value)!==opposite);
           set(raw,fieldName==="location"?["location"]:[]);
         });
         control.setAttribute("aria-pressed",String(!!active));
@@ -119,8 +117,8 @@ function filterForm(form,text,index,topics){
       }
       fields.append(row);
     }
-    options("状态",["is:unread","is:read","is:favorite","is:later","is:pinned"]);
-    options("内容",["type:text","type:image","is:thought","is:untagged"]);
+    options("标记",["is:favorite","is:later","is:pinned"]);
+    options("内容",["type:plain","type:audio","type:link","type:text","type:image","is:thought","is:untagged"]);
     function add(name,label,items){
       const options=items.filter(([v])=>!positive.some(f=>f.name===name&&key(f.value)===key(v)));
       if(!items.length)return;

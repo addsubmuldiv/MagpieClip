@@ -23,12 +23,16 @@ export type QuickDraft = {
   created: string;
   body: string;
   source: string;
+  title?: string;
+  tags?: string;
+  summary?: string;
+  magpieOriginal?: string;
   audio?: string[];
   count: number;
 };
 // 图片放在独立事务里。输入文字不会重复序列化大文件，旧事务也不会覆盖新选择。
 let database: Promise<IDBDatabase> | undefined;
-async function photos(files?: File[], id?: string) {
+async function photos(files?: File[], id?: string, key = "current") {
   if (!database)
     database = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open("magpie.mobile.drafts", 1);
@@ -42,10 +46,10 @@ async function photos(files?: File[], id?: string) {
     const store = tx.objectStore("photos");
     let result: File[] = [];
     if (files) {
-      if (files.length) store.put({ files, id }, "current");
-      else store.delete("current");
+      if (files.length) store.put({ files, id }, key);
+      else store.delete(key);
     } else {
-      const req = store.get("current");
+      const req = store.get(key);
       req.onsuccess = () => {
         if (req.result?.id === id) result = req.result.files;
       };
@@ -54,9 +58,9 @@ async function photos(files?: File[], id?: string) {
     tx.onabort = () => reject(tx.error);
   });
 }
-export function writePhotos(id: string, files: File[]) {
-  return photos(files, id);
+export function writePhotos(id: string, files: File[], key?: string) {
+  return photos(files, id, key);
 }
-export function readPhotos(id: string) {
-  return photos(undefined, id);
+export function readPhotos(id: string, key?: string) {
+  return photos(undefined, id, key);
 }

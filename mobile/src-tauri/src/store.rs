@@ -23,6 +23,16 @@ pub struct Capture {
     pub source: String,
     pub note: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tags: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    #[serde(
+        default,
+        rename = "magpieOriginal",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub original: String,
     pub count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio: Vec<String>,
@@ -75,7 +85,14 @@ fn check(c: &Capture) -> Result<()> {
         || c.audio
             .iter()
             .any(|file| !media::valid_name(file) || !media::is_audio(file))
-        || c.body.len() + c.note.len() + c.title.len() + c.source.len() > MAX_TEXT
+        || c.body.len()
+            + c.note.len()
+            + c.title.len()
+            + c.source.len()
+            + c.tags.len()
+            + c.summary.len()
+            > MAX_TEXT
+        || c.original.len() > MAX_TEXT
         || (c.count == 0
             && c.audio.is_empty()
             && c.body.trim().is_empty()
@@ -225,7 +242,7 @@ impl Store {
             publish(&self.root.join("library/attachments").join(name), &bytes)?;
         }
         publish(&manifest, &serialized)?;
-        // 清单落盘后由收件箱接管。延迟到重试导入时删除，可能误删新草稿引用的同名录音。
+        // 清单落盘后由导入队列接管。延迟到重试导入时删除，可能误删新草稿引用的同名录音。
         for file in &c.audio {
             let _ = self.drop_audio(file);
         }
@@ -237,7 +254,7 @@ impl Store {
         let c: Capture = serde_json::from_slice(&fs::read(path.join("manifest.json"))?)?;
         check(&c)?;
         if c.id != id {
-            return Err("收件不匹配".into());
+            return Err("导入的记录与原件不符".into());
         }
         if !self.recorded(id)? {
             for n in 0..c.count {
@@ -299,12 +316,16 @@ impl Store {
             return Err("已经导入".into());
         }
         if !dir.join("manifest.json").is_file() {
-            dir = self.incoming.as_ref().ok_or("收件不可用")?.join(id);
+            dir = self
+                .incoming
+                .as_ref()
+                .ok_or("暂时无法读取待导入的资料")?
+                .join(id);
         }
         let item: Capture = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
         check(&item)?;
         if item.id != id {
-            return Err("收件不匹配".into());
+            return Err("导入的记录与原件不符".into());
         }
         Ok(item)
     }
@@ -392,33 +413,61 @@ impl Store {
         let mut files = vec![];
         for n in 0..c.count {
             let path = dir.join(format!("{n}.bin"));
-            let mut bytes = image(&path)?;
-            let png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
-            let jpg = bytes.starts_with(&[255, 216, 255]);
-            let ext = if (png || jpg) && bytes.len() <= 3 * 1024 * 1024 {
-                if png {
-                    "png"
-                } else {
-                    "jpg"
-                }
-            } else {
-                // 转换只影响桌面兼容副本。原文件不随收件目录清理。
-                publish(&self.root.join(format!("originals/{id}/{n}.bin")), &bytes)?;
-                let output = dir.join(format!("{n}.jpg"));
-                if !output.exists() {
-                    convert(&path, &output)?;
-                }
-                bytes = image(&output)?;
-                if !bytes.starts_with(&[255, 216, 255]) || bytes.len() > 3 * 1024 * 1024 {
-                    return Err("无法转换照片".into());
-                }
-                "jpg"
-            };
-            let name = format!("{:x}.{ext}", Sha256::digest(&bytes));
-            publish(&self.root.join("library/attachments").join(&name), &bytes)?;
+            let name = self.archive_image(&path, &dir, id, n, convert)?;
             files.push(name);
         }
         Ok(Prepared { capture: c, files })
+    }
+
+    fn archive_image(
+        &self,
+        path: &Path,
+        dir: &Path,
+        id: &str,
+        n: usize,
+        convert: fn(&Path, &Path) -> Result<()>,
+    ) -> Result<String> {
+        let mut bytes = image(path)?;
+        let png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+        let jpg = bytes.starts_with(&[255, 216, 255]);
+        let ext = if (png || jpg) && bytes.len() <= 3 * 1024 * 1024 {
+            if png {
+                "png"
+            } else {
+                "jpg"
+            }
+        } else {
+            // 转换只影响桌面兼容副本。原文件不随收件目录清理。
+            publish(&self.root.join(format!("originals/{id}/{n}.bin")), &bytes)?;
+            let output = dir.join(format!("{n}.jpg"));
+            if !output.exists() {
+                convert(path, &output)?;
+            }
+            bytes = image(&output)?;
+            if !bytes.starts_with(&[255, 216, 255]) || bytes.len() > 3 * 1024 * 1024 {
+                return Err("无法转换照片".into());
+            }
+            "jpg"
+        };
+        let name = format!("{:x}.{ext}", Sha256::digest(&bytes));
+        publish(&self.root.join("library/attachments").join(&name), &bytes)?;
+        Ok(name)
+    }
+
+    // 已有笔记新增照片时也走同一套格式转换和校验。临时文件不进入新记录的恢复队列。
+    pub fn edit_image(
+        &self,
+        bytes: &[u8],
+        convert: fn(&Path, &Path) -> Result<()>,
+    ) -> Result<String> {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE {
+            return Err("图片超限".into());
+        }
+        let tmp = tempfile::tempdir_in(&self.root)?;
+        let input = tmp.path().join("0.bin");
+        publish(&input, bytes)?;
+        let id = format!("{:x}", Sha256::digest(bytes));
+        self.archive_image(&input, tmp.path(), &id, 0, convert)
     }
 
     pub fn commit(&self, prepared: &Prepared, markdown: &str) -> Result<()> {
@@ -461,7 +510,7 @@ impl Store {
         })
     }
 
-    // SQLite 只负责排序，原文和版本来自同一次读取。收件箱只要第一页，
+    // SQLite 只负责排序，原文和版本来自同一次读取。知识库只要第一页，
     // 查找时由前端串行读取其余页，避免把整个库塞进一次 IPC。
     pub fn page(&self, offset: u32) -> Result<Vec<(String, String, String)>> {
         let mut query = self.db.prepare(
@@ -482,6 +531,16 @@ impl Store {
 
     // 只允许修改已有记录。应用内写入共用同一把锁，丢弃过期详情页的写入。
     pub fn update(&self, id: &str, version: &str, raw: &str) -> Result<String> {
+        self.update_with_images(id, version, raw, None)
+    }
+
+    pub fn update_with_images(
+        &self,
+        id: &str,
+        version: &str,
+        raw: &str,
+        images: Option<&[String]>,
+    ) -> Result<String> {
         if !valid_id(id)
             || !self.recorded(id)?
             || crate::nas::identity(raw).as_deref() != Some(id)
@@ -492,11 +551,29 @@ impl Store {
         let dir = self.root.join("library");
         let path = dir.join(format!("{id}.md"));
         let old = fs::read(&path)?;
-        if crate::nas::attachments(std::str::from_utf8(&old)?)? != crate::nas::attachments(raw)? {
-            return Err("校对时请保留原有附件".into());
-        }
         if format!("{:x}", Sha256::digest(&old)) != version {
             return Err("记录已变化".into());
+        }
+        let before = crate::nas::attachments(std::str::from_utf8(&old)?)?;
+        let after = crate::nas::attachments(raw)?;
+        if let Some(expected) = images {
+            if !before
+                .iter()
+                .filter(|p| media::is_audio(p))
+                .eq(after.iter().filter(|p| media::is_audio(p)))
+                || !expected
+                    .iter()
+                    .eq(after.iter().filter(|p| !media::is_audio(p)))
+            {
+                return Err("附件清单不一致".into());
+            }
+            for name in expected {
+                if !before.contains(name) {
+                    self.attachment(name)?;
+                }
+            }
+        } else if before != after {
+            return Err("校对时请保留原有附件".into());
         }
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(raw.as_bytes())?;
@@ -577,6 +654,9 @@ mod tests {
             created: "2026-12-19T20:00:00.000+08:00".into(),
             body: "文字".into(),
             title: String::new(),
+            tags: String::new(),
+            summary: String::new(),
+            original: String::new(),
             source: String::new(),
             note: String::new(),
             count: 2,
@@ -586,6 +666,68 @@ mod tests {
 
     fn no_conversion(_: &Path, _: &Path) -> Result<()> {
         Err("不支持的图片".into())
+    }
+
+    #[test]
+    fn organization_fields_survive_recovery_and_old_receipts_still_load() -> Result<()> {
+        let legacy = serde_json::to_value(sample())?;
+        for field in ["tags", "summary", "magpieOriginal"] {
+            assert!(legacy.get(field).is_none());
+        }
+        let capture = Capture {
+            count: 0,
+            tags: "轮渡，时刻表".into(),
+            summary: "图片说明（AI）：轮渡时刻表".into(),
+            original: "嗯，九点出发".into(),
+            ..serde_json::from_value::<Capture>(legacy)?
+        };
+        let temp = tempfile::tempdir()?;
+        let open = || Store::open(temp.path().to_owned(), None);
+        open()?.accept(&capture)?;
+        let saved = open()?.prepare(&capture.id, no_conversion)?.capture;
+        assert_eq!(saved.tags, capture.tags);
+        assert_eq!(saved.summary, capture.summary);
+        assert_eq!(saved.original, capture.original);
+        Ok(())
+    }
+
+    #[test]
+    fn inline_image_edits_check_version_and_attachment_manifest() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = Store::open(temp.path().to_owned(), None)?;
+        let c = Capture {
+            count: 0,
+            ..sample()
+        };
+        db.accept(&c)?;
+        let prepared = db.prepare(&c.id, no_conversion)?;
+        let raw = format!("---\nmagpieId: \"{}\"\n---\n\n## 摘录\n\n正文\n", c.id);
+        db.commit(&prepared, &raw)?;
+        let version = &db.page(0)?[0].2;
+        let name = db.edit_image(PNG, no_conversion)?;
+        let edited = format!("{raw}\n![图片1]\n\n![MagpieClip](attachments/{name})\n");
+        let expected = Some(std::slice::from_ref(&name));
+        assert!(db.update(&c.id, version, &edited).is_err());
+        assert!(db
+            .update_with_images(&c.id, version, &edited, Some(&[]))
+            .is_err());
+        let missing = format!("{}.png", "0".repeat(64));
+        assert!(db
+            .update_with_images(
+                &c.id,
+                version,
+                &edited.replace(&name, &missing),
+                Some(&[missing])
+            )
+            .is_err());
+        let next = db.update_with_images(&c.id, version, &edited, expected)?;
+        assert_eq!(db.attachment(&name)?, PNG);
+        assert!(db
+            .update_with_images(&c.id, version, &raw, Some(&[]))
+            .is_err());
+        db.update_with_images(&c.id, &next, &raw, Some(&[]))?;
+        assert_eq!(db.page(0)?[0].1, raw);
+        Ok(())
     }
 
     #[test]
@@ -622,6 +764,9 @@ mod tests {
         let rows = db.page(0)?;
         let version = &rows[0].2;
         assert!(db.update(&c.id, version, &header).is_err());
+        assert!(db
+            .update_with_images(&c.id, version, &header, Some(&[]))
+            .is_err());
         let edited = md.replace("## 摘录", "## 摘录\n校对后");
         db.update(&c.id, version, &edited)?;
         assert_ne!(memory_version(&md), memory_version(&edited));

@@ -680,3 +680,32 @@ test("原始录音随校对保留，独立限制大小、摘要、权限、版�
   fs.unlinkSync(path.join(backup,pathName));
   assert.deepEqual(JSON.parse(admin(dir,"import",backup)).missing,[pathName]);
 });
+
+test("个人库研究转交限定接收电脑、账号、原文与模型，重复投递保留已交付报告",{skip},async t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-report-")),dir=path.join(tmp,"active");
+  init(dir);
+  const {server,address}=await start(dir,true);
+  t.after(async()=>{await stop(server);fs.rmSync(tmp,{recursive:true,force:true});});
+  const phone=await pair(dir,address),mac=await pair(dir,address),other=await pair(dir,address);
+  const api=async(c,action,fields={})=>JSON.parse((await c.request("POST","/v1/reports",JSON.stringify({action,...fields}))).data);
+  const grant={recipient:digest("model"),model:"demo",network:true};
+  const item={id:"a".repeat(32),hash:digest("text"),query:"memory",recipient:grant.recipient,budget:1050000};
+  await assert.rejects(api(phone,"submit",item),/409/);
+  await api(mac,"enable",grant);
+  assert.equal((await api(phone,"info")).model,"demo");
+  await assert.rejects(api(phone,"submit",{...item,recipient:digest("other")}),/409/);
+  await api(phone,"submit",item);await api(phone,"submit",item);
+  await assert.rejects(api(other,"poll"),/403/);
+  assert.equal((await api(mac,"poll")).jobs.length,1);
+  assert.equal((await api(mac,"poll")).jobs[0].budget,1050000);
+  const report={text:"验证报告",refs:[],warnings:[]};
+  await assert.rejects(api(other,"finish",{...item,report}),/403/);
+  await api(mac,"finish",{...item,report});
+  await api(phone,"submit",item);
+  assert.equal((await api(mac,"poll")).jobs.length,0);
+  assert.deepEqual((await api(phone,"result",item)).report,report);
+  await assert.rejects(api(other,"result",item),/403/);
+  await assert.rejects(api(phone,"result",{...item,hash:digest("new")}),/409/);
+  await api(mac,"disable");
+  assert.deepEqual(await api(phone,"info"),{});
+});

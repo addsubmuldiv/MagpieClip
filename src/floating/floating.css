@@ -1,6 +1,6 @@
-/* 浮动条/结果面板：「鹊羽」主题——拾趣的品牌色系。
-   喜鹊羽毛的靛青→孔雀蓝虹彩渐变做品牌色，AI 阅读工具的气质：
-   表面冷净，强调色饱满，选中/进行中用渐变点亮。原生窗口阴影 + 自主配色。 */
+@import "../shared/brand.css";
+
+/* 浮动条和面板沿用全局交互色，正文选区保持中性。 */
 :root {
   --surf: #ffffff;
   --menu-bg: #ffffff; /* 二级菜单底：与胶囊同色（2026-10-09 用户反馈不一致；层级感改由竖排行结构表达） */
@@ -21,22 +21,16 @@
   --text: #1c1c24;
   --sec: #85858f;
   --line: rgba(28, 28, 46, 0.08);
-  --hov: rgba(94, 92, 230, 0.07);
-  --press: rgba(94, 92, 230, 0.13);
-  /* 品牌色：靛蓝紫 → 孔雀蓝（鹊羽渐变的两端） */
-  --accent: #5e5ce6;
-  --accent-strong: #5e5ce6;
-  --accent-soft: rgba(94, 92, 230, 0.1);
-  --accent-active: rgba(94, 92, 230, 0.16);
+  --hov: var(--sky-hover);
+  --press: var(--sky-press);
   /* 正文选中高亮（::selection）：中性墨色低透明 tint——选中是操作反馈，
      不给内容染色（品牌紫 tint 在暗底上浑浊发紫，2026-11-05 用户否掉） */
   --selection: rgba(28, 28, 46, 0.12);
   /* 原文 hover 可编辑暗示：中性、比选中更淡（品牌紫整片罩在暗底上发紫，
      2026-11-05 用户否掉） */
   --edit-hint: rgba(28, 28, 46, 0.04);
-  --on-accent: #ffffff;
   --err: #e5484d;
-  --pulse: #ee8c2a; /* 呼吸/进行中指示：暖橙（区别品牌靛紫与错误红） */
+  --pulse: #ee8c2a; /* 呼吸/进行中指示：暖橙（区别品牌蓝与错误红） */
   --source: #4d5a75; /* 原文引用文字：中性灰蓝（大面积长文阅读舒适度优先） */
   --source-line: rgba(74, 99, 176, 0.32); /* 原文区左侧引用竖线 */
   --ok: #2fa14c;
@@ -50,12 +44,11 @@
   --menu-out-curve: cubic-bezier(0.55, 0, 1, 0.45);
   /* 悬浮操作层「反色面」（用户定稿 2026-10-20）：浮层永远取主题的反极性，
      双主题都是最大对比——亮色主题墨底白字（Dynamic Island / Linear 徽章
-     语言），暗色主题近白底墨字；hover = 实心品牌色 + 白字，默认服务标记 =
+     语言），暗色主题近白底墨字；hover = 实心浅蓝底 + 深色字，默认服务标记 =
      品牌色文字。半透明与投影都不可用：叠正文会透字/糊成灰斑 */
   --ink-bg: #1c1c24;
   --ink-border: transparent;
   --ink-text: rgba(255, 255, 255, 0.82);
-  --ink-accent: #a6a4ff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -67,15 +60,8 @@
     --text: #ededf4;
     --sec: #9a9aa8;
     --line: rgba(237, 237, 244, 0.1);
-    --hov: rgba(125, 122, 255, 0.1);
-    --press: rgba(125, 122, 255, 0.16);
-    --accent: #8684ff;
-    --accent-strong: #a6a4ff; /* 深底上的选中文字/图标色（对比度 > 7:1） */
-    --accent-soft: rgba(134, 132, 255, 0.14);
-    --accent-active: rgba(134, 132, 255, 0.22); /* 选中态背景 tint */
     --selection: rgba(255, 255, 255, 0.16);
     --edit-hint: rgba(255, 255, 255, 0.05);
-    --on-accent: #ffffff;
     --err: #ff6b61;
     --pulse: #ff9f0a;
     --source: #94a0bd;
@@ -84,7 +70,6 @@
     --ink-bg: #f4f4f6;
     --ink-border: transparent;
     --ink-text: #1c1c24;
-    --ink-accent: #5e5ce6;
     }
 
   /* 表面 token：not(.theme-light) 特异度 (0,2,0)——须压过 html.win 的
@@ -109,17 +94,10 @@
   --text: #1c1c24;
   --sec: #85858f;
   --line: rgba(28, 28, 46, 0.08);
-  --hov: rgba(94, 92, 230, 0.07);
-  --press: rgba(94, 92, 230, 0.13);
-  --accent: #5e5ce6;
-  --accent-strong: #5e5ce6;
-  --accent-soft: rgba(94, 92, 230, 0.1);
-  --accent-active: rgba(94, 92, 230, 0.16);
   --selection: rgba(28, 28, 46, 0.12);
   /* 原文 hover 可编辑暗示：中性、比选中更淡（品牌紫整片罩在暗底上发紫，
      2026-11-05 用户否掉） */
   --edit-hint: rgba(28, 28, 46, 0.04);
-  --on-accent: #ffffff;
   --err: #e5484d;
   --pulse: #ee8c2a;
   --source: #4d5a75;
@@ -128,7 +106,6 @@
   --ink-bg: #1c1c24;
   --ink-border: transparent;
   --ink-text: rgba(255, 255, 255, 0.82);
-  --ink-accent: #a6a4ff;
 }
 
 :root.theme-dark {
@@ -141,15 +118,8 @@
   --text: #ededf4;
   --sec: #9a9aa8;
   --line: rgba(237, 237, 244, 0.1);
-  --hov: rgba(125, 122, 255, 0.1);
-  --press: rgba(125, 122, 255, 0.16);
-  --accent: #8684ff;
-  --accent-strong: #a6a4ff;
-  --accent-soft: rgba(134, 132, 255, 0.14);
-  --accent-active: rgba(134, 132, 255, 0.22);
   --selection: rgba(255, 255, 255, 0.16);
   --edit-hint: rgba(255, 255, 255, 0.05);
-  --on-accent: #ffffff;
   --err: #ff6b61;
   --pulse: #ff9f0a;
   --source: #94a0bd;
@@ -158,7 +128,6 @@
   --ink-bg: #f4f4f6;
   --ink-border: transparent;
   --ink-text: #1c1c24;
-  --ink-accent: #5e5ce6;
 }
 
 /* 正文可选中区域（原文 contentEditable / 结果 / 提取列表 / 面板体）的选中
@@ -403,15 +372,15 @@ body,
   margin-left: 1px;
 }
 
-/* 徽标不再单独配 hover 色：随整钮统一实底 hover 转白（与其他动作一致，
+/* 徽标不再单独配 hover 色：随整钮统一实底 hover 变色（与其他动作一致，
    2026-10-25 用户反馈不一致）；置于 .open 规则之后，展开中被悬停时也归一 */
 .action.more.syn-hover {
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--on-action);
+  background: var(--action);
 }
 
 .action.more.syn-hover b {
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 /* 窄单列浮出菜单：胶囊动作 ⌄ 与面板项 ⌄ 共用（二级形式全局统一）。
@@ -446,13 +415,10 @@ body,
   text-align: left;
 }
 
-/* hover = 品牌色实底 + 白字（2026-10-25 定稿，与结果窗 chips/胶囊堆的浮层
-   hover 语言一致、原生 macOS 菜单行同形态）：蓝字在深底上对比 ~4:1 发闷，
-   实底白字 7:1+，「亮」由填充给。着色只有 .syn-hover 一条通道（原生 :hover
-   已摘除，理由见 .action 规则注释） */
+/* 菜单与胶囊共用实底悬停色，非 key 窗口只使用合成 hover。 */
 .mitem.syn-hover {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .action {
@@ -483,15 +449,12 @@ body,
 }
 
 .action.syn-hover {
-  /* hover = 品牌色实底 + 白字（2026-10-25 定稿）：与二级菜单/结果窗 chips/
-     胶囊堆的浮层 hover 语言统一（原生控制中心按钮同形态）——蓝字在深底上
-     对比 ~4:1 发闷，实底白字 7:1+，「亮」由填充给（旧定稿「只变色不铺底」
-     翻案）。着色只有 .syn-hover 一条通道（2026-11-22 摘除原生 :hover）：
+  /* 着色只有 .syn-hover 一条通道（2026-11-22 摘除原生 :hover）：
      非 key 窗口被点击激活后 WebKit 会渲染原生 :hover 但样式重算不保证，
      残留挂在非光标元素上（双亮实测：光标在总结、二维码仍亮）；窗口激活后
      原生通道与合成通道各说各话，摘掉原生后残留从根上不存在 */
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .action:active {
@@ -499,14 +462,12 @@ body,
   filter: brightness(0.88);
 }
 
-/* 暗色主题胶囊文字提亮（用户反馈 2026-10-25）：--text #ededf4 在墨面上
-   偏灰，纯白更脆；图标经 .ic inherit 一并提亮。hover 仍走上面的实心
-   品牌色（白字不变，只有底色在变） */
-:root.theme-dark .bar .action {
+/* 暗色胶囊默认用白字，悬停时保留浅蓝底上的深色文字。 */
+:root.theme-dark .bar .action:not(.syn-hover) {
   color: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not(.theme-light) .bar .action {
+  :root:not(.theme-light) .bar .action:not(.syn-hover) {
     color: #ffffff;
   }
 }
@@ -560,7 +521,7 @@ body,
    图标随之回落 --text，无需单独覆盖 */
 
 .stage.suppress-hover .chip.primary {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 /* ---- 引擎/翻译服务选择行 ---- */
@@ -680,7 +641,7 @@ body,
 }
 
 .chip.primary {
-  color: var(--accent-strong);
+  color: var(--accent);
   font-weight: 590;
 }
 
@@ -966,7 +927,7 @@ body,
   /* 与面板 hover 语言一致（.action/.chip）：只变色不铺黑 */
   background: var(--accent-soft);
   border-color: transparent;
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 /* 二维码区（识图来源）：行结构复用 .extract-*。按钮常显不靠悬停——码常常
@@ -1047,7 +1008,7 @@ body,
 
 .ocr-source-wrap.has-result:has(> .ocr-split:hover),
 .ocr-source-wrap.has-result:has(> .ocr-split:active) {
-  border-bottom-color: var(--accent-strong, var(--accent));
+  border-bottom-color: var(--accent);
 }
 
 /* 系统减弱动态效果时跳过模式切换过渡 */
@@ -1271,18 +1232,18 @@ body,
   border-radius: 8px;
   /* 反色墨面（用户定稿 2026-10-20）：chip 叠在结果正文上，不透明墨底 +
      白字（任何半透明都会透字）；无边框无投影，暗色主题墨底叠暗面板靠
-     --ink-border 细白边立形；默认服务 = 浅靛文字（见下方 .primary） */
+     --ink-border 细白边立形；默认服务 = 浅蓝文字（见下方 .primary） */
   background: var(--ink-bg);
   border: 1px solid var(--ink-border);
   color: var(--ink-text);
 }
 
-/* hover = 蓝底白字（用户定稿 2026-10-20）：文字恒为白色，只有底色在变。
+/* hover = 浅蓝底深色字。
    syn-hover = 非 key 窗口合成 hover（结果窗不点击就要有 hover 反馈） */
 .ocr-menu-slot .chip.syn-hover {
-  background: var(--accent);
+  background: var(--action);
   border-color: transparent;
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 .ocr-menu-slot .chip:active {
@@ -1358,33 +1319,33 @@ body,
   color: inherit;
 }
 
-/* hover = 蓝底白字（与子菜单 chip 同款交互）：文字一律白，含展开态胶囊；
+/* hover = 浅蓝底深色字（与子菜单 chip 同款交互）：文字统一变色，含展开态胶囊；
    .ic 图标写死了 --sec 灰，必须一并显式覆盖（用户反馈：图标要跟文字同色）。
    .syn-hover = 非 key 窗口合成 hover（结果窗不点击就要有 hover 反馈，
    类由 useSynHover 挂在 .pitem 整颗胶囊上） */
 .rail .pitem.syn-hover {
-  background: var(--accent);
+  background: var(--action);
   border-color: transparent;
 }
 
 .rail .pitem.syn-hover .action,
 .rail .pitem.syn-hover .ic,
 .rail .pitem.syn-hover .pchev {
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
-/* 选中/展开态：只变文字色（浅靛在墨底上可读），不加底色 */
+/* 选中/展开态：只变文字色（浅蓝在墨底上可读），不加底色 */
 .rail .pitem.open .action,
 .rail .pitem.open .pchev {
   color: var(--ink-accent);
 }
 
-/* 展开态胶囊被悬停：同样走蓝底白字——本规则必须排在 .open 之后，
-   否则浅靛/深靛文字落在品牌色底上 = 蓝底蓝字（用户指出的拉跨点） */
+/* 展开态胶囊被悬停：同样走浅蓝底深色字——本规则必须排在 .open 之后，
+   否则浅蓝/深蓝文字落在品牌色底上 = 蓝底蓝字（用户指出的拉跨点） */
 .rail .pitem.open.syn-hover .action,
 .rail .pitem.open.syn-hover .ic,
 .rail .pitem.open.syn-hover .pchev {
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 /* 覆盖 .pop.overflow .action 的拉伸/方角（特异度需压过它） */
@@ -1433,9 +1394,9 @@ body,
 }
 
 .hchips .chip.syn-hover {
-  background: var(--accent);
+  background: var(--action);
   border-color: transparent;
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 /* 行侧子菜单容器：透明盒不拦截指针——盒子的缝隙/边距虽不可见，但会盖住
@@ -1489,24 +1450,24 @@ html.win .hchips .chip {
 
 .action.active {
   /* 选中动作：无背景，彩色文字/图标即选中态 */
-  color: var(--accent-strong);
+  color: var(--accent);
   font-weight: 590;
 }
 
 .action.active .ic {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
-/* 选中动作被悬停：与其它动作同款蓝底白字——本组必须排在 .active 之后，
-   否则 active 的品牌色文字压过 hover 白字 = 品牌底品牌字，文字不可读
+/* 选中动作被悬停：与其它动作同款浅蓝底深色字——本组必须排在 .active 之后，
+   否则 active 的品牌色文字压过 hover 文字色 = 品牌底品牌字，文字不可读
    （2026-10-25 用户反馈） */
 .action.active.syn-hover {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .action.active.syn-hover .ic {
-  color: var(--on-accent);
+  color: var(--on-action);
 }
 
 /* ---- 钉图窗口（pin-*）：无边框置顶图片 ---- */

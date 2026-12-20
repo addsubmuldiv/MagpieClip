@@ -1,0 +1,37 @@
+.deep-panel,.deep-banner{--fg:var(--ink,var(--text,CanvasText));--sheet:var(--card,Canvas);--dim:var(--quiet,var(--sec,light-dark(#526374,#abbac9)));--edge:var(--line,#8883);font:15px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;color:var(--fg);overflow-wrap:anywhere}
+.deep-panel{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:#10263855;padding:16px;box-sizing:border-box;backdrop-filter:blur(5px)}
+.deep-panel .modal{border-radius:20px;background:var(--sheet);width:min(620px,100%);max-height:85dvh;min-width:0;box-shadow:0 14px 50px #0002;display:flex;flex-direction:column;overflow:hidden;outline:none}
+.deep-panel .modal.sm{width:min(450px,100%)}
+.deep-panel .modal-body{padding:0 21px 20px;overflow:auto;overscroll-behavior:contain}
+.deep-panel .modal-head,.deep-panel .modal-foot,.deep-panel label,.deep-card b{position:static;display:flex;justify-content:space-between;align-items:center;gap:9px;flex-wrap:nowrap;height:auto;margin:0;padding:16px 20px;background:none}
+.deep-panel h2,.deep-panel h3{margin:0;font-size:18px;font-weight:650;color:inherit}
+.deep-panel h3{margin-top:16px}
+.deep-panel .modal-foot{border-top:1px solid var(--edge);padding:12px 16px}
+.deep-panel .deep-card{border-radius:14px;background:color-mix(in srgb,var(--accent) 7%,var(--sheet));padding:14px}
+.deep-panel label,.deep-card b{padding:6px 0;font-weight:550}
+.deep-panel label.deep-remember,.deep-card b{justify-content:flex-start}
+.deep-panel .deep-remember{margin-top:12px;font-size:14px}
+.deep-panel strong{font-size:inherit}.deep-panel p{margin:8px 0;font-size:14px}
+.deep-panel small{display:block;color:var(--dim);font-size:13px;line-height:1.55;white-space:normal}
+.deep-panel button,.deep-panel select{width:auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:auto;min-height:36px;color:var(--accent);font:inherit;background:none;border:0;cursor:pointer;padding:5px 8px}
+.deep-panel .deep-primary,.deep-banner{background:var(--action);color:var(--on-action);border:0;padding:11px 14px;border-radius:12px;font-weight:600}
+.deep-panel .modal-x{background:var(--edge);color:var(--fg);border-radius:50%;width:32px;min-height:32px}
+.deep-panel button:disabled{opacity:.55}
+.deep-panel input[type=checkbox]{appearance:auto;width:18px;height:18px;accent-color:var(--accent);margin:0}
+.deep-panel .deep-query{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid var(--edge);background:var(--sheet);color:inherit;border-radius:9px;margin:6px 0}
+.deep-panel .deep-row{width:100%;display:grid;justify-content:stretch;text-align:left;padding:12px 0;white-space:normal;color:var(--fg);opacity:1}
+.deep-row span{font-weight:600}
+.deep-panel .deep-item,.deep-panel .deep-text,.deep-panel .deep-row+.deep-row{border-top:1px solid var(--edge);margin-top:10px}
+.deep-text{white-space:pre-wrap;padding-top:14px;line-height:1.8;user-select:text;-webkit-user-select:text}
+.deep-empty{padding:40px 0 18px;text-align:center;color:var(--dim)}
+.deep-empty b{display:block;margin:8px}
+.deep-banner{position:fixed;top:calc(env(safe-area-inset-top) + 14px);left:50%;transform:translateX(-50%);z-index:9999;box-shadow:0 5px 25px #0002;white-space:nowrap;cursor:pointer}
+@media(max-width:560px){.deep-panel{padding:0;align-items:end}.deep-panel .modal{border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom);max-height:88dvh}}
+.deep-panel .deep-terms{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;font-size:14px;padding:5px 0 8px;white-space:nowrap}
+.deep-terms span{color:var(--fg);white-space:normal;overflow-wrap:anywhere}
+.deep-chips{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
+.deep-panel .deep-chips button{font-size:13px;min-height:30px;border:1px solid var(--edge);border-radius:16px}
+.deep-chips button[aria-pressed=true]{background:var(--action);color:var(--on-action)}
+.deep-panel .deep-cite{display:inline;min-height:0;padding:2px 5px;border-radius:5px;background:var(--accent-soft);font-size:.9em;vertical-align:baseline;font-weight:600}
+.deep-panel .deep-ref{padding:10px 6px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.deep-panel .deep-ref:focus{outline:2px solid var(--accent);outline-offset:-1px;background:var(--accent-soft);border-radius:9px}

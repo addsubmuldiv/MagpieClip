@@ -162,6 +162,11 @@ impl Remote {
         serde_json::from_slice(&read(send(self.api(path)).await?, 8 * 1024 * 1024).await?)
             .map_err(|_| INVALID.into())
     }
+    pub async fn reports(&self, data: serde_json::Value) -> Result<serde_json::Value> {
+        let request = self.client.post(self.url.join("/v1/reports").map_err(|_|INVALID)?)
+            .basic_auth(&self.id, Some(&self.token)).json(&data);
+        serde_json::from_slice(&read(send(request).await?, 393216).await?).map_err(|_|INVALID.into())
+    }
     pub async fn revision(&self) -> Result<String> {
         self.json("/v1/sync-revision").await?["revision"]
             .as_str()

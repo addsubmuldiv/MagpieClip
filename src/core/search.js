@@ -69,6 +69,9 @@ function field(index,name,v,topics){
     }break;
     case "type":
       if(v==="image")return r=>!!r.n.image;
+      if(v==="audio")return r=>!!r.n.audio?.length;
+      if(v==="link")return r=>/^https?:\/\//i.test(r.n.source);
+      if(v==="plain")return r=>!r.n.image&&!r.n.audio?.length&&!r.n.source;
       if(v==="text")return r=>!!r.n.body.trim();
       break;
     case "is":switch(v){

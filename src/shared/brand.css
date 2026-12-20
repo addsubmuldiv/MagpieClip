@@ -1,0 +1,37 @@
+/* 手机和桌面共用。浅蓝实底配深色文字，链接随背景变化，白色开关滑块单独用较深的蓝底。 */
+:root {
+  --action: #59c8fa;
+  --on-action: #052b42;
+  --control: #0075ad;
+  --accent: #00659a;
+  --favorite: #9a5700;
+  --accent-soft: rgba(0, 142, 210, 0.1);
+  --accent-active: rgba(0, 142, 210, 0.16);
+  --sky-hover: rgba(0, 142, 210, 0.07);
+  --sky-press: rgba(0, 142, 210, 0.13);
+  --ink-accent: #7cd6ff;
+  accent-color: var(--accent);
+}
+
+/* 桌面用 theme-*，手机通过 data-theme 指定外观。 */
+@media (prefers-color-scheme: dark) {
+  :root:not(.theme-light):not([data-theme="light"]) {
+    --accent: #7cd6ff;
+    --favorite: #ffc34a;
+    --ink-accent: #00659a;
+    --accent-soft: rgba(89, 200, 250, 0.14);
+    --accent-active: rgba(89, 200, 250, 0.22);
+    --sky-hover: rgba(89, 200, 250, 0.1);
+    --sky-press: rgba(89, 200, 250, 0.16);
+  }
+}
+:root.theme-dark,
+:root[data-theme="dark"] {
+  --accent: #7cd6ff;
+  --favorite: #ffc34a;
+  --ink-accent: #00659a;
+  --accent-soft: rgba(89, 200, 250, 0.14);
+  --accent-active: rgba(89, 200, 250, 0.22);
+  --sky-hover: rgba(89, 200, 250, 0.1);
+  --sky-press: rgba(89, 200, 250, 0.16);
+}

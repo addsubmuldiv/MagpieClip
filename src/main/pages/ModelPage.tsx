@@ -31,6 +31,7 @@ const modelTasks = [
   ["polish","手动润色"],
   ["classify","历史资料归类"],
   ["research","研究、问答与报告"],
+  ["deepResearch","保存后深度研究"],
   ["floating","划词与识图"],
 ] as const;
 

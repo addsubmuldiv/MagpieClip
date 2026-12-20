@@ -16,3 +16,7 @@ mod nas_wire;
 #[cfg(any(test, target_os = "ios"))]
 #[path = "../../../src-tauri/src/quick_clip/media.rs"]
 mod media;
+
+#[cfg(any(test, target_os = "ios"))]
+#[path = "../../../src-tauri/src/public_search.rs"]
+mod public_search;

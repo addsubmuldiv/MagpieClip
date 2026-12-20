@@ -8,6 +8,7 @@
   <div id="navScroll">
     <button id="today">今天</button>
     <button id="all">全部摘录 <small></small></button>
+    <button id="deepReports">深度研究 <small></small></button>
     <button id="feed">研究动态 <small></small></button>
     <button id="pictures">图片库 <small></small></button>
     <button id="favorites">我的收藏 <small></small></button>
@@ -72,16 +73,19 @@
   <footer><button type="button" id="commandBack" autofocus>取消</button><button class="primary" id="commandOK" type="submit">确定</button></footer>
 </form></dialog>
 <dialog id="write"><form>
-  <header><h2>编辑摘录</h2><button type="button" class="link" id="organize">✦ AI 重新整理</button></header>
+  <header><h2>编辑摘录</h2><button type="button" class="link" id="mediaTools">整理工具</button><button type="button" class="link" id="organize">✦ AI 重新整理</button></header>
   <label>标题<input id="titleInput" maxlength="500" required></label>
+  <input hidden type="file" id="morePictures" accept="image/png,image/jpeg,image/webp,image/heic,image/heif" multiple>
+  <div id="writeRecordings" hidden></div>
+  <div id="bodyLabel"><span id="bodyLabelText">正文</span>
+    <button type="button" class="link" id="addPicture">插入图片</button>
+  </div>
+  <div id="noteEditor" class="rich-editor"></div>
+  <textarea id="bodyInput" hidden></textarea>
   <label>摘要<textarea id="summaryInput" rows="2"></textarea></label>
   <label>标签<input id="tagsInput" placeholder="用逗号分隔"></label>
   <label>来源<input id="sourceInput" placeholder="网页地址、论文或书名"></label>
   <label>我的想法<textarea id="thoughtInput" rows="2"></textarea></label>
-  <button type="button" class="link" id="previewToggle">预览 Markdown</button>
-  <div id="preview" class="read" hidden></div>
-  <div id="writeRecordings" hidden></div>
-  <label id="bodyLabel"><span id="bodyLabelText">正文 · Markdown</span><textarea id="bodyInput" rows="9" required></textarea></label>
   <div role="alert" id="writeError"></div>
   <footer><small id="draftState" role="status"></small><button id="keepEdit" type="button">保留草稿</button><button id="writeBack" type="button">取消</button><button id="writeSave" class="primary" type="submit">保存</button></footer>
 </form></dialog>

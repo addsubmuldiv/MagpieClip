@@ -180,7 +180,6 @@ export function organize(values,applied){
     for(const field of ["title","summary","tags","body"]){
       if(field in changes)$(field+"Input").value=field==="tags"?changes.tags.join("，"):changes[field];
     }
-    if(!$("preview").hidden)$("previewToggle").click();
     applied(changes.summaryPosition);
     $("writeError").textContent="已填入建议，请检查后保存。";
   },true);

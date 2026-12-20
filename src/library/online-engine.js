@@ -31,7 +31,7 @@ export function allowedUrl(raw){
 }
 const clean=(s,max=300)=>typeof s==="string"?s.slice(0,max*4).replace(/<[^>]{0,500}>/g," ").replace(/\s+/g," ").trim().slice(0,max):"";
 const doi=x=>typeof x==="string"&&/^10\.\d{4,9}\/[^\s?#]+$/i.test(x)?allowedUrl("https://doi.org/"+x.toLowerCase()):"";
-export function results(source,raw){
+export function results(source,raw,full=false){
   const rows=source==="paper"?raw?.message?.items:source==="web"?raw?.hits:raw?.items;
   if(!Array.isArray(rows))throw Error("暂时无法读取结果。");
   const out=[];
@@ -58,7 +58,7 @@ export function results(source,raw){
       if(!url&&/^\d+$/.test(entry.objectID))url="https://news.ycombinator.com/item?id="+entry.objectID;
     }
     if(!url||!clean(title))continue;
-    const snippet=clean(excerpt,800);
+    const snippet=clean(excerpt,full?Number.MAX_SAFE_INTEGER:800);
     for(const id of snippet.match(/10\.\d{4,9}\/[-._;()/:A-Z0-9]+/gi)||[])links.push(doi(id));
     for(const link of snippet.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+/gi)||[])links.push(allowedUrl(link));
     out.push({title:clean(title),author:clean(author,100),date:clean(date,10),excerpt:snippet,

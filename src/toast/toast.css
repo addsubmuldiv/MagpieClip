@@ -1,7 +1,8 @@
+@import "../shared/brand.css";
+
 /* 全局 toast：「鹊羽」主题，与胶囊/面板同一设计语言；原生窗口阴影。 */
 :root {
   --text: #1c1c24;
-  --accent: #5e5ce6;
   --err: #e5484d;
   --surf: #ffffff;
 }
@@ -9,7 +10,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --text: #ededf4;
-    --accent: #8684ff;
     --err: #ff6b61;
     --surf: #282828;
   }
@@ -19,14 +19,12 @@
    特异性高于媒体查询 :root */
 :root.theme-light {
   --text: #1c1c24;
-  --accent: #5e5ce6;
   --err: #e5484d;
   --surf: #ffffff;
 }
 
 :root.theme-dark {
   --text: #ededf4;
-  --accent: #8684ff;
   --err: #ff6b61;
   --surf: #282828;
 }

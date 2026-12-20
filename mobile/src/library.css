@@ -37,10 +37,10 @@
   font-weight: 600;
 }
 .heading .ask-btn {
-  background: linear-gradient(115deg, #3545e3, #6a43db);
+  background: linear-gradient(115deg, #89dcff, var(--action));
   border: none;
-  color: white;
-  box-shadow: 0 3px 8px #3535a91a;
+  color: var(--on-action);
+  box-shadow: 0 3px 8px #007bb81a;
 }
 .querybar,
 .composer form {
@@ -88,6 +88,10 @@
 .row[aria-pressed="true"] > svg,
 .summary em {
   color: var(--blue);
+}
+.tools button[aria-pressed="true"] .lucide-star,
+.summary strong .lucide-star {
+  color: var(--favorite);
 }
 .summary em {
   font-style: normal;
@@ -144,8 +148,8 @@
   padding: 0 14px;
 }
 .chips button[aria-pressed="true"] {
-  background: #343cdb;
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
   border-color: transparent;
 }
 .saved {
@@ -251,7 +255,7 @@
   background: white;
 }
 .smart-mode[aria-pressed="true"] span {
-  background: #343cdb;
+  background: var(--control);
 }
 .smart-mode[aria-pressed="true"] span:before {
   margin-left: auto;
@@ -453,12 +457,12 @@ main.leaving {
 .spark {
   height: 64px;
   width: 64px;
-  background: linear-gradient(140deg, #424fef, #9954d7);
-  color: white;
+  background: linear-gradient(140deg, #89dcff, var(--action));
+  color: var(--on-action);
   display: grid;
   place-items: center;
   border-radius: 22px;
-  box-shadow: 0 8px 23px #5240e629;
+  box-shadow: 0 8px 23px #007bb829;
   margin: 0 auto 23px;
 }
 .intro p {
@@ -499,8 +503,8 @@ main.leaving {
 }
 .question {
   border-radius: 18px 18px 4px;
-  background: #343cdb;
-  color: white;
+  background: var(--action);
+  color: var(--on-action);
   width: fit-content;
   margin: 0 0 18px auto;
   max-width: 90%;
@@ -554,8 +558,8 @@ main.leaving {
   font-size: 13px;
 }
 .composer form button {
-  color: white;
-  background: #343cdb;
+  color: var(--on-action);
+  background: var(--action);
   border-radius: 16px;
   min-width: 39px;
   min-height: 39px;
@@ -853,8 +857,22 @@ aside.notice {
   color: var(--quiet);
   font-size: 14px;
 }
-.meta textarea.transcript {
-  min-height: 150px;
+.meta label {
+  scroll-margin-top: calc(env(safe-area-inset-top) + 64px);
+}
+.meta textarea {
+  line-height: 1.55;
+}
+.meta label:last-child :is(input, textarea) {
+  border: 0;
+}
+.meta :is(input, textarea):focus {
+  outline: none;
+  box-shadow: 0 1.5px var(--blue);
+}
+.meta :is(input, textarea)::placeholder {
+  color: var(--quiet);
+  opacity: 0.85;
 }
 
 /* 滑动只移动内容层，按钮的宽度和手指松开后的吸附位置共用同一组尺寸。 */
@@ -902,10 +920,7 @@ aside.notice {
   background: #a55c0b;
 }
 .flag-later {
-  background: #424bcc;
-}
-.flag-read {
-  background: #11776c;
+  background: var(--control);
 }
 @media (prefers-reduced-motion: no-preference) {
   .swipe-content {

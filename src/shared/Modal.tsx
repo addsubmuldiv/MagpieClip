@@ -18,12 +18,14 @@ export function Modal({
   children,
   footer,
   size,
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   size?: "sm";
+  className?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -63,7 +65,7 @@ export function Modal({
 
   return createPortal(
     <div
-      className="modal-mask"
+      className={className ? "modal-mask " + className : "modal-mask"}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeRef.current();
       }}
