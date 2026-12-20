@@ -172,7 +172,7 @@ p {
     10px 8px 0 var(--line),
     0 8px 24px #09395512;
 }
-nav {
+.capture-float {
   position: fixed;
   z-index: 4;
   width: max-content;
@@ -181,28 +181,48 @@ nav {
   left: 50%;
   transform: translateX(-50%);
 }
-nav button.primary,
-nav .capture-options {
+.capture-float button.primary,
+.capture-float .capture-options {
   pointer-events: auto;
 }
-nav[aria-hidden="true"] {
-  opacity: 0;
+/* 外层负责滑到屏幕外，内层沿底边收扁。独立过渡可在快速反向滚动时原路返回。 */
+.capture-float[aria-hidden="true"] {
   visibility: hidden;
-  transform: translate(-50%, 14px) scale(.96);
+  transform: translate(-50%, calc(env(safe-area-inset-bottom) + 46px));
 }
-nav[aria-hidden="true"] button,
-nav[aria-hidden="true"] .capture-options {
+.capture-float[aria-hidden="true"] button,
+.capture-float[aria-hidden="true"] .capture-options {
   pointer-events: none;
 }
+.capture-float[aria-hidden="true"] button.primary {
+  opacity: 1;
+  transform: scale(.68, .16);
+}
+.capture-float[aria-hidden="true"] button.primary > * {
+  opacity: 0;
+}
 @media (prefers-reduced-motion: no-preference) {
-  nav[aria-label="快速采集"] {
-    transition: transform 220ms cubic-bezier(.2, .8, .2, 1), opacity 180ms ease-out;
+  .capture-float {
+    transition: transform 410ms cubic-bezier(.18, .78, .22, 1);
   }
-  nav[aria-hidden="true"] {
-    transition: transform 160ms ease-in, opacity 140ms ease-out, visibility 0s 160ms;
+  .capture-float button.primary {
+    transition: transform 350ms cubic-bezier(.24, .8, .28, 1.1) 55ms;
+  }
+  .capture-float button.primary > * {
+    transition: opacity 160ms ease-out 150ms;
+  }
+  .capture-float[aria-hidden="true"] {
+    transition: transform 360ms cubic-bezier(.55, 0, .82, .42), visibility 0s 360ms;
+  }
+  .capture-float[aria-hidden="true"] button.primary {
+    transition: transform 250ms cubic-bezier(.36, 0, .24, 1);
+  }
+  .capture-float[aria-hidden="true"] button.primary > * {
+    transition: opacity 110ms ease-in;
   }
 }
-nav button.primary {
+.capture-float button.primary {
+  transform-origin: center bottom;
   width: 108px;
   height: 54px;
   font-size: 18px;

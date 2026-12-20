@@ -864,7 +864,7 @@ function CaptureButton({
   return (
     <>
       {open && <button className="capture-shade" aria-label="关闭采集菜单" onClick={close} />}
-      <nav aria-label="快速采集" aria-hidden={!atTop}>
+      <nav className="capture-float" aria-label="快速采集" aria-hidden={!atTop}>
         {open && (
           <div className="capture-options" ref={menu}>
             {choices.map(({ name, icon: Icon }, i) => (
@@ -928,7 +928,7 @@ function CaptureButton({
           }}
         >
           <Plus size={21} />
-          记录
+          <span>记录</span>
         </button>
       </nav>
     </>
