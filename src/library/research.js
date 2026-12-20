@@ -414,6 +414,10 @@ export function mountResearch({schedule,semantic,storage,notify,openNote,markdow
       const tools=el("div",null,"researchBar");
       if(tab==="概览"&&rows.some(n=>evidence(n)))tools.append(topicOverview(t,rows,visit,
         (item,sources)=>recordClaim(r,sources[0].note,item,sources)));
+      if(tab!=="问答与报告")tools.append(action("问这个项目",()=>{
+        center(r,topicFile(t),"问答与报告");
+        hub.content.querySelector("textarea")?.focus();
+      },"link"));
       if(schedule)tools.append(action("定时研究",()=>schedule(t.id),"link"));
       tools.append(action("查找已有工作",()=>openStudy({query:t.question||t.title,topics:[t.title],root:r}),"link"),
         action("编辑项目",()=>editTopic(r,t),"link"));

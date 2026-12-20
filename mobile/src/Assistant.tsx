@@ -1,3 +1,5 @@
+import { QuestionPicker } from "./ProjectPicker";
+import type { QuestionProject,Page } from "./projectApi";
 import { usePushPage } from "./navigation";
 import { generate, models, type Models } from "./modelRoute";
 import { feedback, tap } from "./haptics";
@@ -8,6 +10,7 @@ import {
   ArrowUp,
   ChevronRight,
   FileText,
+  Folder,
   ListChecks,
   MessagesSquare,
   Sparkles,
@@ -48,6 +51,11 @@ export function Assistant({
   onlineEnabled,
   docs,
   scope,
+  project,
+  missing,
+  draft = "",
+  initialModel = true,
+  askProject,
   back,
   read,
   client,
@@ -57,6 +65,11 @@ export function Assistant({
   onlineEnabled: boolean;
   docs: Entry[];
   scope: string;
+  project?: QuestionProject;
+  missing?: number;
+  draft?: string;
+  initialModel?: boolean;
+  askProject: (project?:QuestionProject,page?:Page,draft?:string,useModel?:boolean)=>Promise<void>;
   back: () => void;
   read: (ref: Reference) => void;
   client: Engine;
@@ -65,9 +78,10 @@ export function Assistant({
   const { page, dismiss } = usePushPage(back);
   const [available, setAvailable] = useState<Models>({ device: false, online: false });
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft);
+  const [choosing, choose] = useState(false);
   const [waiting, setWaiting] = useState("");
-  const [useModel, setModel] = useState(true);
+  const [useModel, setModel] = useState(initialModel);
   const [sources, setSources] = useState(false);
   const [memory] = useState(() => createEvidenceMemory(localStorage, "iphone"));
   const [researchStore] = useState(() => createResearchMemory(localStorage, "iphone"));
@@ -280,7 +294,14 @@ export function Assistant({
           <RotateCcw size={19} />
         </button>
       </header>
+      {choosing && <QuestionPicker current={project} close={()=>choose(false)}
+        askProject={(target,page)=>askProject(target,page,text,useModel)}/>}
       <div className="scroll">
+        <button className="question-project" disabled={!!waiting} onClick={tap(()=>choose(true))}>
+          <Folder size={18}/><span>{project ? project.title : "按项目提问"}</span>
+          {project && <small>切换</small>}<ChevronRight size={16}/>
+        </button>
+        {!!missing && <small role="status">有 {missing} 条记录尚未同步，暂不参与提问。</small>}
         <div className="scope">
           <button
             aria-expanded={sources}
@@ -405,10 +426,10 @@ export function Assistant({
             <div className="spark">
               <Sparkles size={30} />
             </div>
-            <h2>{docs.length === 1 ? "问问这条记录" : "想从资料里找什么？"}</h2>
+            <h2>{project ? "想了解这个项目的什么？" : docs.length === 1 ? "问问这条记录" : "想从资料里找什么？"}</h2>
             <p>
               {!usable.length
-                ? "这些记录只有图片或链接。请选择含正文的资料。"
+                ? project ? "这个项目在本机还没有可提问的正文。请先添加记录或同步个人库。" : "这些记录只有图片或链接。请选择含正文的资料。"
                 : automatic
                   ? "提问时会将问题、相关原文和最多两轮相关对话直接发给在线 AI。点「在线 AI」可切换为仅查原文。"
                   : canGenerate

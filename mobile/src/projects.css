@@ -58,3 +58,7 @@
 .project-actions [role=alert]{color:#ce443c}
 .project-actions.deep-panel .modal-foot button{min-height:44px}
 .project-row .thumb{flex:none;width:56px;height:56px}
+.projects .project-ask{margin-bottom:8px}
+.project-ask+.project-plan{margin-top:0}
+.assistant .question-project{display:flex;align-items:center;gap:9px;width:100%;min-height:45px;padding:8px 12px;background:var(--hint);color:var(--blue);border-radius:13px}
+.question-project span{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}

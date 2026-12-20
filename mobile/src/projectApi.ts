@@ -2,11 +2,15 @@ import {invoke} from "@tauri-apps/api/core";
 import {phoneScope} from "../../src/core/phone-projects.js";
 import {projectFiles,management} from "../../src/core/project-files.js";
 import type {Overview} from "../../src/core/schedule.js";
-import {sources,projectDocuments} from "./projectSources";
+import {sources,projectDocuments,rememberMembers} from "./projectSources";
 import {reports,localProjects} from "./research";
 
 export type ProjectInfo=Overview & {filesOnly?:boolean;localOnly?:boolean};
 export type Project=Overview["topics"][number];
+export type Doc={name:string;title:string;version:string;magpieId?:string;body:string;thought?:string;images?:string[];source?:string;summary?:string};
+export type Page={offline?:boolean;docs:Doc[];snapshot?:string;next?:number;terms:string[];question:string};
+export type QuestionProject=Project & {library:string};
+export type AskProject=(project?:QuestionProject,page?:Page)=>Promise<void>;
 const plans=reports.plans;
 export const localId="phone-project-browser";
 export function projectError(e:unknown){
@@ -14,6 +18,7 @@ export function projectError(e:unknown){
   if(message.includes("个人库已切换"))return "个人库已切换，请重新打开项目。";
   if(message.includes("同名")||message.includes("已存在"))return "已有同名项目，请换一个名称。";
   if(message.includes("项目已变化"))return "项目或记录已变化，请刷新后重新确认。";
+  if(message.includes("未能读取本机记录"))return message;
   if(message.includes("删除未完成")||message.includes("尚未同步"))return message;
   if(message.includes("两端资料"))return "项目已在其他设备更新，请刷新后重试。";
   if(message.includes("权限")||message.includes("设备已失效"))return "请在同步设置中检查个人库的登录状态和读写权限。";
@@ -47,4 +52,22 @@ export async function createProject(id:string,info:ProjectInfo,title:string,term
   if(!title||info.topics.some(t=>t.title.trim().toLowerCase()===title.toLowerCase()))throw Error("同名");
   const result=await api.request(id,"createProject",{title,terms,question},info.filesOnly) as {id:string};
   return {id:result.id,title};
+}
+
+// 项目详情和提问共用同一份成员快照，包括手动归类和排除的记录。
+export async function loadProjectPage(scope:string,topic:string,info:ProjectInfo,active=()=>true){
+  let page=await api.request(scope,"project",{topic},info.filesOnly) as Page;
+  // 较早的定时研究服务只返回正文，改从个人库文件读取图片和图文位置。
+  if(!info.filesOnly&&scope!==phoneScope&&scope!==localId&&page.docs.some(d=>!Array.isArray(d.images))){
+    page=await api.request(scope,"project",{topic},true) as Page;
+  }
+  const first=page,docs=page.docs;
+  while(active()&&page.next!=null){
+    if(!page.next||page.next!==docs.length)throw Error();
+    page=await api.request(scope,"project",{topic,offset:page.next,snapshot:first.snapshot}) as Page;
+    if(!page.docs.length||page.snapshot!==first.snapshot)throw Error();
+    for(const d of page.docs)docs.push(d);
+  }
+  if(active()&&!first.offline&&scope!==localId&&scope!==phoneScope)rememberMembers(scope,topic,docs);
+  return first;
 }

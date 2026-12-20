@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {ArrowLeft,CalendarClock,ChevronRight,FileText,Folder,FolderPlus,Plus,RefreshCw,Search,Ellipsis,FolderInput,Trash2} from "lucide-react";
+import {ArrowLeft,Sparkles,CalendarClock,ChevronRight,FileText,Folder,FolderPlus,Plus,RefreshCw,Search,Ellipsis,FolderInput,Trash2} from "lucide-react";
 import type {Overview,Plan,Archive} from "../../src/core/schedule.js";
 import {phoneScope} from "../../src/core/phone-projects.js";
 import {librarySnapshot,type Entry} from "./inbox";
@@ -9,18 +9,16 @@ import {api,createProject,localId,projectError,type Project,type ProjectInfo} fr
 import {Modal} from "../../src/shared/Modal";
 import {feedback,tap} from "./haptics";
 import {Photo} from "./Photo";
-import {rememberMembers} from "./projectSources";
 import {PersonalReader} from "./PersonalReader";
 import {readableLine} from "./personalFeed.js";
 import "./projects.css";
 
-type Doc={name:string;title:string;version:string;magpieId?:string;body:string;thought?:string;images?:string[];source?:string;summary?:string};
-type Page={offline?:boolean;docs:Doc[];snapshot?:string;next?:number;terms:string[];question:string};
+import {loadProjectPage,type Doc,type Page,type AskProject} from "./projectApi";
 const when=(p?:Plan)=>!p?"设置时间和周期":p.paused?"已暂停":p.status==="running"||p.status==="sending"?"研究中":
   p.status==="uncertain"?"上次结果待核对":(p.days.length===7?"每天":p.days.map(d=>"周"+"日一二三四五六"[d]).join("、"))+" "+p.time;
-type Props={removed:(id:string)=>void;covered:boolean;back:()=>void;sync:()=>void;read:(note:Entry)=>void};
+type Props={askProject:AskProject;removed:(id:string)=>void;covered:boolean;back:()=>void;sync:()=>void;read:(note:Entry)=>void};
 
-export function Projects({covered,back,sync,read,removed}:Props){
+export function Projects({askProject,covered,back,sync,read,removed}:Props){
   const [scope,bind]=useState(""),[info,set]=useState<ProjectInfo>(),[current,select]=useState<Project>();
   const [error,warn]=useState(""),[busy,loading]=useState(false),[keyword,find]=useState("");
   const [creating,create]=useState(false),[title,name]=useState(""),[terms,match]=useState(""),[question,describe]=useState("");
@@ -89,13 +87,13 @@ export function Projects({covered,back,sync,read,removed}:Props){
       {!info&&<button className="soft" onClick={tap(()=>void load(false,true))}>使用本机项目</button>}
       {!info&&error&&<button className="soft" onClick={tap(sync)}>同步设置</button>}
     </main>
-    {current&&<ProjectPage key={current.id} scope={scope} project={current} covered={covered} read={read}
+    {current&&<ProjectPage askProject={askProject} key={current.id} scope={scope} project={current} covered={covered} read={read}
       removed={id=>{removed(id);find("");select(undefined);void load();}}
       back={()=>{select(undefined);void load();}}/>}
   </>;
 }
 
-function ProjectPage({scope,project,covered,read,back,removed}:Omit<Props,"sync">&{scope:string;project:Project}){
+function ProjectPage({askProject,scope,project,covered,read,back,removed}:Omit<Props,"sync">&{scope:string;project:Project}){
   const [menu,choose]=useState<Doc>(),[moving,move]=useState(false);
   const [newTitle,edit]=useState<string>();
   const [review,confirm]=useState<{records:{title:string;shared:boolean}[];snapshot:string}>();
@@ -109,28 +107,14 @@ function ProjectPage({scope,project,covered,read,back,removed}:Omit<Props,"sync"
     if(covered)return;
     let active=true;
     const topic=project.id;
-    warn("");
+    show(undefined);warn("");
     void (async()=>{
       const info=await api.request(scope,"list",{historyTopic:topic}) as ProjectInfo;
       if(!active)return;
       set(info);
 
-      let page=await api.request(scope,"project",{topic},info.filesOnly) as Page;
-      // 较早的定时研究服务只返回正文，改从个人库文件读取图片和图文位置。
-      if(!info.filesOnly&&scope!==phoneScope&&scope!==localId&&page.docs.some(d=>!Array.isArray(d.images))){
-        page=await api.request(scope,"project",{topic},true) as Page;
-      }
-      const first=page,docs=page.docs;
-      while(active&&page.next!=null){
-        if(!page.next||page.next!==docs.length)throw Error();
-        page=await api.request(scope,"project",{topic,offset:page.next,snapshot:first.snapshot}) as Page;
-        if(!page.docs.length||page.snapshot!==first.snapshot)throw Error();
-        for(const d of page.docs)docs.push(d);
-      }
-      if(active){
-        if(!first.offline&&scope!==localId&&scope!==phoneScope)rememberMembers(scope,topic,docs);
-        show(first);
-      }
+      const page=await loadProjectPage(scope,topic,info,()=>active);
+      if(active)show(page);
     })().catch(e=>{if(active)warn(projectError(e));});
     return ()=>{active=false;};
   },[covered,revision,scope,project.id]);
@@ -194,6 +178,15 @@ function ProjectPage({scope,project,covered,read,back,removed}:Omit<Props,"sync"
     {status&&<p role="status">{status}</p>}
     {data?.question&&<p>{data.question}</p>}
     {!!data?.terms.length&&<small>{data.terms.join(" · ")}</small>}
+    <button className="project-plan project-ask" disabled={working||!data||!!error}
+      onClick={tap(async()=>{
+        if(!data)return;
+        busy(true);say("");
+        try{await askProject({library:scope,...project},data);}
+        catch(e){say(projectError(e));}finally{busy(false);}
+      })}>
+      <Sparkles size={21}/><span><b>问这个项目</b></span><ChevronRight size={17}/>
+    </button>
     <button className="project-plan" onClick={tap(()=>reports.schedule(project.id,"",reload,scope===localId))}>
       <CalendarClock size={23}/><span><b>定时研究</b><small>{when(plan)}{info?.filesOnly?(plan?" · 本机执行":" · 本机计划"):info?.drafts?.some(p=>p.topic===project.id)?" · 待核对":""}</small></span><ChevronRight size={17}/>
     </button>

@@ -1,3 +1,6 @@
+import { api,localId,type Page,type QuestionProject } from "./projectApi";
+import { phoneScope } from "../../src/core/phone-projects.js";
+import { questionNotes } from "./projectQuestion.js";
 import { Projects } from "./Projects";
 import { PersonalReader, usePersonalFeed } from "./PersonalReader";
 import { readableLine } from "./personalFeed.js";
@@ -151,7 +154,9 @@ export function Library({
     open({ note, quote });
     void reload(true);
   }), [reload]);
-  const [scope, ask] = useState<{ docs: Entry[]; label: string }>();
+  const [scope, ask] = useState<{
+    docs: Entry[]; label: string; project?: QuestionProject; missing?:number; draft?:string; useModel?:boolean; session?:number;
+  }>();
   const [limit, setLimit] = useState(50);
   const inbox = useRef<HTMLElement>(null);
   const [atTop, setAtTop] = useState(true);
@@ -170,7 +175,7 @@ export function Library({
     return q;
   }, [active, index, panel?.smart]);
   const { client, phase, hits } = useKnowledge(
-    records,
+    scope?.project ? scope.docs : records,
     !!scope || (search && expanded && (filters.smart || !!panel?.smart)),
     query,
   );
@@ -234,6 +239,19 @@ export function Library({
     }
     ask({ docs: selected, label: selection ? "已选资料" : label ? "本次结果" : "本机知识库" });
   }
+  async function askProject(project?:QuestionProject,page?:Page,draft="",useModel=true) {
+    const notes=await reload(true);
+    if(!notes)throw Error("未能读取本机记录，请稍后重试。");
+    if(!project){
+      ask(prev=>({docs:notes,label:"本机知识库",draft,useModel,session:(prev?.session??0)+1}));
+      return;
+    }
+    if(!page)throw Error("项目已变化");
+    const local=project.library===localId||project.library===phoneScope;
+    if(project.library!==localId&&await api.scope()!==project.library)throw Error("个人库已切换");
+    const docs=questionNotes(notes,page.docs,local||!!page.offline);
+    ask(prev=>({docs,label:"本项目",project,missing:page.docs.length-docs.length,draft,useModel,session:(prev?.session??0)+1}));
+  }
   function read(ref: Reference) {
     // 引用可能来自几轮之前。再次打开时要带上最新的标记和保存版本。
     open({ ...ref, note: latest.get(ref.note.id) ?? ref.note });
@@ -281,7 +299,9 @@ export function Library({
   }, [search, covered, !!selection]);
   // 与研究记忆使用相同的内容版本。收藏和稍后读不应让整段问答消失。
   const latest = useMemo(() => new Map(records.map((n) => [n.id, n])), [records]);
-  const needsRefresh = scope?.docs.some((doc) => latest.get(doc.id)?.memoryVersion !== doc.memoryVersion);
+  const projectLibrary=scope?.project?.library;
+  const changedLibrary=projectLibrary&&projectLibrary!==phoneScope&&projectLibrary!==localId&&projectLibrary!==nas.status?.scope;
+  const needsRefresh = changedLibrary || scope?.docs.some((doc) => latest.get(doc.id)?.memoryVersion !== doc.memoryVersion);
   const currentDocs = useMemo(() => scope?.docs.map((doc) => latest.get(doc.id) ?? doc) ?? [], [scope, latest]);
   useEffect(()=>{
     if(detail?.note.remoteScope&&detail.note.remoteScope!==nas.status?.scope)open(undefined);
@@ -732,7 +752,7 @@ export function Library({
           <button disabled={deleting} onClick={() => confirmRemoval(undefined)}>取消</button>
         </section>
       </div>}
-      {projects&&<Projects removed={id=>{projectRemoved(id);feed.retry();}} covered={!!(detail||scope)} back={()=>showProjects(false)} read={note=>open({note,quote:""})}
+      {projects&&<Projects askProject={askProject} removed={id=>{projectRemoved(id);feed.retry();}} covered={!!(detail||scope)} back={()=>showProjects(false)} read={note=>open({note,quote:""})}
         sync={()=>{showProjects(false);showSettings("sync");}}/>}
       {!search && !covered && (
         <>
@@ -747,7 +767,12 @@ export function Library({
       )}
       {scope && !needsRefresh && (
         <Assistant
-          key={scope.label}
+          key={scope.session??0}
+          project={scope.project}
+          missing={scope.missing}
+          draft={scope.draft}
+          initialModel={scope.useModel}
+          askProject={askProject}
           covered={!!detail}
           onlineEnabled={preferences.online}
           docs={currentDocs}

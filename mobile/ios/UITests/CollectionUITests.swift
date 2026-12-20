@@ -28,6 +28,16 @@ import XCTest
         input.tap()
         input.typeText(value)
     }
+    func testQuestionProject() throws {
+        try start()
+        tap("问 AI")
+        tap("按项目提问")
+        tap("全部本机记录")
+        XCTAssertTrue(row("本机知识库").waitForExistence(timeout: 5))
+        tap("返回")
+        XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 5))
+    }
+
     func testRecordButtonFollowsScroll() throws {
         try start()
         let record = app.buttons["记录"]
