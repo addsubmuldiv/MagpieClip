@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Confirm, Modal } from "../../shared/Modal";
 import "./nas-account.css";
 
-export type NasServer = {name:string; address:string; ca:string; fingerprint:string};
+export type NasServer = {name:string; address:string; ca:string; fingerprint:string; verified?:boolean};
 type Device = {id:string; label:string; user:string; mode:"read"|"write"|"append"; admin:boolean; current:boolean};
 export type Account = {
   user:{id:string; name:string};
@@ -18,7 +18,7 @@ export function Fingerprint({value}:{value:string}){
   return <code className="nas-fingerprint">{value.match(/.{1,8}/g)?.join(" ")}</code>;
 }
 
-// 发现结果只是候选地址。重新查找或更换服务器后，用户必须重新核对指纹。
+// 只有手动查找且已由客户端核验身份的服务器可以直接登录。广播结果仍需手动确认。
 export function NasDiscovery({trusted,onTrust}:{
   trusted?:NasServer; onTrust:(server?:NasServer)=>void;
 }){
@@ -39,11 +39,13 @@ export function NasDiscovery({trusted,onTrust}:{
     try{
       const found=await invoke<NasServer[]>("discover_services",{host:address});
       if(id!==serial.current)return;
-      const valid=found.filter(s=>/^[0-9a-f]{64}$/i.test(s.fingerprint));
+      const valid=found.filter(s=>s.verified===true ? !!address :
+        s.fingerprint==="@https"||/^[0-9a-f]{64}$/i.test(s.fingerprint));
       setServers(valid);
-      if(!valid.length)setError(address?"未找到服务，请检查地址和 NAS 上的服务。":"未发现 NAS，请确认两台设备在同一局域网，或输入 IP 地址查找。");
+      if(valid.length===1&&valid[0].verified===true)onTrust(valid[0]);
+      if(!valid.length)setError(address?"未找到服务，请检查地址和 NAS 上的服务。":"未发现局域网服务，也可以输入 HTTPS 地址查找。");
     }catch{
-      if(id===serial.current)setError("查找失败，请检查局域网连接和 NAS 地址。");
+      if(id===serial.current)setError("请检查服务器地址、HTTPS 证书或局域网连接。");
     }finally{if(id===serial.current)setBusy(false);}
   }
   useEffect(()=>{
@@ -53,26 +55,35 @@ export function NasDiscovery({trusted,onTrust}:{
   return <div className="nas-discovery">
     <div className="nas-inline">
       {selected?<select className="model-choice" aria-label="选择 NAS" value={index}
-        onChange={e=>{onTrust();setIndex(Number(e.target.value));}}>
+        onChange={e=>{
+          const next=Number(e.target.value);
+          onTrust(servers[next]?.verified===true?servers[next]:undefined);
+          setIndex(next);
+        }}>
         {servers.map((s,i)=><option key={i} value={i}>{s.name} · {s.address}</option>)}
       </select>:<span className="row-sub" role="status">{busy?"正在查找局域网内的 NAS…":error}</span>}
       <button type="button" className="btn sm" onClick={()=>{setHost("");void discover("");}} disabled={busy}>重新查找</button>
     </div>
     <div className="nas-inline">
-      <input placeholder="也可输入局域网 IP，例如 192.168.1.20" aria-label="NAS 局域网 IP" autoComplete="off"
+      <input placeholder="局域网 IP 或 https://notes.example.com" aria-label="服务器地址" autoComplete="off"
         value={host} onChange={e=>{
           serial.current++;setBusy(false);setServers([]);onTrust();
-          setHost(e.target.value.trim());setError("输入局域网地址后，点击「按 IP 查找」。");
+          setHost(e.target.value.trim());setError("输入服务器地址后，点击「查找」。");
         }}
         onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(host)void discover(host);}}}/>
-      <button type="button" className="btn sm" disabled={!host} onClick={()=>void discover(host)}>按 IP 查找</button>
+      <button type="button" className="btn sm" disabled={!host} onClick={()=>void discover(host)}>查找</button>
     </div>
-    {selected&&<div className="nas-verify">
+    {selected?.verified===true ? <div className="nas-verify" role="status">
+      <strong>{trusted===selected?"服务器身份已验证":"请重新验证服务器"}</strong>
+      <div className="row-sub" style={{overflowWrap:"anywhere"}}>{selected.address}</div>
+      {trusted!==selected&&<button type="button" className="btn sm" onClick={()=>void discover(host)}>重新验证</button>}
+    </div> : selected&&<div className="nas-verify">
+      {selected.fingerprint==="@https"?<strong>请确认服务器地址为 {selected.address}</strong>:<>
       <strong>服务器指纹</strong>
       <Fingerprint value={selected.fingerprint}/>
-      <div className="row-sub">在已连接的设备上打开「存储与同步」，逐组核对服务器指纹。不一致时请勿登录。</div>
+      <div className="row-sub">请向管理员或在已连接设备的「存储与同步」中核对指纹。不一致时请勿继续。</div></>}
       <label><input type="checkbox" checked={trusted===selected} required
-        onChange={e=>onTrust(e.target.checked?selected:undefined)}/>我已核对，指纹一致</label>
+        onChange={e=>onTrust(e.target.checked?selected:undefined)}/>{selected.fingerprint==="@https"?"我已核对地址，信任此服务器":"我已核对，指纹一致"}</label>
     </div>}
   </div>;
 }

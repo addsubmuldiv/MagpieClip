@@ -32,6 +32,7 @@ function renderNote(data, created, files, audio=[]) {
   const meta = {
     magpieId:data.magpieId,
     magpieOriginal:data.magpieOriginal,
+    magpieProjects:data.magpieProjects,
     title: clipTitle(data,audio.length>0),
     summary: data.summary?.trim() || undefined,
     summaryPosition: data.summary?.trim() ? data.summaryPosition || "top" : undefined,

@@ -149,8 +149,25 @@ pub extern "C" fn magpie_signal_quick() {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn magpie_schedule_wake(expired: bool) {
+    if let Some(window) = APP.get().and_then(|app| app.get_webview_window("main")) {
+        let event = if expired { "magpie-expired" } else { "magpie-schedule" };
+        let _ = window.eval(format!("window.dispatchEvent(new Event('{event}'))"));
+    }
+}
+
 #[tauri::command]
 fn quick_entry() -> u8 {
+    #[cfg(debug_assertions)]
+    {
+        static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var("MAGPIE_OPEN_PROJECTS").as_deref() == Ok("1")
+            && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return 3;
+        }
+    }
     unsafe { magpie_quick_entry() }
 }
 
@@ -297,8 +314,22 @@ async fn update_note(
 }
 
 #[tauri::command]
-async fn attachment(db: Db<'_>, name: String) -> Result<tauri::ipc::Response, String> {
-    with(&db, |s| s.attachment(&name)).map(tauri::ipc::Response::new)
+async fn attachment(db: Db<'_>, name: String, scope: Option<String>) -> Result<tauri::ipc::Response, String> {
+    let Some(scope) = scope else {
+        return with(&db, |s| s.attachment(&name)).map(tauri::ipc::Response::new);
+    };
+    let p = profile()?.filter(|p| p.scope()==scope).ok_or("个人库已切换")?;
+    if !crate::media::valid_name(&name) || crate::media::is_audio(&name) {
+        return Err("图片名称无效".into());
+    }
+    if let Ok(bytes) = with(&db, |s| s.attachment(&name)) {
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
+    let bytes = p.remote()?.photo(&name).await?;
+    if !profile()?.is_some_and(|current|current.scope()==scope) {
+        return Err("个人库已切换".into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::mobile_entry_point]
@@ -323,8 +354,10 @@ pub fn run() {
             native_appearance,
             check_quick_keyboard,
             report_mailbox,
+            project_records,
             nas_status,
             nas_lookup,
+            registration_status,
             nas_connect,
             nas_action,
             quick_entry,
@@ -532,7 +565,7 @@ const KEY_ERROR: &str = "请解锁 iPhone 后重试读取 NAS 登录信息";
 extern "C" {
     fn magpie_nas_load() -> *mut c_char;
     fn magpie_nas_save(data: *const c_char) -> bool;
-    fn magpie_nas_password(ticket: usize, callback: extern "C" fn(usize, *const c_char));
+    fn magpie_nas_password(ticket: usize, register: bool, callback: extern "C" fn(usize, *const c_char));
 }
 fn profile() -> Result<Option<Profile>, String> {
     let ptr = unsafe { magpie_nas_load() };
@@ -562,12 +595,28 @@ fn persist(profile: Option<&Profile>) -> Result<(), String> {
     }
 }
 #[tauri::command]
+async fn project_records(db: Db<'_>, scope: String, data: serde_json::Value) -> Result<serde_json::Value, String> {
+    let _guard = SYNC.lock().await;
+    nas::projects::run(db.open()?, profile()?.as_ref(), &scope, data).await
+}
+
+#[tauri::command]
 async fn report_mailbox(scope: String, data: serde_json::Value) -> Result<serde_json::Value, String> {
-    let p=profile()?.ok_or("请连接 NAS 个人知识库")?;
+    let profile=profile()?;
+    if data["action"]=="scope" {
+        let scope=profile.as_ref().map(Profile::scope).unwrap_or_else(||"iphone-local".into());
+        return Ok(serde_json::json!({"scope":scope}));
+    }
+    let p=profile.ok_or("请连接 NAS 个人知识库")?;
+    if matches!(data["action"].as_str(),Some("readProjects"|"writeProjects")) && p.scope()==scope {
+        return p.remote()?.project_rules(&data).await;
+    }
     let info=data["action"]=="info";
-    if !info && (p.scope()!=scope || !matches!(data["action"].as_str(),Some("submit"|"result"))) {
+    if !info && (p.scope()!=scope || !matches!(data["action"].as_str(),Some("submit"|"result"|"schedule"))) {
         return Err("账号已变更".into());
     }
+    let mut data=data;
+    if data["action"]=="schedule" { data["role"]="phone".into(); }
     let mut reply=p.remote()?.reports(data).await?;
     if info {
         if !reply.is_object() { return Err("无法连接电脑".into()); }
@@ -578,13 +627,17 @@ async fn report_mailbox(scope: String, data: serde_json::Value) -> Result<serde_
 
 #[tauri::command]
 async fn nas_status(db: Db<'_>) -> Result<nas::Status, String> {
-    nas::status(db.open()?, profile()?.as_ref())
+    let mut state=nas::status(db.open()?, profile()?.as_ref())?;
+    state.revision=LAST.lock().unwrap().as_ref()
+        .filter(|(scope,_)|scope==&state.scope).map(|(_,rev)|rev.clone());
+    Ok(state)
 }
 #[tauri::command]
 async fn nas_lookup(host: String) -> Result<nas_wire::Service, String> {
     if host.trim().is_empty() {
         return Err("请输入 NAS 地址".into());
     }
+    if let Some(server)=nas_wire::lookup(host.trim()).await? {return Ok(server);}
     tauri::async_runtime::spawn_blocking(move || {
         nas_wire::scan(host.trim())?
             .into_iter()
@@ -595,13 +648,17 @@ async fn nas_lookup(host: String) -> Result<nas_wire::Service, String> {
     .map_err(|_| "请稍后再试")?
 }
 #[tauri::command]
+async fn registration_status(address: String, ca: String, pin: String) -> Result<bool, String> {
+    nas_wire::registration_status(&address, &ca, &pin).await
+}
+#[tauri::command]
 async fn nas_connect(
     db: Db<'_>,
     host: String,
     address: String,
     pin: String,
+    register: bool,
     account: String,
-    pull: bool,
     include: bool,
 ) -> Result<(), String> {
     let _guard = SYNC.lock().await;
@@ -613,12 +670,12 @@ async fn nas_connect(
         return Err("服务器已变化，请重新核对指纹".into());
     }
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    unsafe { magpie_nas_password(Box::into_raw(Box::new(tx)) as usize, finish_text) }
-    let pass = rx.await.ok().flatten().ok_or("已取消登录")?;
+    unsafe { magpie_nas_password(Box::into_raw(Box::new(tx)) as usize, register, finish_text) }
+    let pass = rx.await.ok().flatten().ok_or(if register { "已取消注册" } else { "已取消登录" })?;
     if pass.is_empty() {
         return Err("请输入密码".into());
     }
-    let p = Profile::login(&address, &server.ca, account.trim(), &pass, pull).await?;
+    let p = Profile::login(&address, &server.ca, account.trim(), &pass, register).await?;
     let result = persist(Some(&p)).and_then(|_| nas::bind(db.open()?, Some(&p), include));
     if result.is_err() {
         let _ = persist(None);
@@ -638,6 +695,9 @@ async fn nas_action(db: Db<'_>, action: String, id: Option<String>) -> Result<bo
         nas::bind(store, None, false)?;
         persist(None)?;
         return Ok(false);
+    }
+    if action == "relink" {
+        return nas::relink(store, &p, id.as_deref()).await;
     }
     nas::bind(store, Some(&p), action == "include")?;
     let revision = p.remote()?.revision().await?;

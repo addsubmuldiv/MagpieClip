@@ -1,11 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Bookmark, Star } from "lucide-react";
+import { Bookmark, Star, Trash2 } from "lucide-react";
 import { feedback } from "./haptics";
 import { update, type Entry } from "./inbox";
 
 type Side = "left" | "right";
 export type Revealed = { id: string; side: Side } | null;
-const width = { left: 86, right: -86 };
+const width = { left: 86, right: -160 };
 type Flag = "favorite" | "later";
 
 // 只露出操作，松手不修改资料。按下按钮后复用详情页的版本校验和保存路径。
@@ -14,6 +14,7 @@ export function SwipeRow({
   side,
   reveal,
   save,
+  remove,
   disabled,
   children,
 }: {
@@ -21,6 +22,7 @@ export function SwipeRow({
   side?: Side;
   reveal: (value: Revealed) => void;
   save: (next: Entry) => void;
+  remove: () => void;
   disabled: boolean;
   children: ReactNode;
 }) {
@@ -141,6 +143,10 @@ export function SwipeRow({
               style={{ width: -width.right }}
             >
               {mark("favorite", note.favorite ? "取消收藏" : "收藏", <Star size={19} />)}
+              <button className="flag-delete" tabIndex={open === "right" ? 0 : -1}
+                disabled={busy || !open} onClick={() => { void feedback(); remove(); }}>
+                <Trash2 size={19} />删除
+              </button>
             </div>
           )}
         </div>

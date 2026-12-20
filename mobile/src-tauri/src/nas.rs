@@ -1,8 +1,9 @@
 // 只同步已绑定的个人库。NAS 的相对路径留在映射表里，永不作为本机路径。
 // 主应用的收件和修改在同一把短锁下进行，任何网络等待都不持锁。
+pub mod projects;
 use crate::{
     media,
-    nas_wire::{client, endpoint, is_device, plan, server_ip, Plan},
+    nas_wire::{client, endpoint, is_device, plan, valid_service, Plan},
     store::{self, Store},
 };
 use reqwest::{Client, Method, RequestBuilder, Url};
@@ -17,7 +18,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 const LOCAL: &str = "无法更新本机记录，请检查可用空间后重试";
-const NETWORK: &str = "未能连接 NAS，请检查局域网权限、网络和服务器证书";
+const NETWORK: &str = "未能连接知识库，请检查网络、地址和服务器证书";
 const DENIED: &str = "设备已失效或权限不足，请断开后重新登录";
 const INVALID: &str = "资料格式或版本不一致，已保留本机内容";
 const LIMIT: usize = 4 * 1024 * 1024;
@@ -32,8 +33,6 @@ pub struct Profile {
     ca: String,
     id: String,
     token: String,
-    #[serde(default)]
-    pub pull: bool,
 }
 impl Profile {
     pub fn scope(&self) -> String {
@@ -43,7 +42,7 @@ impl Profile {
         ))
     }
     pub fn remote(&self) -> Result<Remote> {
-        if server_ip(&self.address).is_none() || !is_device(&self.id) || self.token.len() != 32 {
+        if !valid_service(&self.address, &self.ca) || !is_device(&self.id) || self.token.len() != 32 {
             return Err(DENIED.into());
         }
         Ok(Remote {
@@ -58,25 +57,12 @@ impl Profile {
         ca: &str,
         account: &str,
         password: &str,
-        pull: bool,
+        register: bool,
     ) -> Result<Self> {
-        if server_ip(address).is_none() {
+        if !valid_service(address, ca) {
             return Err(NETWORK.into());
         }
-        let res=client(ca)?.post(endpoint(address)?.join("/v1/login").unwrap())
-    .json(&serde_json::json!({"user":account,"password":password,"label":"MagpieClip iPhone"}))
-    .send().await.map_err(|_|NETWORK)?;
-        match res.status().as_u16() {
-            201 => {}
-            401 | 403 => {
-                return Err(
-                    "请核对账号 ID 和密码。库主的账号 ID 是 owner，首次使用需在电脑上设置密码。"
-                        .into(),
-                )
-            }
-            429 => return Err("尝试过多，请稍后再试".into()),
-            _ => return Err("未能登录，请核对账号和服务版本".into()),
-        }
+        let res = crate::nas_wire::sign_in(&client(ca)?, address, account, password, "MagpieClip iPhone", register).await?;
         #[derive(Deserialize)]
         struct Device {
             id: String,
@@ -97,7 +83,6 @@ impl Profile {
             account: account.into(),
             id: d.id,
             token: d.token,
-            pull,
         };
         let remote = profile.remote()?;
         if let Err(e) = remote.check(account).await {
@@ -163,9 +148,51 @@ impl Remote {
             .map_err(|_| INVALID.into())
     }
     pub async fn reports(&self, data: serde_json::Value) -> Result<serde_json::Value> {
+        let limit = 32 * 1024 * 1024;
         let request = self.client.post(self.url.join("/v1/reports").map_err(|_|INVALID)?)
             .basic_auth(&self.id, Some(&self.token)).json(&data);
-        serde_json::from_slice(&read(send(request).await?, 393216).await?).map_err(|_|INVALID.into())
+        serde_json::from_slice(&read(send(request).await?, limit).await?).map_err(|_|INVALID.into())
+    }
+    // 项目规则沿用电脑端的普通文件同步。只允许访问固定的个人库文件。
+    pub async fn project_rules(&self, data: &serde_json::Value) -> Result<serde_json::Value> {
+        const PATH: &str = ".magpieclip-research/schema.md";
+        if data["action"] == "readProjects" {
+            let response = self.file(Method::GET, PATH)?.send().await.map_err(|_| NETWORK)?;
+            return match response.status().as_u16() {
+                404 => Ok(serde_json::Value::Null),
+                401 | 403 => Err(DENIED.into()),
+                200 => {
+                    let bytes = read(response, LIMIT).await?;
+                    let version = digest(&bytes);
+                    let raw = String::from_utf8(bytes).map_err(|_| INVALID)?;
+                    Ok(serde_json::json!({"raw":raw,"version":version}))
+                }
+                _ => Err("暂时无法读取个人库的项目列表".into()),
+            };
+        }
+        let raw = data["raw"].as_str().filter(|s| !s.is_empty() && s.len() <= LIMIT).ok_or(INVALID)?;
+        let version = data["version"].as_str();
+        if version.is_none() {
+            let result = self.file(Method::from_bytes(b"MKCOL").unwrap(), ".magpieclip-research/")?
+                .header("If-None-Match", "*").send().await.map_err(|_| NETWORK)?;
+            if !matches!(result.status().as_u16(), 201 | 405) {
+                return Err("无法创建项目目录，请检查个人库的写入权限".into());
+            }
+        }
+        self.put(PATH, raw.as_bytes().to_vec(), version).await?;
+        Ok(serde_json::Value::Null)
+    }
+    // 在线预览只允许当前个人库里的内容寻址图片。与同步共用摘要校验，不写入本机库。
+    pub async fn photo(&self, name: &str) -> Result<Vec<u8>> {
+        if !media::valid_name(name) || media::is_audio(name) {
+            return Err(INVALID.into());
+        }
+        let bytes = self.fetch(&format!("attachments/{name}"), &name[..64]).await?;
+        if bytes.len() > media::MAX_IMAGE || !(bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(&[255, 216, 255])) {
+            return Err(INVALID.into());
+        }
+        Ok(bytes)
     }
     pub async fn revision(&self) -> Result<String> {
         self.json("/v1/sync-revision").await?["revision"]
@@ -262,6 +289,23 @@ pub fn identity(raw: &str) -> Option<String> {
             .to_string(),
     )
 }
+// 旧版电脑摘录没有 magpieId。只在本机索引生成稳定编号，不改写原文或触发上传。
+// 排除普通 Markdown 和带损坏编号的记录。
+pub(crate) fn document_id(path: &str, raw: &str) -> Option<String> {
+    if let Some(id) = identity(raw) {
+        return Some(id);
+    }
+    let (header, body) = raw.strip_prefix("---\n")?.split_once("\n---\n")?;
+    if header.lines().any(|line| line.trim_start().starts_with("magpieId:"))
+        || !body.lines().any(|line| line == "## 摘录")
+    {
+        return None;
+    }
+    field(raw, "app: ")?;
+    let created = field(raw, "created: ")?;
+    chrono::DateTime::parse_from_rfc3339(&created).ok()?;
+    Some(digest(format!("legacy-clip\0{path}\0{created}"))[..32].to_owned())
+}
 pub(crate) fn attachments(raw: &str) -> Result<Vec<String>> {
     let mut files = Vec::new();
     let mut count = [0, 0];
@@ -308,12 +352,14 @@ pub fn bind(db: &Db, profile: Option<&Profile>, include: bool) -> Result<()> {
 }
 #[derive(Serialize, Default)]
 pub struct Status {
+    pub scope: String,
+    pub revision: Option<String>,
     pub address: String,
     pub account: String,
-    pub pull: bool,
     pub pending: i64,
     pub conflicts: Vec<(String, String, bool)>,
     pub unbound: i64,
+    pub previous: i64,
 }
 pub fn status(db: &Db, p: Option<&Profile>) -> Result<Status> {
     local(db, |s| {
@@ -327,9 +373,15 @@ pub fn status(db: &Db, p: Option<&Profile>) -> Result<Status> {
         };
         if let Some(p) = p {
             let scope = p.scope();
+            st.scope = scope.clone();
             st.address = p.address.clone();
             st.account = p.account.clone();
-            st.pull = p.pull;
+            st.previous = s.db.query_row(
+                "SELECT count(*) FROM replicas WHERE scope<>?1 AND length(scope)=64
+                 AND dirty=0 AND base IS NOT NULL AND conflict IS NULL",
+                [&scope],
+                |r| r.get(0),
+            )?;
             st.pending = s.db.query_row(
                 "SELECT count(*) FROM replicas WHERE scope=?1 AND dirty=1 AND conflict IS NULL",
                 [&scope],
@@ -457,7 +509,7 @@ impl Remote {
         prior: Option<(&str, &str, bool)>,
     ) -> Result<bool> {
         let text = String::from_utf8(self.fetch(path, version).await?).map_err(|_| INVALID)?;
-        let Some(id) = identity(&text) else {
+        let Some(id) = document_id(path, &text) else {
             return if prior.is_some() {
                 Err(INVALID.into())
             } else {
@@ -481,12 +533,15 @@ impl Remote {
                         return Err(INVALID.into());
                     }
                     let new_id = uuid::Uuid::new_v4().simple().to_string();
-                    let key = field(&original, "magpieId: ").ok_or(INVALID)?;
-                    let duplicate = original.replacen(
-                        &format!("magpieId: \"{key}\""),
-                        &format!("magpieId: \"{new_id}\""),
-                        1,
-                    );
+                    let duplicate = if let Some(key) = field(&original, "magpieId: ") {
+                        original.replacen(
+                            &format!("magpieId: \"{key}\""),
+                            &format!("magpieId: \"{new_id}\""),
+                            1,
+                        )
+                    } else {
+                        original.replacen("---\n", &format!("---\nmagpieId: \"{new_id}\"\n"), 1)
+                    };
                     if identity(&duplicate).as_deref() != Some(new_id.as_str()) {
                         return Err(INVALID.into());
                     }
@@ -509,8 +564,7 @@ impl Remote {
         })
     }
 }
-pub async fn synchronize(db: &Db, p: &Profile, resolve: Option<&str>) -> Result<bool> {
-    let remote = p.remote()?;
+async fn manifest(remote: &Remote) -> Result<(BTreeMap<String, String>, bool)> {
     let res = send(remote.api("/v1/changes?after=-1")).await?;
     let audio_supported = res
         .headers()
@@ -520,9 +574,53 @@ pub async fn synchronize(db: &Db, p: &Profile, resolve: Option<&str>) -> Result<
     struct Manifest {
         changes: BTreeMap<String, String>,
     }
-    let mut manifest = serde_json::from_slice::<Manifest>(&read(res, 8 * 1024 * 1024).await?)
+    let manifest = serde_json::from_slice::<Manifest>(&read(res, 8 * 1024 * 1024).await?)
         .map_err(|_| INVALID)?
         .changes;
+    Ok((manifest, audio_supported))
+}
+
+// 换地址后，只有用户明确确认才恢复绑定。核对原同步版本、当前服务器和本机正文，
+// 不把改过、存在冲突、仅保留在本机或路径已被其他记录占用的内容交给新连接。
+fn relink_matching(db: &Db, scope: &str, files: &BTreeMap<String, String>) -> Result<usize> {
+    local(db, |s| {
+        let tx = s.db.unchecked_transaction()?;
+        let mut count = 0;
+        {
+            let mut q = tx.prepare(
+                "SELECT id,path,base FROM replicas WHERE scope<>?1 AND length(scope)=64
+                 AND dirty=0 AND base IS NOT NULL AND conflict IS NULL",
+            )?;
+            let rows = q.query_map([scope], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, path, base) in rows {
+                if files.get(&path) != Some(&base) || digest(raw(s, &id)?) != base {
+                    continue;
+                }
+                count += tx.execute("UPDATE OR IGNORE replicas SET scope=?1 WHERE id=?2", params![scope,id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    })
+}
+
+pub async fn relink(db: &Db, p: &Profile, expected: Option<&str>) -> Result<bool> {
+    let scope = p.scope();
+    if expected != Some(scope.as_str()) {
+        return Err("个人库已切换，请重新确认。".into());
+    }
+    let (files, _) = manifest(&p.remote()?).await?;
+    if relink_matching(db, &scope, &files)? == 0 {
+        return Err("当前个人库里没有版本一致的旧记录，已保留本机内容。".into());
+    }
+    Ok(true)
+}
+
+pub async fn synchronize(db: &Db, p: &Profile, resolve: Option<&str>) -> Result<bool> {
+    let remote = p.remote()?;
+    let (mut manifest, audio_supported) = manifest(&remote).await?;
     let scope = p.scope();
     let mut seen = BTreeSet::new();
     let mut changed = false;
@@ -535,6 +633,22 @@ pub async fn synchronize(db: &Db, p: &Profile, resolve: Option<&str>) -> Result<
         }
         let text = local(db, |s| raw(s, &row.id))?;
         let current = digest(&text);
+        // 只有已同步、未改动的副本可跟随明确的回收站操作。缺少原件本身仍按冲突处理。
+        if nas.is_none() && !row.dirty && row.conflict.is_none() && row.base.as_ref() == Some(&current) {
+            let body = media::rebase(&text, &format!(".magpieclip-trash/{}", row.path));
+            let hash = digest(&body);
+            if let Some((file, _)) = manifest.iter().find(|(file, v)| {
+                **v == hash && media::matches_trash(file, &row.path, &hash)
+            }) {
+                if remote.fetch(file, &hash).await? == body.as_bytes()
+                    && remote.file(Method::HEAD, &row.path)?.send().await.map_err(|_| NETWORK)?.status().as_u16() == 404
+                {
+                    local(db, |s| projects::erase(s, &row.id, &current))?;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
         let result = match plan(row.base.as_deref(), Some(&current), nas.as_deref()) {
             Plan::Equal => local(db, |s| ack(s, &row.id, &row.path, &current, false)),
             Plan::Upload => {
@@ -584,21 +698,19 @@ pub async fn synchronize(db: &Db, p: &Profile, resolve: Option<&str>) -> Result<
             failure = Some(e)
         }
     }
-    if p.pull {
-        for (path, hash) in manifest {
-            if !path.ends_with(".md")
-                || seen.contains(&path)
-                || path
-                    .split('/')
-                    .any(|part| part.starts_with(['.', '@', '#']) || part == "attachments")
-            {
-                continue;
-            }
-            match remote.download(db, &path, &hash, None).await {
-                Ok(ok) => changed |= ok,
-                Err(e) if e == NETWORK || e == DENIED => return Err(e),
-                Err(e) => failure = Some(e),
-            }
+    for (path, hash) in manifest {
+        if !path.ends_with(".md")
+            || seen.contains(&path)
+            || path
+                .split('/')
+                .any(|part| part.starts_with(['.', '@', '#']) || part == "attachments")
+        {
+            continue;
+        }
+        match remote.download(db, &path, &hash, None).await {
+            Ok(ok) => changed |= ok,
+            Err(e) if e == NETWORK || e == DENIED => return Err(e),
+            Err(e) => failure = Some(e),
         }
     }
     if let Some(error) = failure {
@@ -614,6 +726,40 @@ mod tests {
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
+    #[test]
+    fn relink_only_identical_clean_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().to_owned(), None).unwrap();
+        let old = "a".repeat(64);
+        let new = "b".repeat(64);
+        fs::create_dir_all(tmp.path().join("library")).unwrap();
+        let mut files = BTreeMap::new();
+        for n in 0..7 {
+            let id = format!("{n:032x}");
+            let path = format!("clip-{id}.md");
+            let text = format!("note {n}");
+            let base = digest(&text);
+            let scope = if n == 5 { format!("local:{old}") } else { old.clone() };
+            fs::write(tmp.path().join(format!("library/{id}.md")), &text).unwrap();
+            store.db.execute("INSERT INTO replicas(id,scope,path,base,dirty,conflict) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![id, scope, path, base, n == 1, (n == 2).then_some("conflict")]).unwrap();
+            if n != 3 {
+                files.insert(path, if n == 4 { digest("changed") } else { base });
+            }
+            if n == 6 { fs::write(tmp.path().join(format!("library/{id}.md")), "edit").unwrap(); }
+        }
+        let db = Mutex::new(store);
+        assert_eq!(relink_matching(&db, &new, &files).unwrap(), 1);
+        assert_eq!(rows(&db, &new).unwrap()[0].id, format!("{:032x}",0));
+        assert_eq!(relink_matching(&db, &new, &files).unwrap(), 0);
+    }
+
+    #[test]
+    #[ignore = "使用 MAGPIE_TEST_GATEWAY_SOCKET 指定专用网关的内网地址和端口"]
+    fn live_gateway() {
+        tokio::runtime::Runtime::new().unwrap().block_on(crate::nas_wire::check_gateway());
+    }
+
     #[test]
     #[ignore = "需要 Node 和 OpenSSL 3，使用临时 HTTPS 服务"]
     fn private_library_roundtrip() {
@@ -634,7 +780,18 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
         let get = |key: &str| v[key].as_str().unwrap();
         let roundtrip = async {
-            let p = Profile::login(get("address"), get("ca"), "owner", get("password"), true)
+            assert!(crate::nas_wire::lookup(get("address")).await.is_err(),
+                "不能自动信任未确认的自签发证书");
+            let (address, ca, password) = (get("address"), get("ca"), get("password"));
+            let pin = crate::nas_wire::fingerprint(ca).unwrap();
+            assert!(crate::nas_wire::registration_status(address, ca, &pin).await.unwrap());
+            let fresh = Profile::login(address, ca, "friend", password, true).await.unwrap();
+            let second = Profile::login(address, ca, "friend", password, false).await.unwrap();
+            assert_eq!(fresh.scope(), second.scope());
+            assert_ne!(fresh.id, second.id);
+            fresh.remote().unwrap().logout().await.unwrap();
+            second.remote().unwrap().logout().await.unwrap();
+            let p = Profile::login(get("address"), get("ca"), "owner", get("password"), false)
                 .await
                 .unwrap();
             let peer = Profile::login(get("address"), get("ca"), "owner", get("password"), false)
@@ -642,6 +799,20 @@ mod tests {
                 .unwrap()
                 .remote()
                 .unwrap();
+            let online=peer.reports(serde_json::json!({"action":"schedule","op":"beat","session":"iOS","role":"phone","ready":false})).await.unwrap();
+            assert_eq!(online["online"][0]["role"],"phone");
+            {
+                let read_projects = serde_json::json!({"action":"readProjects"});
+                assert!(peer.project_rules(&read_projects).await.unwrap().is_null());
+                let raw = "# 课题规则\n\n~~~json\n{\"format\":1,\"topics\":[],\"assign\":{}}\n~~~\n";
+                let add = serde_json::json!({"action":"writeProjects","raw":raw});
+                peer.project_rules(&add).await.unwrap();
+                let file = peer.project_rules(&read_projects).await.unwrap();
+                assert_eq!(file["raw"],raw);
+                let edit = serde_json::json!({"action":"writeProjects","raw":raw.replace("课题","项目"),"version":file["version"]});
+                peer.project_rules(&edit).await.unwrap();
+                assert!(peer.project_rules(&edit).await.is_err());
+            }
             let revision = peer.revision().await.unwrap();
             let db = Mutex::new(Store::open(tmp.path().join("phone"), None).unwrap());
             let created = "2026-12-19T00:00:00Z";
@@ -663,6 +834,17 @@ mod tests {
             assert!(synchronize(&db, &p, None).await.unwrap());
             let pcid = get("id").replace('-', "");
             assert!(local(&db, |s| raw(s, &pcid)).unwrap().contains("电脑原文"));
+            // 模拟同一份记录来自旧地址，确认只能恢复到用户刚刚核对的连接。
+            let old = digest("previous address");
+            local(&db, |s| {
+                s.db.execute("UPDATE replicas SET scope=?1 WHERE id=?2", params![old, pcid])?;
+                Ok(())
+            }).unwrap();
+            assert_eq!(status(&db, Some(&p)).unwrap().previous, 1);
+            assert!(relink(&db, &p, Some(&old)).await.is_err());
+            assert!(relink(&db, &p, Some(&p.scope())).await.unwrap());
+            assert_eq!(status(&db, Some(&p)).unwrap().previous, 0);
+            assert_eq!(peer.revision().await.unwrap(), revision);
             bind(&db, Some(&p), true).unwrap();
             assert_eq!(status(&db, Some(&p)).unwrap().pending, 1);
             synchronize(&db, &p, None).await.unwrap();
@@ -681,7 +863,18 @@ mod tests {
             // 一台新手机从空库取回已上传的图片和正文。
             let second = Mutex::new(Store::open(tmp.path().join("second"), None).unwrap());
             bind(&second, Some(&p), false).unwrap();
+            let online=serde_json::json!({"action":"sources","feed":true});
+            let listing=projects::run(&second,Some(&p),&p.scope(),online.clone()).await.unwrap();
+            assert_eq!(listing["rows"].as_array().unwrap().len(),2);
+            assert!(listing["rows"].as_array().unwrap().iter().any(|r|r["raw"]==note));
+            assert!(projects::run(&second,Some(&p),"other",online.clone()).await.is_err());
+            assert_eq!(peer.photo(&pic).await.unwrap(),image);
+            assert!(peer.photo(&audio).await.is_err());
+            assert!(peer.photo(&format!("../{pic}")).await.is_err());
+            assert!(local(&second, |s|s.attachment(&pic)).is_err());
+            assert!(!local(&second, |s|s.submitted(id)).unwrap());
             assert!(synchronize(&second, &p, None).await.unwrap());
+            assert_eq!(projects::run(&second,Some(&p),&p.scope(),online).await.unwrap()["rows"].as_array().unwrap().len(),0);
             assert_eq!(local(&second, |s| s.attachment(&pic)).unwrap(), image);
             assert_eq!(
                 digest(local(&second, |s| s.attachment(&audio)).unwrap()),
@@ -727,6 +920,72 @@ mod tests {
             assert!(peer.json("/v1/changes?after=-1").await.unwrap()["changes"]
                 .get(&path)
                 .is_none());
+            // 只在临时库测试项目删除。旧版本、路径越界和账号切换都不能误删原文。
+            let sources = serde_json::json!({"action":"sources","offset":0});
+            let page = projects::run(&db,Some(&p),&p.scope(),sources.clone()).await.unwrap();
+            let candidate = page["rows"].as_array().unwrap().iter()
+                .find(|r|r["raw"].as_str().unwrap().contains("电脑原文")).unwrap();
+            let schema = peer.project_rules(&serde_json::json!({"action":"readProjects"})).await.unwrap();
+            let mut deletion = serde_json::json!({"action":"deleteRecords","manifest":page["manifest"],
+                "version":schema["version"],"raw":schema["raw"],
+                "records":[{"name":candidate["name"],"version":candidate["version"]}]});
+            assert!(projects::run(&db,Some(&p),"wrong",deletion.clone()).await.is_err());
+            let mut forged=deletion.clone();
+            forged["records"][0]["name"]="nas:../unsafe.md".into();
+            assert!(projects::run(&db,Some(&p),&p.scope(),forged).await.is_err());
+            let mut stale=deletion.clone();
+            stale["records"][0]["version"]="0".repeat(64).into();
+            assert!(projects::run(&db,Some(&p),&p.scope(),stale).await.is_err());
+            assert!(local(&db,|s|s.submitted(&pcid)).unwrap());
+            projects::run(&db,Some(&p),&p.scope(),deletion.take()).await.unwrap();
+            assert!(!local(&db,|s|s.submitted(&pcid)).unwrap());
+            assert!(local(&db,|s|raw(s,&pcid)).is_err());
+            synchronize(&db,&p,None).await.unwrap();
+            assert!(!local(&db,|s|s.submitted(&pcid)).unwrap());
+            let remove_local=serde_json::json!({"action":"deleteRecords",
+                "records":[{"name":format!("local:{id}.md"),"version":digest(&other)}]});
+            projects::run(&db,Some(&p),"iphone-local",remove_local).await.unwrap();
+            assert!(!local(&db,|s|s.submitted(id)).unwrap());
+            // 旧桌面版没有 magpieId。已登录手机升级后，首次同步应下载原文和附件，
+            // 不改远端，之后两端编辑继续沿用同一个文件。
+            let legacy = format!("---\ntitle: \"旧摘录\"\napp: \"\"\ncreated: \"{created}\"\n---\n\n## 摘录\n\n旧正文\n\n![MagpieClip](attachments/{pic})\n");
+            let legacy_path = "20261218-101106-304-legacy.md";
+            let legacy_id = document_id(legacy_path, &legacy).unwrap();
+            assert!(document_id(legacy_path, &legacy.replace("app:", "magpieId: \"bad\"\napp:")).is_none());
+            assert!(document_id(legacy_path, &legacy.replace("## 摘录", "其他文档")).is_none());
+            peer.put(legacy_path, legacy.clone().into_bytes(), None).await.unwrap();
+            let before = peer.revision().await.unwrap();
+            let offline = Mutex::new(Store::open(tmp.path().join("legacy"), None).unwrap());
+            bind(&offline, Some(&p), false).unwrap();
+            assert!(synchronize(&offline, &p, None).await.unwrap());
+            assert!(!synchronize(&offline, &p, None).await.unwrap());
+            assert_eq!(peer.revision().await.unwrap(), before);
+            assert_eq!(local(&offline, |s| raw(s, &legacy_id)).unwrap(), legacy);
+            assert_eq!(local(&offline, |s| s.attachment(&pic)).unwrap(), image);
+            let edit = legacy.replace("旧正文", "手机编辑");
+            local(&offline, |s| s.update(&legacy_id, &digest(&legacy), &edit)).unwrap();
+            synchronize(&offline, &p, None).await.unwrap();
+            assert_eq!(peer.fetch(legacy_path, &digest(&edit)).await.unwrap(), edit.as_bytes());
+            let pc_edit = edit.replace("手机编辑", "电脑编辑");
+            peer.put(legacy_path, pc_edit.clone().into_bytes(), Some(&digest(&edit))).await.unwrap();
+            synchronize(&offline, &p, None).await.unwrap();
+            assert_eq!(local(&offline, |s| raw(s, &legacy_id)).unwrap(), pc_edit);
+            // 一个设备明确删除，其他已同步设备跟随。另一台离线编辑过的设备保留冲突。
+            synchronize(&db, &p, None).await.unwrap();
+            let concurrent = Mutex::new(Store::open(tmp.path().join("edited-offline"), None).unwrap());
+            bind(&concurrent, Some(&p), false).unwrap();
+            synchronize(&concurrent, &p, None).await.unwrap();
+            let my_edit = pc_edit.replace("电脑编辑", "另存补记");
+            local(&concurrent, |s| s.update(&legacy_id, &digest(&pc_edit), &my_edit)).unwrap();
+            let request = serde_json::json!({"action":"deleteRecords","expectedScope":p.scope(),
+                "records":[{"name":format!("local:{legacy_id}.md"),"version":digest(&pc_edit)}]});
+            projects::run(&offline,Some(&p),"iphone-local",request).await.unwrap();
+            synchronize(&db, &p, None).await.unwrap();
+            assert!(!local(&db, |s| s.submitted(&legacy_id)).unwrap());
+            assert_eq!(local(&db, |s| s.attachment(&pic)).unwrap(), image);
+            synchronize(&concurrent, &p, None).await.unwrap();
+            assert_eq!(local(&concurrent, |s| raw(s, &legacy_id)).unwrap(), my_edit);
+            assert!(status(&concurrent, Some(&p)).unwrap().conflicts.iter().any(|c| c.0 == legacy_id));
             // 凭据被撤销后暂停上传，本机版本和待同步状态仍应保留。
             p.remote().unwrap().logout().await.unwrap();
             let updated = note.replace("手机口述", "离线补记");

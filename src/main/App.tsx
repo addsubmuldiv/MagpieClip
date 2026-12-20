@@ -105,6 +105,7 @@ export default function App() {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const [settings, setSettings] = useState<Settings | null>(null);
   const [page, setPage] = useState<Page>("model");
+  const [loginRequested,setLoginRequested]=useState(false);
   // 应用版本：运行时读取 tauri.conf.json 的权威值（不再手写，避免与配置漂移）
   const [appVersion, setAppVersion] = useState("");
   // 划词捕获能力位：后端真实可用才显示「划词/禁用应用」导航（Windows 后端落地自动出现）
@@ -252,7 +253,9 @@ export default function App() {
   // 上下文入口只定位到对应页面，托盘和侧栏「设置」保留上次查看的页面。
   useEffect(() => {
     const un = listen<string>("nav://page", (e) => {
-      const p = e.payload as Page;
+      const login=e.payload==="nas-login";
+      setLoginRequested(login);
+      const p = login?"storage":e.payload as Page;
       if (["model","organize","storage","clips","about","capture"].includes(p)) setPage(p);
     });
     return () => {
@@ -354,7 +357,7 @@ export default function App() {
         </aside>
 
         <main className="content">
-          {page === "storage" && <StoragePage />}
+          {page === "storage" && <StoragePage loginRequested={loginRequested} onHandled={()=>setLoginRequested(false)}/>}
           {page === "clips" && <ClipPreferences />}
           {page === "organize" && <OrganizePreferences />}
           {page === "capture" && (

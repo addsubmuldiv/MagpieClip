@@ -2,7 +2,7 @@ import {independentSources} from "../semantic/evidence.js";
 import {key} from "./notes.js";
 
 // 本地推断仅给出可复核的候选。摘要可用于找资料，但引用必须来自正文。
-const generic=new Set("ai 人工智能 技术 研究 学习 总结 分享 优化 分析 科技 方法 如何 针对 内容 是否 问题 解决 影响 什么 为什么 可以 之间 进行 使用 其他 想法 资料 记录 摘录 未分类 课题 笔记 知识 方案 工作 关于 一个 数据 通过 the a are how does into can will what why with of for from that about this and not to in on is research notes study".split(" "));
+const generic=new Set("ai 人工智能 技术 研究 学习 总结 分享 优化 分析 科技 方法 如何 针对 内容 是否 问题 解决 影响 什么 为什么 可以 之间 进行 使用 其他 想法 资料 记录 摘录 未分类 课题 项目 笔记 知识 方案 工作 关于 一个 数据 通过 the a are how does into can will what why with of for from that about this and not to in on is research notes study".split(" "));
 const clean=s=>key(s.trim()).replace(/\s+/g," ");
 const specific=s=>s.length>=2&&s.length<=64&&!generic.has(clean(s))&&/\p{L}/u.test(s)&&!s.includes("://");
 const compare=(a,b)=>a===b?0:a<b?-1:1;
@@ -76,9 +76,9 @@ export function suggestTopics(notes,rules={},now=Date.now()){
 // 沿用第一个课题的 ID，保留已保存的搜索和页面链接。手动归类优先，即使明确选了空集合。
 export function mergeTopics(rules,ids,{title,question},docs=[]){
   const chosen=new Set(ids),topics=rules.topics.filter(t=>chosen.has(t.id));
-  if(chosen.size<2||topics.length!==chosen.size)throw Error("请选择至少两个现有课题。");
+  if(chosen.size<2||topics.length!==chosen.size)throw Error("请选择至少两个现有项目。");
   title=title.trim();
-  if(!title||rules.topics.some(t=>!chosen.has(t.id)&&clean(t.title)===clean(title)))throw Error("请填写未使用的课题名称。");
+  if(!title||rules.topics.some(t=>!chosen.has(t.id)&&clean(t.title)===clean(title)))throw Error("请填写未使用的项目名称。");
   const unique=list=>[...new Map(list.map(s=>[clean(s),s])).values()];
   const merged={id:topics[0].id,title,question:question?.trim()||unique(topics.map(t=>t.question).filter(Boolean)).join("\n"),
     terms:unique(topics.flatMap(t=>[t.title,...t.terms])).filter(s=>clean(s)!==clean(title)),
@@ -335,7 +335,7 @@ export function wikiPages(notes,topics,claims=[]){
   }
   const main=[...concepts.values()].sort(rank).slice(0,64);
   const chosen=new Set(main);
-  const index=["# 研究索引","",active.length+" 条资料，"+sorted.length+" 个课题，"+main.length+" 个概念。","","## 研究课题",""];
+  const index=["# 研究索引","",active.length+" 条资料，"+sorted.length+" 个项目，"+main.length+" 个概念。","","## 项目",""];
   for(const t of sorted){
     const docs=t.rows.map(row=>row.note),count=sourceCount(docs);
     const primary=new Set(sourceGroups(docs));
@@ -348,7 +348,7 @@ export function wikiPages(notes,topics,claims=[]){
     const hot=[...counts].sort(([a,x],[b,y])=>y-x||compare(a.term,b.term)).slice(0,10);
     const page=["# "+escape(t.title),"",indexLink,"","## 研究问题","",escape(t.question)||"尚未填写研究问题。","","## 资料综述","",
       "共 "+count+"。"+(hot.length?"出现较多的概念有 "+hot.map(([c,n])=>conceptLink(c,"../")+"（"+n+" 条）").join("、")+"。":"")];
-    if(links.size)page.push("","共享资料的课题　"+[...links].map(other=>topicLink(other,"../")).join(" · "));
+    if(links.size)page.push("","共享资料的项目　"+[...links].map(other=>topicLink(other,"../")).join(" · "));
     const extracts=t.rows.filter(r=>primary.has(r.note)&&r.quote).slice(0,3);
     if(extracts.length){
       page.push("","### 关键观察","",...extracts.map(r=>"- "+escape(r.quote)+"　"+sourceLink(r.note,"../")));
@@ -365,7 +365,7 @@ export function wikiPages(notes,topics,claims=[]){
     const connected=[...new Set(c.rows.flatMap(r=>r.topics))];
     const also=[...new Set(c.rows.flatMap(r=>r.concepts.filter(x=>x!==c&&chosen.has(x))))].slice(0,8);
     const page=["# "+escape(c.title),"",indexLink,"",c.count+" 条资料与这一概念相关。"];
-    if(connected.length)page.push("","相关课题　"+connected.map(t=>topicLink(t,"../")).join(" · "));
+    if(connected.length)page.push("","相关项目　"+connected.map(t=>topicLink(t,"../")).join(" · "));
     if(also.length)page.push("","共同出现　"+also.map(x=>conceptLink(x,"../")).join(" · "));
     page.push("","## 原文与出处","",...references(c.rows));
     pages["concepts/"+c.id+".md"]=join(page);

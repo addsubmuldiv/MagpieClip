@@ -121,8 +121,8 @@ export function openStudy({query="",topics=[],root:r,accept}){
   box.setAttribute("aria-label","对外发送的检索词");
   box.value=terms.en||terms.zh;
   for(const [label,value] of [["中文",terms.zh],["英文",terms.en]])if(value)panels.append(button(label+"建议",()=>{box.value=value;box.focus();}));
-  const topic=el("select");topic.setAttribute("aria-label","关联课题");
-  topic.add(new Option("不关联课题",""));
+  const topic=el("select");topic.setAttribute("aria-label","关联项目");
+  topic.add(new Option("不关联项目",""));
   for(const t of r.data?.rules?.topics||[]){
     topic.add(new Option(t.title,t.id));
     if(!topic.value&&(topics.includes(t.id)||topics.includes(t.title)))topic.value=t.id;
@@ -152,7 +152,7 @@ export function openStudy({query="",topics=[],root:r,accept}){
   },"primary");
   const settings=button("打开联网设置",()=>desktop.settings("clips"));
   function refresh(){
-    hint.textContent=online()?"仅发送输入框中的检索词。课题名、原笔记和附件不会随检索发送。":
+    hint.textContent=online()?"仅发送输入框中的检索词。项目名、原笔记和附件不会随检索发送。":
       "联网检索已关闭。在「摘录与草稿」中关闭仅本地处理并开启联网检索后再试。";
     searchNow.disabled=!online()||!!active;
     settings.hidden=online();
@@ -224,7 +224,7 @@ export function renderUpdates(r,node){
     const block=el("div",null,"feedCard");
     const topic=r.data.rules.topics.find(t=>t.id===sub.topic);
     const details=el("details");
-    const state=!topic?"课题已移出，暂停检查":sub.paused?"已暂停":online()?"下次检查 "+date(sub.next):"等待授权";
+    const state=!topic?"项目已移出，暂停检查":sub.paused?"已暂停":online()?"下次检查 "+date(sub.next):"等待授权";
     details.append(el("summary",(sub.unread?"● ":"")+sub.query+" · "+state),
       el("p",(topic?.title||"已移出")+" · "+names(sub.sources)+" · 每 "+sub.hours/24+" 天 · 剩余 "+sub.left+" 次请求"));
     if(sub.error)details.append(el("p",sub.error,"danger"));

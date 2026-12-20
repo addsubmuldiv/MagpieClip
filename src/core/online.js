@@ -54,8 +54,8 @@ export function createOnline({storage,context,online,uid,fetchResults,cancel,now
   function subscribe(r,run,{topic,hours,left,alert}){
     const app=context();
     if(!online()||!app?.identity||app.identity!==r.feedIdentity||!app.roots().includes(r))
-      throw Error("请确认联网权限并重新打开课题。");
-    if(!topic||!r.data?.rules.topics.some(t=>t.id===topic))throw Error("请先在上方选择课题。");
+      throw Error("请确认联网权限并重新打开项目。");
+    if(!topic||!r.data?.rules.topics.some(t=>t.id===topic))throw Error("请先在上方选择项目。");
     if(!validSources(run.sources)||!intervals.includes(hours))throw Error("请检查检索来源和间隔。");
     if(!Number.isInteger(left)||left<run.sources.length||left>500)
       throw Error("请输入 "+run.sources.length+" 至 500 的整数。");

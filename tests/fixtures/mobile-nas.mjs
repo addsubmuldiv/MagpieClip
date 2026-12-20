@@ -29,6 +29,7 @@ await pc.request(
   "/v1/account",
   JSON.stringify({ action: "password", currentPassword: "", password }),
 );
+await pc.request("POST", "/v1/admin", JSON.stringify({ action: "set-registration", mode: "30m" }));
 const id = randomUUID();
 await pc.request(
   "PUT",

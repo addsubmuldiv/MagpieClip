@@ -1,11 +1,24 @@
+import {schedules} from "./schedules.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import https from "node:https";
+import {BlockList,isIP} from "node:net";
 import {init,valid,fail,digest,atomic,attachment,audio,maxAudio,research,history,note,validatePage} from "./store.mjs";
-import {AccessError,authorize,libraries,manage,openSpace,pair} from "./access.mjs";
+import {AccessError,authorize,libraries,manage,openSpace,pair,directory,registration} from "./access.mjs";
 import {accounts} from "./accounts.mjs";
 import {mailbox} from "./reports.mjs";
 import {queue} from "./jobs.mjs";
+
+// 管理与配对只走内网或私有网络。反代仍应在外层拒绝这两条路径。
+const privatePeers=new BlockList();
+for(const [ip,bits] of [["127.0.0.0",8],["10.0.0.0",8],["172.16.0.0",12],["192.168.0.0",16],
+  ["100.64.0.0",10],["169.254.0.0",16],["::1",128],["fc00::",7],["fe80::",10]])
+  privatePeers.addSubnet(ip,bits,isIP(ip)===6?"ipv6":"ipv4");
+function localManagement(req){
+  const ip=req.socket.remoteAddress;
+  return !!ip&&privatePeers.check(ip,isIP(ip)===6?"ipv6":"ipv4")&&
+    !["forwarded","x-forwarded-for","x-real-ip"].some(key=>key in req.headers);
+}
 
 const tag=data=>'"'+digest(data)+'"';
 const opId=/^[a-zA-Z0-9_-]{16,90}$/;
@@ -88,7 +101,16 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
     return spaces.get(key);
   }
   const tls={cert:fs.readFileSync(store.file("server.crt")),key:fs.readFileSync(store.file("server.key")),minVersion:"TLSv1.2"};
-  const server=https.createServer(tls,async(req,res)=>{
+  // 公网入口先限制无凭据请求。只用实际来源，反向代理在入口另外按客户端限流。
+  const attempts=[];
+  let uploadBytes=0;
+  function gate(req){
+    const now=Date.now(),ip=req.socket.remoteAddress;
+    while(attempts[0]?.time<now-60000)attempts.shift();
+    if(attempts.length>=240||attempts.filter(a=>a.ip===ip).length>=40)fail(429);
+    attempts.push({ip,time:now});
+  }
+  const server=https.createServer({...tls,handshakeTimeout:10000,maxHeaderSize:16384},async(req,res)=>{
     const send=(status,data="",type="application/json")=>{
       res.writeHead(status,{"Content-Type":type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
       res.end(typeof data==="object"&&!Buffer.isBuffer(data)?JSON.stringify(data):data);
@@ -97,11 +119,15 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       const {url,method,headers}=req;
       if(headers.origin)fail(403);
       if(url==="/health"&&method==="GET")return send(200,{ok:true});
+      if((url==="/v1/admin"||url==="/v1/pair")&&!localManagement(req))fail(403);
+      if(["/v1/pair","/v1/register","/v1/login"].includes(url))gate(req);
       if(url==="/v1/pair"&&method==="POST")return send(201,pair(admin,json(await body(req,2048))));
-      if(url==="/v1/login"){
-        if(method!=="POST")fail(405);
+      if(url==="/v1/login"||url==="/v1/register"){
         if(headers["x-magpie-library"]!==undefined||headers.authorization!==undefined)fail(403);
-        return send(201,await identity.login(req,json(await body(req,4096))));
+        if(url==="/v1/register"&&method==="GET")return send(200,{open:!!registration(directory(admin))});
+        if(method!=="POST")fail(405);
+        const action=url==="/v1/login"?identity.login:identity.register;
+        return send(201,await action(req,json(await body(req,4096))));
       }
       if(url==="/v1/account"||url==="/v1/logout"){
         authorize(admin,req,false);
@@ -122,7 +148,13 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       }
       // 仅放宽合法音频路径的上限。正文、图片及其他接口沿用原限制。
       const upload=method==="PUT"&&audio(rel(url));
-      const data=await body(req,url==="/v1/reports"&&method==="POST"?393216:upload?maxAudio:method==="PUT"?4194304:8192);
+      // 限制同时缓存在内存中的大文件，防止慢连接占满进程内存。
+      const limit=upload||url==="/v1/reports"&&method==="POST"?maxAudio:method==="PUT"?4194304:0;
+      if(uploadBytes+limit>2*maxAudio)fail(429);
+      uploadBytes+=limit;
+      let data;
+      try{data=await body(req,limit||8192);}
+      finally{uploadBytes-=limit;}
       // 接收正文可能很慢，使用最新的设备和成员授权。只缓存每库独立的队列和文件实例。
       const {id:device,device:policy,key,user,access}=authorize(admin,req,write);
       if(url==="/v1/libraries"&&method==="GET")return send(200,libraries(access,user,policy));
@@ -131,7 +163,8 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       if(method==="GET"&&url==="/v1/sync-revision")return send(200,{revision:store.syncRevision()});
       if(url==="/v1/reports"&&method==="POST"){
         if(policy.appendOnly||(headers["x-magpie-library"]??"personal")!=="personal")fail(403);
-        return send(200,mailbox(store,device,json(data)));
+        const message=json(data);
+        return send(200,message.action==="schedule"?await schedules(store,device,{...message,label:policy.label}):mailbox(store,device,message));
       }
       if(write){
         if(policy.appendOnly&&(method!=="PUT"||headers["if-none-match"]!=="*"||headers["if-match"]||
@@ -220,7 +253,8 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       }
       fail(405);
     }catch(e){
-      if(["/v1/account","/v1/login","/v1/logout"].includes(req.url)){
+      if(e.status===429)res.setHeader("Retry-After","60");
+      if(["/v1/account","/v1/login","/v1/register","/v1/logout"].includes(req.url)){
         const messages={400:"请检查账号信息",401:"请重新登录",403:"此设备没有操作权限",405:"不支持的请求方式",
           413:"提交的内容过长",429:"尝试次数过多，请稍后再试"};
         const status=e.status||500;
@@ -234,6 +268,8 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
       send(e.status||(e.code==="ENOENT"?404:400),{error:"未完成请求"});
     }
   });
+  server.maxConnections=128;
+  server.maxRequestsPerSocket=500;
   server.requestTimeout=30000;
   server.headersTimeout=10000;
   if(!storageOnly){

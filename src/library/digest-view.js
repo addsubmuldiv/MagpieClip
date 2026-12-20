@@ -19,7 +19,7 @@ function action(text,run,cls="link"){
 function worksPanel(host,t,work){
   const card=el("details",null,"progressCard");
   card.append(el("summary","已保存的论文与已有工作 · "+work.length));
-  if(!work.length)card.append(el("p","从「查找已有工作」保存引用或检索记录，关联这个课题后可在这里对照。"));
+  if(!work.length)card.append(el("p","从「查找已有工作」保存引用或检索记录，关联这个项目后可在这里对照。"));
   else{
     const chosen=new Set();
     const compare=action("对比所选",()=>comparePanel(t.question||t.title,[...chosen]));
@@ -42,7 +42,7 @@ function worksPanel(host,t,work){
 function plansPanel(host,plans,onHypothesis,visit,explore){
   if(!plans.length)return;
   const panel=el("section",null,"progressSection");
-  panel.append(el("h2","跨课题验证建议"));
+  panel.append(el("h2","跨项目验证建议"));
   for(const plan of plans){
     const {n,links,question,steps,conflict}=plan;
     const card=el("details",null,"progressCard"),list=el("ol");
@@ -64,7 +64,7 @@ export function digestView(host,r,t,{visit,save,onHypothesis,showStudy,explore,d
   range.setAttribute("aria-label","报告时间范围");
   for(const n of [7,30,0])range.add(new Option(n?"近 "+n+" 天":"全部记录",String(n)));
   range.value=String(days);
-  bar.append(range,el("small","按资料添加和研究记录变动时间汇总。跨课题建议仅供验证。"));
+  bar.append(range,el("small","按资料添加和研究记录变动时间汇总。跨项目建议仅供验证。"));
   host.append(bar,body);
   const docs=new Map(r.data.docs.map(n=>[n.id,n]));
   let snapshot,insights;
@@ -90,7 +90,7 @@ export function digestView(host,r,t,{visit,save,onHypothesis,showStudy,explore,d
     const preview=el("section",null,"progressSection");
     body.append(preview);
     preview.append(el("h2","报告预览"));
-    if(!claim)preview.append(el("p","所选范围内没有可引用的原文。请扩大时间范围或补充课题资料。"));
+    if(!claim)preview.append(el("p","所选范围内没有可引用的原文。请扩大时间范围或补充项目资料。"));
     else{
       const diff=digestDiff(last,claim);
       if(last){

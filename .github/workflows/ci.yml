@@ -34,7 +34,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: node --test tests/server.test.mjs
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: node --test tests/server.test.mjs tests/nas-runner.test.mjs
 
   check:
     name: 编译与测试（${{ matrix.os }}）

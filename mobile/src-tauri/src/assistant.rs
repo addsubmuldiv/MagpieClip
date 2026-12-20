@@ -132,8 +132,8 @@ extern "C" {
 }
 
 #[tauri::command]
-pub async fn recent_work(source: String, query: String) -> Result<serde_json::Value, ()> {
-    let url = crate::public_search::recent_url(&source, &query).map_err(|_| ())?;
+pub async fn recent_work(source: String, query: String, page: Option<u32>) -> Result<serde_json::Value, ()> {
+    let url = crate::public_search::recent_url(&source, &query, page.unwrap_or(0)).map_err(|_| ())?;
     let input = CString::new(url.as_str()).map_err(|_| ())?;
     let (tx, rx) = oneshot::channel::<Option<String>>();
     unsafe { magpie_recent_work(input.as_ptr(), Box::into_raw(Box::new(tx)) as usize, finish) }

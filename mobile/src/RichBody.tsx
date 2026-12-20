@@ -1,11 +1,13 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { richEditor } from "../../src/shared/richEditor";
 import { richText } from "../../src/shared/richText.js";
 import { picture, type Entry } from "./inbox";
+import { Modal } from "../../src/shared/Modal";
+import { feedback } from "./haptics";
 
 // 撤销可能重新用到已经删去的图片，等这一轮编辑结束再释放地址。
-function photoCache() {
+function photoCache(scope?:string) {
   const local = new Map<string, File>();
   const remote = new Map<string, Promise<string>>();
   let closed = false;
@@ -20,7 +22,7 @@ function photoCache() {
     img.alt = alt || "正文图片";
     if (local.has(key) || key.startsWith("data:")) img.src = key;
     else {
-      if (!remote.has(key)) remote.set(key, picture(key));
+      if (!remote.has(key)) remote.set(key, picture(key, scope));
       remote.get(key)!.then(url => {
         if (!closed) img.src = url;
       }).catch(() => { img.alt = "图片暂时无法载入"; });
@@ -144,17 +146,34 @@ export const RichBody = forwardRef<BodyHandle, Props>(function RichBody(props, r
   </div>;
 });
 
-export function RichArticle({ note, quote, onlyLink }: {note: Entry; quote: string; onlyLink: boolean}) {
+const noImages:string[]=[];
+export function RichArticle({ note, quote="", onlyLink=false, scope }: {
+  note: Pick<Entry,"body"> & Partial<Pick<Entry,"images">>; quote?: string; onlyLink?: boolean; scope?:string;
+}) {
+  const [large,view]=useState<string>(),[zoom,scale]=useState(false);
   const host = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const root = host.current!;
-    const cache = photoCache();
+    const cache = photoCache(scope);
     const used = new Set<number>();
+    function photo(key:string,alt?:string){
+      const image=cache.image(key,alt);
+      image.tabIndex=0;
+      image.setAttribute("role","button");
+      image.onclick=e=>{
+        e.preventDefault();e.stopPropagation();
+        if(!image.naturalWidth)return;
+        void feedback();
+        scale(false);view(image.src);
+      };
+      image.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();image.click();}};
+      return image;
+    }
     richText(root, onlyLink ? "" : note.body, {
-      files: note.images, used, photo: cache.image,
+      files: note.images??noImages, used, photo,
       open: url => void invoke("source_action", {url, action:"open"}).catch(() => {}),
     });
-    note.images.forEach((file,i) => { if (!used.has(i)) root.append(cache.image(file)); });
+    note.images?.forEach((file,i) => { if (!used.has(i)) root.append(photo(file)); });
     if (quote) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       const chunks:Text[] = [];
@@ -176,6 +195,11 @@ export function RichArticle({ note, quote, onlyLink }: {note: Entry; quote: stri
       }
     }
     return () => { root.replaceChildren(); cache.dispose(); };
-  }, [note.body, note.images, onlyLink, quote]);
-  return <article ref={host} />;
+  }, [note.body, note.images, onlyLink, quote, scope]);
+  return <><article ref={host} />
+    {large&&<Modal className="deep-panel reader-photo" title="查看图片" onClose={()=>view(undefined)}>
+      <button className={zoom?"enlarged":""} aria-label={zoom?"缩小图片":"放大图片"}
+        onClick={()=>{void feedback("selection");scale(!zoom);}}><img alt="原图" src={large}/></button>
+    </Modal>}
+  </>;
 }

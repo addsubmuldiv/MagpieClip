@@ -33,7 +33,7 @@ function describe({name,value,neg},topics){
     case "source":title="原文 · "+value;break;
     case "tag":title="# "+value;break;
     case "folder":title=value.replace(/^local:/,"本地 / ").replace(/^nas:/,"NAS / ");break;
-    case "topic":title="课题 · "+(topics.find(t=>key(t.id)===key(value))?.title||"暂不可用");break;
+    case "topic":title="项目 · "+(topics.find(t=>key(t.id)===key(value))?.title||"暂不可用");break;
   }
   return (neg?"排除 ":"")+title;
 }
@@ -126,7 +126,7 @@ function filterForm(form,text,index,topics){
       picker.disabled=!options.length;
       picker.onchange=()=>{if(picker.value)set(name+":"+JSON.stringify(picker.value));};
     }
-    add("topic","课题",topics.map(t=>[t.id,t.title]));
+    add("topic","项目",topics.map(t=>[t.id,t.title]));
     const tags=new Set(index.notes.filter(n=>!n.trash).flatMap(n=>n.tags));
     add("tag","标签",[...tags].sort((a,b)=>a.localeCompare(b,"zh-CN")).map(t=>[t,t]));
     const byCount=([,a],[,b])=>b.length-a.length;

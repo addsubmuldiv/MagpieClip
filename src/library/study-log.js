@@ -84,12 +84,12 @@ export function inspectLibrary({docs,rules},data){
     const normalized=key(t.title).replace(/[\s\p{P}]/gu,"");
     if(!normalized)continue;
     const other=titles.get(normalized);
-    if(other)issue("课题名称相近",other.title+" / "+t.title,null,{type:"merge",ids:[other.id,t.id]});
+    if(other)issue("项目名称相近",other.title+" / "+t.title,null,{type:"merge",ids:[other.id,t.id]});
     else titles.set(normalized,t);
   }
   for(const n of docs){
     if(n.magpieDocument&&!n.sourceId)issue("配图关联需核对","同一位置中没有找到对应文档。",n);
-    if(!n.topicIds.length&&!n.sourceId)issue("未归入课题",n.title,n,topics.size?{type:"assign",doc:n.id}:null);
+    if(!n.topicIds.length&&!n.sourceId)issue("未归入项目",n.title,n,topics.size?{type:"assign",doc:n.id}:null);
   }
   return result;
 }
@@ -101,7 +101,7 @@ export function repairRules({docs,rules},repair){
     const first=rules.topics.find(t=>t.id===repair.ids[0]);
     mergeTopics(next,repair.ids,{title:first.title},docs);
   }else if(repair.type==="assign"){
-    if(!rules.topics.some(t=>t.id===repair.topic))throw Error("请选择课题。");
+    if(!rules.topics.some(t=>t.id===repair.topic))throw Error("请选择项目。");
     next.assign[repair.doc]=[repair.topic];
   }else{
     const claim=next.claims.find(c=>c.id===repair.id),doc=docs.find(n=>n.id===repair.doc);

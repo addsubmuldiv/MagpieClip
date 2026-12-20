@@ -1,7 +1,7 @@
 // 密码只用于签发普通设备，后续同步仍走原设备认证。凭据不进入用户目录、库或备份接口。
 import {scrypt,timingSafeEqual} from "node:crypto";
 import {promisify} from "node:util";
-import {AccessError,authorize,devices,directory,edit,isAdmin,mode,name,registerDevice,revokeDevice} from "./access.mjs";
+import {AccessError,addMember,registration,authorize,devices,directory,edit,isAdmin,mode,name,registerDevice,revokeDevice} from "./access.mjs";
 import {fail,random} from "./store.mjs";
 
 const file="passwords.json";
@@ -41,6 +41,13 @@ function checkUnchanged(records,user,previous){
     throw new AccessError("密码已更改，请重新操作",409);
 }
 
+async function newPassword(password){
+  const length=Array.from(password).length;
+  if(length<10||length>128||/[\ud800-\udfff]/u.test(password))throw new AccessError("密码长度应为 10 到 128 个字符");
+  const salt=random();
+  return {version:1,salt,hash:(await hash(password,salt)).toString("base64url")};
+}
+
 export function accounts(admin){
   // 每个服务同时最多两次计算。限制整站请求及来源、账号失败次数，短期计数只保留在内存。
   let active=0;
@@ -58,6 +65,45 @@ export function accounts(admin){
       if(e.status===401)failures.push({ip,user,time:Date.now()});
       throw e;
     }finally{active--;}
+  }
+  // 限制注册消耗，不采信客户端自填的转发地址。旧设备同步不经过这个计数器。
+  const signups=[];
+  function checkOpen(ip){
+    if(!registration(directory(admin)))throw new AccessError("管理员尚未开放注册",403);
+    while(signups[0]?.time<Date.now()-3600000)signups.shift();
+    if(signups.length>=20||signups.filter(s=>s.ip===ip).length>=5)fail(429);
+  }
+  function register(req,data){
+    const ip=req.socket.remoteAddress;
+    checkOpen(ip);
+    checkFields(data,"user","password","label");
+    const {user,password}=data,label=name(data.label);
+    if(!/^[a-z][a-z0-9_-]{0,31}$/.test(user))fail(400);
+    return limited(req,user,async()=>{
+      const record=await newPassword(password);
+      return edit(admin,()=>{
+        // 在锁内重新检查注册开关、配额和重名。绝不接管已有但未设置密码的账号。
+        checkOpen(ip);
+        const access=directory(admin),records=admin.read(file,{});
+        addMember(access,user,user);
+        if(Object.hasOwn(records,user))fail(409);
+        admin.save("access.json",access);
+        try{
+          records[user]=record;
+          admin.save(file,records);
+          const device=registerDevice(admin,user,{label});
+          signups.push({ip,time:Date.now()});
+          return device;
+        }catch(e){
+          // 先撤销密码，保证同名用户日后重建时不会继承凭据。
+          delete records[user];
+          admin.save(file,records);
+          delete access.users[user];
+          admin.save("access.json",access);
+          throw e;
+        }
+      });
+    });
   }
   function login(req,data){
     checkFields(data,"user","password","label");
@@ -99,11 +145,9 @@ export function accounts(admin){
     checkFields(data,"action","currentPassword","password");
     if(!canSetPassword(session,previous))fail(403);
     const {password,currentPassword}=data;
-    const length=Array.from(password).length;
-    if(length<10||length>128||/[\ud800-\udfff]/u.test(password))throw new AccessError("密码长度应为 10 到 128 个字符");
     return limited(req,user,async()=>{
       if(previous)await verify(previous,currentPassword);
-      const salt=random(),record={version:1,salt,hash:(await hash(password,salt)).toString("base64url")};
+      const record=await newPassword(password);
       // 密码计算期间不占管理锁。写入前重新确认设备、权限和旧凭据，避免并发修改覆盖。
       return edit(admin,()=>{
         const live=authorize(admin,req,true);
@@ -116,5 +160,5 @@ export function accounts(admin){
       });
     });
   }
-  return {login,account};
+  return {login,account,register};
 }

@@ -11,6 +11,6 @@ export function formatNote(data:ClipData):string;
 export function selectTemplate(templates:ClipTemplate[],source:string):ClipTemplate|undefined;
 export function applyTemplate(t:ClipTemplate|undefined,data:ClipData):ClipData;
 export function formatMobileNote(input:{
-  capture: Pick<ClipData, "title"|"body"|"source"|"note"> & {id:string;created:string;count:number;audio?:string[];tags?:string;summary?:string;magpieOriginal?:string};
+  capture: Pick<ClipData, "title"|"body"|"source"|"note"> & {id:string;created:string;count:number;audio?:string[];tags?:string;summary?:string;magpieOriginal?:string;magpieProjects?:string[]};
   files:string[];
 }):string;

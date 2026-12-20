@@ -22,6 +22,8 @@ export function validateRules(rules){
     typeof t.question!=="string"||!validList(t.terms)||!validList(t.exclude)||
     [t.auto,t.cross].some(v=>v!==undefined&&typeof v!=="boolean")||
     [t.skipIds,t.includeIds].some(v=>v!==undefined&&!validList(v)))||
+    rules.deletedProjects!==undefined&&(!Array.isArray(rules.deletedProjects)||!rules.deletedProjects.every(cleanId))||
+    rules.autoIds!==undefined&&!validList(rules.autoIds)||
     rules.ignored!==undefined&&!validList(rules.ignored)||
     new Set(rules.topics.map(t=>t.id)).size!==rules.topics.length||
     !rules.assign||typeof rules.assign!=="object"||Array.isArray(rules.assign)||
@@ -84,6 +86,15 @@ export async function loadResearch(notes,io){
   // 导出的报告即使被粘回资料库，也只能阅读，不能反向作为独立资料。
   const {records,docs}=mapDocuments(notes.filter(n=>!n.raw.trimStart().startsWith("<!-- magpieclip:research-report -->")),state.records);
   const rules=validateRules(decode(oldRules,{format:1,topics:[],assign:{}}));
+  // 手机随正文保存首次选择，后续在电脑重新指定、合并项目或恢复自动分类时以规则为准。
+  // 仅认领当前库的项目。未同步到这里的本机项目不能阻止其他库的正常分类。
+  const automatic=new Set(rules.autoIds);
+  const projects=new Set(rules.topics.map(t=>t.id));
+  for(const n of docs){
+    if(!n.magpieProjects||automatic.has(n.id)||Object.hasOwn(rules.assign,n.id))continue;
+    const selected=n.magpieProjects.filter(id=>projects.has(id));
+    if(selected.length||!n.magpieProjects.length)rules.assign[n.id]=selected;
+  }
   const rulesRaw=file("课题规则",rules);
   // 合并后的键顺序、文档编号可能不同。只把当前文档的例外计入它的归类标记。
   const exceptions=new Map();
@@ -98,7 +109,7 @@ export async function loadResearch(notes,io){
   const legacyHash=rules.classified?await digest(JSON.stringify(rules.topics)):null;
   const old=new Map(state.records.map(r=>[r.id,r]));
   const current=new Map(records.map(r=>[r.id,r]));
-  const ids=new Set(rules.topics.map(t=>t.id));
+  const ids=projects;
   const examples=new Map();
   for(const n of docs){
     if(!Object.hasOwn(rules.assign,n.id))continue;

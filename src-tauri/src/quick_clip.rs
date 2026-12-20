@@ -53,7 +53,7 @@ pub fn new_clip(app: AppHandle, target: Option<String>) {
 pub fn open_settings(app: AppHandle, page: Option<String>) -> Result<(), String> {
     crate::show_main_window(&app);
     if let Some(page) = page {
-        if !matches!(page.as_str(), "model" | "organize" | "storage" | "clips") {
+        if !matches!(page.as_str(), "model" | "organize" | "storage" | "nas-login" | "clips") {
             return Err("找不到对应的设置页面".into());
         }
         app.emit_to("main", "nav://page", page).map_err(|e| e.to_string())?;

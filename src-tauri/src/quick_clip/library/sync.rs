@@ -267,6 +267,31 @@ async fn copy(loc: &Locations, source: &Note, dest: Option<&Note>) -> Result<(),
     Ok(())
 }
 
+// 只有新客户端明确移入 NAS 回收站，且可回读完全相同的版本时，才跟随删除。
+// 不把目录遗漏当成删除，也不覆盖在离线期间编辑过的本地版本。
+async fn in_remote_trash(loc: &Locations, note: &Note) -> Result<bool, String> {
+    let mut dir = String::new();
+    let parent = split(&note.path).0;
+    for part in std::iter::once(TRASH).chain(parent.split('/').filter(|s| !s.is_empty())) {
+        if !entries(loc, true, &dir).await?.iter().any(|(n, folder)| *folder && n == part) {
+            return Ok(false);
+        }
+        dir = join(&dir, part);
+    }
+    let body = attachments::rebase(&note.raw, &join(TRASH, &note.path));
+    let hash = version(&body);
+    for (name, folder) in entries(loc, true, &dir).await? {
+        let file = join(&dir, &name);
+        if !folder && super::super::media::matches_trash(&file, &note.path, &hash)
+            && read(loc, true, &file).await?.0 == body
+            && loc.remote()?.missing(&note.path).await?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn reconcile(
     loc: &Locations,
     path: &str,
@@ -292,6 +317,16 @@ async fn reconcile(
             a
         }
         Plan::Conflict => {
+            if let (Some(note), None) = (&local, &nas) {
+                if base.hashes.get(path) == a.as_ref() && in_remote_trash(loc, note).await? {
+                    let _guard = WRITES.lock().await;
+                    let to = trash_path(path, &note.raw, chrono::Utc::now().timestamp_millis());
+                    transfer(loc, note, &key(false, &to)).await?;
+                    base.hashes.remove(path);
+                    report.changed = true;
+                    return Ok(());
+                }
+            }
             report.conflicts.push(path.into());
             return Ok(());
         }

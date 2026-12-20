@@ -6,8 +6,8 @@ export {mergeTopics} from "../library/research-engine.js";
 export function updateTopic(rules,docs,{id,title,question="",terms="",exclude="",auto=true,cross=true,history=true,suggestion}){
   const previous=rules.topics.find(t=>t.id===id);
   title=title.trim();
-  if(!title)throw Error("请填写课题名称。");
-  if(rules.topics.some(t=>t.id!==id&&key(t.title)===key(title)))throw Error("该课题已存在。");
+  if(!title)throw Error("请填写项目名称。");
+  if(rules.topics.some(t=>t.id!==id&&key(t.title)===key(title)))throw Error("该项目已存在。");
   const topic={...previous,id,title,question:question.trim(),terms:split(terms),exclude:split(exclude),auto,cross};
   if(!previous&&!history)topic.skipIds=docs.map(n=>n.id);
   // 关闭自动归类时保留已归入的资料。手动指定由 assign 独立管理。
@@ -18,7 +18,11 @@ export function updateTopic(rules,docs,{id,title,question="",terms="",exclude=""
   else rules.topics.push(topic);
 }
 
-export function removeTopic(rules,topicId){
+export function removeTopic(rules,topicId,expectedTitle){
+  if(expectedTitle!==undefined){
+    const current=rules.topics.find(t=>t.id===topicId);
+    if(!current||current.title!==expectedTitle)throw Error("项目已变化，请刷新后重试。");
+  }
   rules.topics=rules.topics.filter(t=>t.id!==topicId);
   for(const [id,ids] of Object.entries(rules.assign)){
     if(!ids.includes(topicId))continue;
@@ -27,7 +31,9 @@ export function removeTopic(rules,topicId){
   }
 }
 
-export function assignTopics(rules,id,chosen){
+export function assignTopics(rules,id,chosen,fromCapture=false){
+  if(chosen==null&&fromCapture)rules.autoIds=[...new Set([...(rules.autoIds||[]),id])];
+  else if(rules.autoIds)rules.autoIds=rules.autoIds.filter(other=>other!==id);
   // 空数组是人工指定「不归类」，只有移除指定才恢复自动匹配。
   if(chosen==null)delete rules.assign[id];else rules.assign[id]=[...chosen];
   if(rules.rejected)delete rules.rejected[id];

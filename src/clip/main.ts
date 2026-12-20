@@ -99,7 +99,7 @@ function displayAutomation(){
   policy.textContent="保存后 AI "+actions.join("、")+(scope.hidden?" ▾":" ▴");
   scope.textContent=[
     organize?"整理会发送正文前 16,000 字。":"",
-    research?"研究会发送本篇标题和正文前 6,000 字，以及同库"+(cross?"允许联想的":"同课题的")+"最多两篇摘录标题和原文片段，每段不超过 800 字。":"",
+    research?"研究会发送本篇标题和正文前 6,000 字，以及同库"+(cross?"允许联想的":"同项目的")+"最多两篇摘录标题和原文片段，每段不超过 800 字。":"",
     research?"共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。":"",
     "纯图片不发送。「本次跳过」仅影响保存后的处理。"
   ].join("");

@@ -134,7 +134,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
     const desc=el("p"),error=el("p",null,"danger");
     if(repair.type==="assign"){
       const select=el("select");
-      select.setAttribute("aria-label","归入课题");
+      select.setAttribute("aria-label","归入项目");
       for(const t of rules.topics)select.append(new Option(t.title,t.id));
       select.onchange=()=>{
         repair.topic=select.value;
@@ -144,7 +144,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
     }else if(repair.type==="merge"){
       const names=repair.ids.map(id=>rules.topics.find(t=>t.id===id).title);
       const total=docs.filter(n=>n.topicIds.some(id=>repair.ids.includes(id))).length;
-      desc.textContent="合并「"+names.join("」与「")+"」，沿用第一个课题的名称，涉及 "+total+" 条资料。合并后重新匹配。";
+      desc.textContent="合并「"+names.join("」与「")+"」，沿用第一个项目的名称，涉及 "+total+" 条资料。合并后重新匹配。";
     }else desc.textContent="原文仍包含这段引文。确认后更新引用的版本记录，保留观点和原文。";
     box.append(desc);
     if(repair.quote)box.append(el("blockquote",repair.quote));
@@ -162,7 +162,7 @@ export function studyTools({el,button,dialog,visit,change,reload,notify,openStud
   function health(r,parent){
     if(undo&&undo.identity===r.feedIdentity&&undo.key===r.key){
       parent.append(button("撤销上次调整",async()=>{
-        if(undo?.after!==JSON.stringify(r.data.rules)){notify("课题已变化，无法安全撤销。");return;}
+        if(undo?.after!==JSON.stringify(r.data.rules)){notify("项目已变化，无法安全撤销。");return;}
         try{await r.data.saveRules(undo.rules);undo=null;await reload();}
         catch(e){notify(String(e));}
       }));

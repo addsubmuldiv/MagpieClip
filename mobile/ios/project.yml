@@ -29,6 +29,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        BGTaskSchedulerPermittedIdentifiers: [app.magpieclip.mobile.research]
+        UIBackgroundModes: [processing]
         NSLocalNetworkUsageDescription: 连接你选择的局域网 NAS，在手机和电脑间同步个人知识库。
         NSMicrophoneUsageDescription: 录制语音并保留原音，方便回听和校对。保存后录音随记录一起同步。
         NSSpeechRecognitionUsageDescription: 在本机将口述或选中的录音转成可编辑的文字。

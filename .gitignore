@@ -12,3 +12,6 @@ note/
 juejin.md
 .trae-html-share-packages/
 .trae/
+
+# 本机专用构建的 NAS 域名和公开根证书
+/.cargo/config.toml

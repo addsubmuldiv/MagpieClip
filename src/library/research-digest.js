@@ -115,7 +115,7 @@ export function digestModel({docs,rules},topic,hypotheses,online,insights,days,i
   }
   for(const item of work)add("已有工作 · 待核对",[item.title,item.author,item.date,item.url].filter(Boolean).join(" · "),[]);
   for(const plan of plans){
-    add("跨课题建议 · 待验证",[plan.question,...plan.steps].join(" "),plan.citations);
+    add("跨项目建议 · 待验证",[plan.question,...plan.steps].join(" "),plan.citations);
   }
   const title=topic.title+" · "+(days?"近 "+days+" 天":"全部记录");
   const kind="研究进展 · "+title;

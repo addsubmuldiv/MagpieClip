@@ -26,9 +26,11 @@ if(Object.hasOwn(args,cmd)&&!args[cmd].includes(positionals.length-1))throw Erro
 if(!fs.existsSync(path.join(dir,"private/info.json")))throw Error("请先初始化独立目录");
 const admin=init(dir);
 if(cmd==="serve"){
-  const {server}=createService(dir);
+  const {server,store}=createService(dir);
+  const stop=process.env.MAGPIE_NAS_RESEARCH==="1"?
+    (await import("./runner.mjs")).startNasResearch(store):null;
   server.listen(17643,process.env.MAGPIE_BIND||"127.0.0.1",()=>console.log("MagpieClip ready"));
-  process.once("SIGTERM",()=>server.close(()=>process.exit(0)));
+  process.once("SIGTERM",()=>{void stop?.();server.close(()=>process.exit(0));});
 }else if(cmd==="add-user"){
   console.log(changeDirectory(admin,{action:cmd,user:arg,name:flag??arg}));
 }else if(cmd==="add-library"){

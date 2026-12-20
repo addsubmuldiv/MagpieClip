@@ -221,6 +221,7 @@ impl Store {
         let (bytes, cached_at, _) = self.info();
         out.status = serde_json::json!({
             "service":loc.prefs.mode != Mode::Local && loc.nas.as_ref().is_some_and(|d|d.manages_research()),
+            "hasNasConnection": !loc.prefs.address.is_empty(),
             "sharedResearch":loc.prefs.mode == Mode::Nas || (loc.order().len()==2 && loc.prefs.sync_research),
             "identity": self.identity, "mode":loc.prefs.mode, "nas":nas, "readonly":readonly,
             "cachedAt":cached_at,"cacheBytes":bytes,"lastRead":state.last_read,

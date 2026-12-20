@@ -335,7 +335,7 @@ func onlineGenerate(
 // 只允许整理请求附带一张能实际预览的 JPEG，问答的文字上限保持不变。
 @MainActor private func validPreview(_ rows: [Excerpt], bytes: Int) -> Bool {
     guard let image = rows.last?.image else {
-        let research = AIWork.detect(rows) == .research && (2...13).contains(rows.count)
+        let research = AIWork.detect(rows) == .research && rows.count >= 2
         return (research || bytes <= 24_000) && !rows.contains { $0.image != nil }
     }
     let prefix = "data:image/jpeg;base64,"

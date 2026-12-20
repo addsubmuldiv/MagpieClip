@@ -194,8 +194,9 @@ impl Dav {
     }
 
     pub(super) async fn reports(&self, data: serde_json::Value) -> Result<serde_json::Value, String> {
+        let limit = 32 * 1024 * 1024;
         let req=self.request(Method::POST,self.base.join("/v1/reports").unwrap()).json(&data);
-        serde_json::from_slice(&response_bytes(checked(req).await?,393216).await?)
+        serde_json::from_slice(&response_bytes(checked(req).await?,limit).await?)
             .map_err(|_|"未能读取电脑研究任务".into())
     }
 

@@ -28,6 +28,48 @@ import XCTest
         input.tap()
         input.typeText(value)
     }
+    func testRecordButtonFollowsScroll() throws {
+        try start()
+        let record = app.buttons["记录"]
+        let search = app.textFields["搜索知识库"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let before = search.frame.minY
+        let window = app.windows.firstMatch
+        func drag(_ from: CGFloat, _ to: CGFloat) {
+            let a = window.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: from))
+            let b = window.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: to))
+            a.press(forDuration: 0.08, thenDragTo: b, withVelocity: 410, thenHoldForDuration: 0.28)
+        }
+        XCTAssertTrue(record.isHittable)
+        // 从按钮左边原先被整条遮住的位置起手。
+        drag(0.91, 0.48)
+        if search.frame.minY >= before - 5 { throw XCTSkip("需要足够多的记录使首页能滚动") }
+        XCTAssertTrue(record.waitForNonExistence(timeout: 4))
+        if search.frame.minY < before - 240 {
+            drag(0.54, 0.60)
+            XCTAssertLessThan(search.frame.minY, before - 5)
+            XCTAssertFalse(record.exists)
+        }
+        drag(0.27, 0.91)
+        XCTAssertTrue(record.waitForExistence(timeout: 4))
+        XCTAssertTrue(record.isHittable)
+    }
+
+    func testPullFromHome() throws {
+        try start()
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.42))
+        let short = start.withOffset(CGVector(dx: 0, dy: 32))
+        start.press(forDuration: 0.07, thenDragTo: short, withVelocity: 200, thenHoldForDuration: 0.12)
+        XCTAssertFalse(app.staticTexts["已刷新本机记录"].exists)
+        let end = start.withOffset(CGVector(dx: 0, dy: 168))
+        start.press(forDuration: 0.07, thenDragTo: end, withVelocity: 420, thenHoldForDuration: 0.12)
+        let result = app.staticTexts.matching(NSPredicate(format:
+            "label == '已刷新本机记录' OR label BEGINSWITH '已同步 ' OR label BEGINSWITH '同步未完成' OR label CONTAINS '条待核对'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["记录"].exists)
+    }
+
     func testSwipeActionsAndBack() throws {
         try start()
         let text = "Swipe " + UUID().uuidString.prefix(8)
@@ -62,6 +104,37 @@ import XCTest
         XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 5))
         XCTAssertTrue(item.isHittable)
     }
+    func testSwipeDeleteRequiresConfirmation() throws {
+        try start()
+        let title = "SwipeDelete" + UUID().uuidString.prefix(8)
+        enter(title)
+        tap("保存")
+        if app.buttons["仅保存"].waitForExistence(timeout: 2) { tap("仅保存") }
+        let note = row(title)
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        func revealDelete() {
+            let from = note.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            let to = note.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+            from.press(forDuration: 0.08, thenDragTo: to, withVelocity: 480, thenHoldForDuration: 0.1)
+            let delete = app.buttons["删除"]
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["收藏"].exists)
+            XCTAssertGreaterThan(delete.frame.midX, app.buttons["收藏"].frame.midX)
+            delete.tap()
+            XCTAssertTrue(app.buttons["确认删除"].waitForExistence(timeout: 5))
+        }
+        revealDelete()
+        tap("取消")
+        XCTAssertTrue(note.isHittable)
+        revealDelete()
+        tap("确认删除")
+        XCTAssertTrue(app.buttons["确认删除"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(note.waitForNonExistence(timeout: 4))
+        app.terminate()
+        try start()
+        XCTAssertFalse(note.exists)
+    }
+
     func testSearchFilters() throws {
         try start()
         let input = app.textFields["搜索知识库"]

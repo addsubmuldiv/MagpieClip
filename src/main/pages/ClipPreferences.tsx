@@ -76,9 +76,9 @@ export function ClipPreferences() {
     <div className="card">
       <Toggle title="保存后自动研究" checked={policy.research} disabled={policy.localOnly}
         change={research=>update({research,cross:research&&policy.cross})}
-        detail="研究模型接收本篇标题和正文前 6,000 字，另附同库同课题的最多两篇标题和原文片段，每段不超过 800 字。共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。" />
-      <Toggle title="允许自动研究参考其他课题" checked={policy.cross} disabled={policy.localOnly||!policy.research}
-        change={cross=>update({cross})} detail="把以上候选范围扩大到同一知识库中允许跨课题联想的资料。" />
+        detail="研究模型接收本篇标题和正文前 6,000 字，另附同库同项目的最多两篇标题和原文片段，每段不超过 800 字。共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。" />
+      <Toggle title="允许自动研究参考其他项目" checked={policy.cross} disabled={policy.localOnly||!policy.research}
+        change={cross=>update({cross})} detail="把以上候选范围扩大到同一知识库中允许跨项目联想的资料。" />
       <Toggle title="允许联网检索" checked={policy.network} disabled={policy.localOnly}
         change={network=>update({network})} detail="仅向选定来源发送检索词。深度研究可在确认保存时自动提词检索。关闭后停止后续检索和订阅，不影响手动使用 AI。" />
     </div>

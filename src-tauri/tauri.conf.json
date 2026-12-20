@@ -15,6 +15,7 @@
     "windows": [
       {
         "label": "main",
+        "backgroundThrottling": "disabled",
         "title": "MagpieClip",
         "url": "index.html",
         "width": 880,

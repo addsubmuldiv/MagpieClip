@@ -36,7 +36,7 @@ func allowsAutomaticRequest(_ rows: [Excerpt], profile: AIProfile) -> Bool {
     guard !rows.contains(where: { $0.image != nil || $0.title.hasPrefix("我的想法") }) else { return false }
     switch rows.first?.title {
     case "深度研究要求":
-        return rows.count >= 2 && rows.count <= 13 && rows[1].title == "[1] 新记录" &&
+        return rows.count >= 2 && ["[1] 新记录", "[1] 项目资料", "[1] 课题资料"].contains(rows[1].title) &&
             rows[0].text.hasPrefix(profile.researchRecipient + "\n")
     case "用户问题": return rows.contains { $0.title.hasPrefix("[1] ") }
     case "本地检索工具说明": return rows.dropFirst().first?.title == "用户问题"

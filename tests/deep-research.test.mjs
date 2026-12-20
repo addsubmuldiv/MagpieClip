@@ -114,3 +114,147 @@ test("正文合并编号与中文编号均能定位，未引用和不可靠来�
   assert.equal(report.warnings.length,1);
   assert.match(bindReport("无编号",refs).warnings[0],/未标注有效引用/);
 });
+
+test("语义候选之外继续查找全部相关记录，不因重复来源或候选条数漏掉证据",async()=>{
+  const docs=Array.from({length:81},(_,i)=>({...other,name:"local:s"+i,version:"v"+(i+2),magpieId:"i"+i,
+    app:"论文",source:"同一批实验",body:"缓存实验 "+i+" 表明智能体降低延迟。"}));
+  const engine={status:()=>({phase:"ready"}),citations:async()=>[{...docs[0],score:1,weight:1,quote:docs[0].body}]};
+  const refs=await related(note,docs,engine);
+  assert.equal(refs.length,81);
+  assert.ok(refs.some(r=>r.text===docs[80].body));
+});
+
+import {phoneProjects,phoneScope} from "../src/core/phone-projects.js";
+import {scheduler} from "../src/core/schedule.js";
+test("未绑定的手机可创建项目、关联记录、跨重启保留定时计划并只执行一次",async()=>{
+  const {db,host,sent}=setup();
+  const notes=[{...note,tags:[],id:"one"},{...other,tags:[],id:"two"},{...other,id:"three",body:"无关资料",tags:[]}];
+  let now=Date.parse("2026-12-20T23:59:00Z");
+  const make=()=>{
+    const run=phoneProjects(db,async()=>notes,host.digest,async()=>{});
+    return scheduler({...host,scope:async()=>phoneScope,exchange:(_,data)=>run(data,now),
+      fetch:async()=>({hits:[],message:{items:[]},items:[]})},db);
+  };
+  const first=make(),create=title=>first.request(phoneScope,"createProject",{title,question:"",terms:"缓存"});
+  const {id}=await create("性能优化"),otherProject=await create("工程实践");
+  const {docs}=await first.request(phoneScope,"project",{topic:id});
+  assert.equal(docs.length,2);
+  await first.request(phoneScope,"save",{topic:id,days:[1,4],time:"08:00",zone:"Asia/Shanghai",revision:0,paused:false});
+  await first.setEnabled(phoneScope,true);await first.tick();
+  assert.equal(sent.length,0);
+  now+=60000;
+  const next=make();
+  await Promise.all([next.tick(),next.tick(),next.tick()]);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0][1].title,"[1] 项目资料");
+  const result=await next.request(phoneScope,"list",{historyTopic:id});
+  assert.equal(result.total,1);
+  assert.equal((await next.request(phoneScope,"list",{historyTopic:otherProject.id})).total,0);
+  assert.deepEqual(result.plans[0].days,[1,4]);
+  assert.equal((await next.request(phoneScope,"read",{id:result.history[0].id})).report.refs.length,2);
+  const params={topic:id,title:"性能优化"};
+  const {snapshot}=await next.request(phoneScope,"reviewProject",params);
+  await next.request(phoneScope,"deleteProject",{...params,snapshot});
+  const removed=await next.request(phoneScope,"list");
+  assert.equal(removed.total,0);
+  assert.deepEqual(removed.plans,[]);
+  await assert.rejects(next.request(phoneScope,"read",{id:result.history[0].id}));
+});
+
+import {projectFiles} from "../src/core/project-files.js";
+import {formatMobileNote} from "../src/core/clip-format.js";
+import {parse,patchNote} from "../src/library/notes.js";
+import {loadResearch} from "../src/library/research-store.js";
+import {assignTopics} from "../src/core/topics.js";
+
+test("个人库只有普通文件同步时，手机可先建项目再选归属，手动选择优先，电脑可恢复自动归类",async()=>{
+  let file=null;
+  const exchange=async data=>{
+    if(data.action==="readProjects")return file;
+    assert.equal(data.version,file?.version);
+    file={raw:data.raw,version:crypto.randomUUID()};
+  };
+  const notes=[];
+  const request=(op,args)=>projectFiles(exchange,async()=>notes,op,args);
+  assert.deepEqual((await request("list")).topics,[]);
+  const first=await request("createProject",{title:"摄影"});
+  const second=await request("createProject",{title:"旅行"});
+  await assert.rejects(request("createProject",{title:"摄影"}),/已存在/);
+  for(const magpieProjects of [[first.id],[],undefined]){
+    const id=crypto.randomUUID();
+    const raw=formatMobileNote({capture:{count:0,body:"旅行手记",title:"",note:"",source:"",created:new Date().toISOString(),id,magpieProjects},files:[]});
+    const n=parse({raw,name:id+".md",version:id});
+    notes.push(parse({...n,raw:patchNote(n,{favorite:true})}));
+    assert.deepEqual(notes.at(-1).magpieProjects,magpieProjects);
+  }
+  const matches=async t=>(await request("project",{topic:t.id})).docs.map(n=>n.magpieId);
+  assert.deepEqual(await matches(first),[notes[0].magpieId]);
+  assert.deepEqual(await matches(second),[notes[2].magpieId]);
+  const data=await loadResearch(notes,{read:async name=>name==="schema.md"?file.raw:null,
+    write:async(_,before,raw)=>{assert.equal(before,file.raw);file={raw,version:"edited"};}});
+  assignTopics(data.rules,notes[0].magpieId,null,true);
+  await data.saveRules(data.rules);
+  assert.deepEqual(await matches(first),[]);
+  assert.equal((await matches(second)).length,2);
+  file.raw="broken";
+  await assert.rejects(request("createProject",{title:"新建"}));
+  assert.equal(file.raw,"broken");
+});
+
+test("移动到另一项目保留其他归属，未归类不会再被关键词匹配，确认删除只处理剩余记录",async()=>{
+  const {db,host}=setup();
+  let notes=["a","b","c"].map(id=>({...note,id,name:"local:"+id+".md",title:"海岛摄影",tags:[],version:id}));
+  const make=()=>phoneProjects(db,async()=>notes,host.digest,async records=>{
+    notes=notes.filter(n=>!records.some(r=>n.name===r.name&&r.version===n.version));
+  });
+  const run=(op,args)=>make()({op,session:"test",...args});
+  const create=async title=>({title,topic:(await run("createProject",{title,terms:"海岛"})).id});
+  const a=await create("海岛"),b=await create("相册"),c=await create("旅行");
+  const members=async t=>(await run("project",t)).docs.map(n=>n.name);
+  const move=(n,to)=>run("moveRecord",{...a,name:n.name,version:n.version,to});
+  const before=await run("reviewProject",a);
+  assert.equal(before.records.length,3);
+  assert.ok(before.records.every(n=>n.shared));
+  await assert.rejects(move(notes[0],"missing"));
+  await move(notes[0],b.topic);
+  await move(notes[1],"");
+  assert.deepEqual(await members(a),[notes[2].name]);
+  assert.deepEqual(await members(c),[notes[0].name,notes[2].name]);
+  await assert.rejects(run("deleteProject",{...a,snapshot:before.snapshot}));
+  const review=await run("reviewProject",a);
+  assert.equal(review.records.length,1);
+  await run("deleteProject",{...a,snapshot:review.snapshot});
+  assert.deepEqual(notes.map(n=>n.id),["a","b"]);
+  assert.deepEqual(await members(b),["local:a.md"]);
+  assert.deepEqual((await run("list")).topics.map(t=>t.id),[b.topic,c.topic]);
+});
+
+test("普通文件同步移动原文后删除，过期的确认和更名不会误删",async()=>{
+  let file=null,notes=[],written=0;
+  const exchange=async data=>{
+    if(data.action==="readProjects")return file;
+    assert.equal(data.version,file?.version);
+    if(data.action==="deleteRecords"){
+      assert.equal(data.manifest,"test");
+      assert.deepEqual(data.records,[{name:"nas:2.md",version:"v2"}]);
+      written++;
+    }
+    file={raw:data.raw,version:crypto.randomUUID()};
+  };
+  const run=(op,args)=>projectFiles(exchange,async()=>({rows:notes,manifest:"test"}),op,args);
+  const a=await run("createProject",{title:"海岛"}),b=await run("createProject",{title:"旅行"});
+  for(const i of [1,2])notes.push(parse({name:"nas:"+i+".md",version:"v"+i,raw:"海岛日记 "+i}));
+  const from={topic:a.id,title:"海岛"};
+  await run("moveRecord",{...from,to:b.id,name:"nas:1.md",version:"v1"});
+  assert.equal((await run("project",{topic:b.id})).docs.length,1);
+  const review=await run("reviewProject",from);
+  const args={...from,snapshot:review.snapshot};
+  notes[1].version="v3";
+  await assert.rejects(run("deleteProject",args));
+  notes[1].version="v2";
+  await assert.rejects(run("deleteProject",{...args,title:"changed"}));
+  assert.equal(written,0);
+  await run("deleteProject",args);
+  assert.equal(written,1);
+  assert.deepEqual((await run("list")).topics.map(t=>t.id),[b.id]);
+});

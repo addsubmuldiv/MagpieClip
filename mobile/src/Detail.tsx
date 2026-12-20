@@ -10,6 +10,7 @@ import { editFields, editChanges, keptImages, type EditFields } from "./edits";
 import { choosePhotos, identifier, onIndexed, update, type Entry, type PhotoSource } from "./inbox";
 import { SourceActions, webSource } from "./SourceActions";
 import { readDraft, storeDraft, readPhotos, writePhotos } from "./LocalDraft";
+import { readableLine } from "./personalFeed.js";
 import { Recordings } from "./Recordings";
 
 type DraftMedia = { kept: number[]; count: number; token: string };
@@ -257,8 +258,8 @@ export function Detail({
               : "已存本机"}
         </span>
       </small>
-      {!edit && note.title !== note.source && note.title.trim() !== note.body.trim().split("\n")[0].trim().replace(/^#{1,6}\s+/, "") && (
-        <h2>{note.title}</h2>
+      {!edit && note.title !== note.source && readableLine(note.title) !== readableLine(note.body.trim().split("\n")[0]) && (
+        <h2>{readableLine(note.title)}</h2>
       )}
       <Recordings files={note.audio} correct={edit ? undefined : () => startEdit()} disabled={busy} />
       {error && <p role="alert">{error}</p>}
@@ -325,11 +326,11 @@ export function Detail({
       ) : (
         <>
           {!!note.tags.length && <p className="tags">{note.tags.map((t) => "#" + t).join("  ")}</p>}
-          {note.summary && <p className="note-summary">{note.summary}</p>}
+          {note.summary && <section className="note-summary"><RichArticle note={{body:note.summary}} /></section>}
           {note.magpieOriginal && <details className="ai-applied">
             <summary>整理前的转写</summary><p>{note.magpieOriginal}</p>
           </details>}
-          {note.thought && <blockquote>{note.thought}</blockquote>}
+          {note.thought && <blockquote><RichArticle note={{body:note.thought}} /></blockquote>}
           {onlyLink && <SourceActions source={note.source} only />}
           {(!onlyLink || !!note.images.length) && <RichArticle note={note} quote={quote} onlyLink={onlyLink} />}
           {note.source && !onlyLink && <SourceActions source={note.source} only={false} />}

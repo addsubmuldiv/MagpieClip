@@ -10,9 +10,10 @@ type Role = "read" | "write" | "none";
 type User = { id:string; name:string };
 type Device = { id:string; label:string; user:string; mode:Mode; admin:boolean; current:boolean };
 type Library = { id:string; name:string; members:{user:string; role:Exclude<Role,"none">}[] };
-type Directory = { users:User[]; devices:Device[]; libraries:Library[] };
+type Directory = { users:User[]; devices:Device[]; libraries:Library[]; registrationUntil?:number };
 type Action =
   | { action:"list" }
+  | { action:"set-registration"; mode:"closed"|"30m"|"open" }
   | { action:"add-user"; user:string; name:string }
   | { action:"add-library"; name:string }
   | { action:"rename-library"; library:string; name:string }
@@ -61,10 +62,12 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
     setError("");
     setNotice("");
     try{
-      const {users,devices,libraries,ticket:code}=await invoke<Directory & {ticket?:string}>("service_admin",{identity,request});
+      const {users,devices,libraries,registrationUntil,ticket:code}=await invoke<Directory & {ticket?:string}>("service_admin",{identity,request});
       if(request.action==="add-library"||request.action==="rename-library"||request.action==="set-role")onChanged();
       if(serial.current!==current)return;
-      setData({users,devices,libraries});
+      setData({users,devices,libraries,registrationUntil});
+      // 关闭注册和刷新列表不应丢弃正在填写的用户，或清除刚发出的配对码。
+      if(request.action==="set-registration"||request.action==="list")return;
       edit();
       switch(request.action){
         case "add-user":
@@ -93,6 +96,14 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
     void run({action:"list"});
     return ()=>{serial.current++;};
   },[identity]);
+  const until=data?.registrationUntil;
+  useEffect(()=>{
+    // 到期后重新读取服务端状态，避免其他管理员已延长开放时间却显示为关闭。
+    if(!until||until<0||busy||confirm)return;
+    const delay=until-Date.now();
+    const timer=window.setTimeout(()=>void run({action:"list"}),delay>0?delay+500:30000);
+    return ()=>clearTimeout(timer);
+  },[until,busy,confirm,identity]);
   function expire(){
     setTicket(undefined);
     setVisible(false);
@@ -154,6 +165,22 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
       </div>
       {!data ? !busy&&<button type="button" className="btn" onClick={()=>void run({action:"list"})}>重新加载</button> :
         tab==="users" ? <>
+          {until===undefined ? <div className="row-sub">更新 NAS 上的 MagpieClip 服务后，可在这里开放注册。</div> :
+            <div className="la-panel la-registration">
+              <div className="la-row">
+                <strong role="status">自助注册 · {until===0?"已关闭":until===-1?"持续开放中":
+                  "开放至 "+new Date(until).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</strong>
+                {until!==0 ? <button type="button" className="btn sm" onClick={()=>void run({action:"set-registration",mode:"closed"})}>关闭注册</button> :
+                  <div className="la-buttons">
+                    <button type="button" className="btn sm primary" onClick={()=>void run({action:"set-registration",mode:"30m"})}>开放 30 分钟</button>
+                    <button type="button" className="btn sm" onClick={()=>setConfirm({
+                      title:"持续开放注册？",text:"任何能连接这台 NAS 的人都可以注册账号并保存资料，直到你手动关闭注册。如果只邀请几位朋友，建议开放 30 分钟。",
+                      label:"持续开放",request:{action:"set-registration",mode:"open"}
+                    })}>持续开放</button>
+                  </div>}
+              </div>
+              <div className="row-sub">开放期间，任何能连接这台 NAS 的人都可注册个人库。关闭后已有账号仍可登录。</div>
+            </div>}
           <div className="la-row">
             <select className="model-choice" aria-label="当前用户" value={user?.id} onChange={e=>{edit();setUserId(e.target.value);}}>
               {data.users.map(u=><option key={u.id} value={u.id}>{describe(u)}</option>)}
@@ -207,11 +234,11 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
           {!ticket&&<button type="button" className="btn sm primary" onClick={()=>edit("pair")}>生成配对码</button>}
         </div>
         <div className="la-list">
-          {!devices.length&&<p className="row-sub">该用户尚未连接设备。每台设备需要一个新的配对码。</p>}
+          {!devices.length&&<p className="row-sub">该用户尚未连接设备。已设置密码可直接登录，也可使用配对码。</p>}
           {devices.map(d=><div className="la-row" key={d.id}>
             <div>{d.label}<div className="row-sub">{modes[d.mode]}{d.admin?" · 管理员":""}</div></div>
             {d.current||d.admin?<span className="row-sub">{d.current?"当前设备":"管理员设备"}</span>:
-              <button type="button" className="btn sm danger" onClick={()=>setConfirm({title:"撤销设备访问？",text:"「"+d.label+"」将无法再连接此 NAS，已下载的资料仍会保留。重新连接需要新的配对码。",label:"撤销访问",request:{action:"revoke",device:d.id}})}>撤销访问</button>}
+              <button type="button" className="btn sm danger" onClick={()=>setConfirm({title:"撤销设备访问？",text:"「"+d.label+"」将断开连接，已下载的资料仍会保留。知道密码的人仍可重新登录。",label:"撤销访问",request:{action:"revoke",device:d.id}})}>撤销访问</button>}
           </div>)}
         </div>
       </>}

@@ -10,7 +10,7 @@ export type Host={
   identity:()=>string;model:()=>Promise<Model|null>;digest:(value:string)=>Promise<string>;
   docs:()=>Promise<Note[]>;engine:(docs:Note[])=>unknown;scope?:(note:Note,docs:Note[])=>Note[];
   start?:()=>Promise<unknown>;stop?:()=>Promise<unknown>;changed:()=>void;
-  fetch:(source:string,query:string)=>Promise<unknown>;send:(input:Row[],model:Model)=>Promise<string>;
+  fetch:(source:string,query:string,page:number)=>Promise<unknown>;send:(input:Row[],model:Model)=>Promise<string>;
   done:(id:string)=>Promise<unknown>;open:(ref:Row)=>Promise<boolean>;
 };
 export const preference:string,prefix:string;

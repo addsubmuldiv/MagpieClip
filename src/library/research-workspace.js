@@ -157,10 +157,10 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   range.setAttribute("aria-label","提问范围");
   const preset=initial?.selection;
   if(preset?.mode==="results")range.add(new Option(preset.checked?"已勾选资料":"本次搜索结果","results"));
-  if(topic)range.add(new Option("本课题","current"));
+  if(topic)range.add(new Option("本项目","current"));
   if(topic?.cross!==false){
     range.add(new Option("全部资料","all"));
-    if(open.length)range.add(new Option("指定课题","selected"));
+    if(open.length)range.add(new Option("指定项目","selected"));
   }
   const topicChoices=open.map(t=>{
     const {input,l}=check(t.title,preset?.ids?.includes(t.id)??(t.id===topic?.id));
@@ -177,7 +177,7 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   }
   range.onchange=changeScope;
   bar.append(el("small",(r.key==="nas"?"NAS":"本地")+" · 提问范围"),range);
-  if(open.length<rules.topics.length)bar.append(el("small","关闭跨课题联系的资料只能在所属课题内提问。"));
+  if(open.length<rules.topics.length)bar.append(el("small","关闭跨项目联系的资料只能在所属项目内提问。"));
   const question=el("textarea"),label=el("label","想从资料里弄清什么？"),follow=el("div",null,"researchBar");
   question.maxLength=500;question.rows=2;question.value=initial?.question??topic?.question??"";
   question.placeholder="例如，哪些证据支持这个判断？有没有例外？";label.append(question);
@@ -295,7 +295,7 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
     if(!coverage.hidden){
       const excluded=preset.results.length-selectedDocs.length;
       coverage.textContent="仅查找这 "+preset.results.length+" 份资料"+
-        (excluded?"，其中 "+excluded+" 份因跨课题限制、重复、已变动或无可引用正文而排除。":"。");
+        (excluded?"，其中 "+excluded+" 份因跨项目限制、重复、已变动或无可引用正文而排除。":"。");
     }
     suggestions.replaceChildren();
     const active=activeTopics(currentScope());
@@ -426,7 +426,7 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
       scope.append(l,details);return {record,input};
     });
     refreshCount();
-    status.textContent=!picks.length?(range.value==="selected"&&!currentScope().ids.length?"请先勾选课题。":"这个范围内还没有可引用的正文。"):
+    status.textContent=!picks.length?(range.value==="selected"&&!currentScope().ids.length?"请先勾选项目。":"这个范围内还没有可引用的正文。"):
       !recommended.size?(text?"没有找到相关原文，仅保存链接时，请先补充正文。也可展开手动选择。":"输入问题自动选材，也可以展开手动选择。"):
       "本地整理不联网。AI 只在确认后发送预览内容，实验记录仅在本机附入报告。";
     if(restored)touched=true;
@@ -438,8 +438,8 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   function review(claim,host,draft,selection){
     const targets=draft?activeTopics(selection):[topic];
     const destination=el("select");
-    destination.setAttribute("aria-label","报告写入课题");
-    destination.add(new Option("选择写入课题",""));
+    destination.setAttribute("aria-label","报告写入项目");
+    destination.add(new Option("选择写入项目",""));
     for(const t of targets)destination.add(new Option(t.title,t.id));
     destination.value=claim.report.topic;
     const stale=reportStatus(claim,docs,experiments());

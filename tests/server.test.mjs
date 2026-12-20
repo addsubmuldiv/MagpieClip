@@ -382,7 +382,7 @@ const deviceFields=row=>fields(row,"id","label","user","mode","admin","current")
 async function manage(client,action){
   const {data}=await client.request(action?"POST":"GET","/v1/admin",JSON.stringify(action));
   const result=JSON.parse(data);
-  fields(result,"users","libraries","devices",...(action?.action==="pair"?["ticket"]:[]));
+  fields(result,"registrationUntil","users","libraries","devices",...(action?.action==="pair"?["ticket"]:[]));
   for(const row of result.users)fields(row,"id","name");
   result.devices.forEach(deviceFields);
   for(const row of result.libraries){
@@ -708,4 +708,259 @@ test("个人库研究转交限定接收电脑、账号、原文与模型，重�
   await assert.rejects(api(phone,"result",{...item,hash:digest("new")}),/409/);
   await api(mac,"disable");
   assert.deepEqual(await api(phone,"info"),{});
+});
+
+import {schedules,nextTime} from "../server/schedules.mjs";
+import {scheduler} from "../src/core/schedule.js";
+import {init as emptyStore} from "../server/store.mjs";
+
+const topicSchema=md("课题规则",{format:1,topics:[{id:"memory",title:"智能体缓存",question:"如何减少延迟？",terms:["缓存"],exclude:[]}],assign:{}});
+const daily={topic:"memory",revision:0,zone:"Asia/Shanghai",days:[0,1,2,3,4,5,6],time:"08:00",paused:false};
+test("共享计划按创建时区调度，跨夏令时和重复小时仍只有一期",()=>{
+  const next=(p,s)=>new Date(nextTime(p,Date.parse(s))).toISOString();
+  assert.equal(next({...daily,days:[1,4]},"2026-12-21T00:00Z"),"2026-12-24T00:00:00.000Z");
+  const ny={...daily,zone:"America/New_York",time:"01:30"};
+  assert.equal(next(ny,"2026-11-01T05:29Z"),"2026-11-01T05:30:00.000Z");
+  assert.equal(next(ny,"2026-11-01T05:30Z"),"2026-11-02T06:30:00.000Z");
+  assert.equal(next({...ny,time:"02:30"},"2026-03-08T06:30Z"),"2026-03-08T07:30:00.000Z");
+});
+
+test("90 秒失联接管，旧凭证失效，模型回执丢失后重启也不会重新发出",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-lease-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let store=emptyStore(dir),now=Date.parse("2026-12-20T23:59:59Z");
+  fs.mkdirSync(store.target(research.slice(0,-1)));
+  fs.writeFileSync(store.target(research+"schema.md"),topicSchema);
+  fs.writeFileSync(store.target("a.md"),"智能体缓存实验");
+  const api=(role,op,args={})=>schedules(store,role,{op,role,topic:"memory",session:role,...args},now);
+  const beat=(r,ready=true)=>api(r,"beat",{model:"Demo",ready});
+  api("phone","save",daily);
+  assert.throws(()=>api("desktop","save",daily),{status:409});
+  now+=1000;
+  beat("desktop");beat("phone");
+  const old=api("desktop","claim");
+  assert.ok(old.claimed);
+  now+=89999;
+  assert.equal(beat("phone").due,null);
+  assert.equal(api("phone","claim").claimed,false);
+  now++;
+  assert.equal(beat("phone").due,"memory");
+  const handoff=api("phone","claim");
+  assert.ok(handoff.claimed);
+  assert.equal(api("phone","list").plans[0].owner,"phone");
+  beat("desktop");
+  assert.equal(api("desktop","claim").claimed,false);
+  const {docs,version}=await api("phone","materials",handoff);
+  const proof={version,sources:docs};
+  assert.throws(()=>api("phone","dispatch",{...handoff,version,sources:[{...docs[0],version:"changed"}]}),{status:409});
+  assert.throws(()=>api("desktop","dispatch",{...old,...proof}),{status:409});
+  const won=api("phone","dispatch",{...handoff,...proof});
+  assert.ok(won.id);
+  assert.throws(()=>api("phone","dispatch",{...handoff,...proof}),{status:409});
+  now+=86400000;
+  store=emptyStore(dir);
+  for(const r of ["desktop","phone"]){
+    beat(r);
+    assert.equal(api(r,"claim").claimed,false);
+    assert.equal(api(r,"list").plans[0].status,"uncertain");
+  }
+  const answer={...handoff,...won,query:"cache",report:{text:"实验 [1]",refs:[{title:"记录",text:"实验"}],tokens:300,warnings:[]}};
+  api("phone","complete",answer);api("phone","complete",answer);
+  assert.equal(api("desktop","list").total,1);
+  beat("desktop",false);
+  assert.ok(api("phone","claim").claimed);
+  api("phone","leave");
+  beat("desktop");
+  const newer=api("desktop","claim");assert.ok(newer.claimed);
+  api("phone","save",{...daily,revision:1,paused:true});
+  assert.throws(()=>api("desktop","dispatch",{...newer,...proof}),{status:409});
+  assert.equal(api("desktop","list").plans[0].paused,true);
+});
+
+test("真实 HTTPS 双端争抢、恢复和回传失败，单期只调用一次模型、归档一份",{skip},async t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-coordination-")),dir=path.join(tmp,"active");
+  init(dir);
+  const {store,server,address}=await start(dir,true);
+  t.after(async()=>{await stop(server);fs.rmSync(tmp,{recursive:true,force:true});});
+  const mac=await pair(dir,address),phone=await pair(dir,address),other=await pair(dir,address),append=await pair(dir,address,["--append"]);
+  const api=async(c,role,data)=>JSON.parse((await c.request("POST","/v1/reports",JSON.stringify({action:"schedule",role,session:role,...data}))).data);
+  await assert.rejects(api(append,"phone",{op:"list"}),/403/);
+  await mac.request("MKCOL",research.slice(0,-1));
+  await mac.request("PUT",research+"schema.md",topicSchema,create);
+  await mac.request("PUT","topic.md","智能体缓存命中可以减少延迟。",create);
+  await mac.request("PUT","unrelated.md","只属于其他课题的文字",create);
+  for(let i=1;i<=37;i++)await mac.request("PUT","sample"+i+".md","智能体缓存实验 "+i+" 样本尾部",create);
+  await api(phone,"phone",{op:"save",...daily});
+  const due=()=>{
+    const s=store.read("schedules.json");
+    s.plans[0].next=Date.now()-1;
+    store.save("schedules.json",s);
+  };
+  const endpoints=[[mac,"desktop"],[phone,"phone"],[other,"desktop"]];
+  await Promise.all(endpoints.map(([c,r])=>api(c,r,{op:"beat",ready:true,model:"demo"})));
+  due();
+  const claims=await Promise.all(Array.from({length:30},(_,i)=>api(...endpoints[i%3],{op:"claim",topic:"memory"})));
+  assert.equal(claims.filter(r=>r.claimed).length,1);
+  assert.notEqual(claims.findIndex(r=>r.claimed)%3,1);
+  for(const [c,r] of endpoints)await api(c,r,{op:"leave"});
+  const sends=[],alerts=[];
+  let drop=false;
+  function device(client,role){
+    const db=new Map();
+    const runner=scheduler({
+      scope:async()=>"test",model:async()=>({recipient:digest("demo"),model:"demo",network:true}),
+      exchange:async(_,data)=>{
+        if(drop&&data.op==="complete")throw Error("模拟断网");
+        return api(client,role,data);
+      },
+      fetch:async(_s,_q,page)=>({hits:[],message:{items:[]},total_count:137,
+        items:Array.from({length:Math.min(50,137-page*50)},(_,i)=>({html_url:"https://github.com/test/demo-"+(page*50+i),
+          full_name:"demo",updated_at:new Date().toISOString(),description:"近期证据 "+(page*50+i)}))}),
+      digest:async s=>digest(s),send:async input=>{sends.push({role,input});return "研究报告 [1][2]";},
+      done:async id=>alerts.push(id)
+    },{getItem:k=>db.get(k)??null,setItem:(k,v)=>db.set(k,v),removeItem:k=>db.delete(k)});
+    return runner;
+  }
+  const desktop=device(mac,"desktop"),mobile=device(phone,"phone");
+  await desktop.setEnabled("test",true);await mobile.setEnabled("test",true);
+  const race=()=>Promise.all(Array.from({length:12},()=>[desktop.tick(),mobile.tick()]).flat());
+  await race();
+  assert.deepEqual(sends.map(s=>s.role),["desktop"]);
+  const prompt=JSON.stringify(sends[0].input);
+  assert.match(prompt,/缓存命中/);assert.match(prompt,/近期证据/);assert.doesNotMatch(prompt,/其他课题的文字/);
+  assert.ok(alerts.length);
+  assert.equal(sends[0].input.length,1+38+137);
+  assert.match(prompt,/近期证据 136/);
+  assert.match(prompt,/37 样本尾部/);
+  const info=await api(phone,"phone",{op:"list"});
+  assert.equal(info.history.length,1);
+  assert.equal((await api(phone,"phone",{op:"read",id:info.history[0].id})).report.refs.length,175);
+  due();await desktop.leave();drop=true;
+  await mobile.tick();
+  await race();
+  assert.deepEqual(sends.map(s=>s.role),["desktop","phone"]);
+  assert.equal(sends[1].input.length,176);
+  assert.match(JSON.stringify(sends[1].input),/往期已检索/);
+  drop=false;
+  await race();await race();
+  assert.equal((await api(mac,"desktop",{op:"list"})).total,2);
+  assert.equal(sends.length,2);
+});
+
+test("管理员限时开放注册，手机直接获得个人库，关闭后电脑仍能登录",{skip},async t=>{
+  const {owner,endpoint,run,dir}=await adminServer(t);
+  const visitor=connect(endpoint),user="alice",secret="Test-registration-123";
+  const signup=(overrides={},headers={})=>visitor.request("POST","/v1/register",
+    JSON.stringify({user,password:secret,label:"iPhone",...overrides}),headers);
+  const state=async()=>JSON.parse((await visitor.request("GET","/v1/register")).data);
+  const toggle=mode=>({action:"set-registration",mode});
+  assert.deepEqual(await state(),{open:false});
+  await assert.rejects(owner.request("POST","/v1/admin",JSON.stringify(toggle("open")),{"X-Forwarded-For":"127.0.0.1"}),/403/);
+  await assert.rejects(signup(),/403/);
+  await assert.rejects(run(toggle("unknown")),/400/);
+  await run({action:"add-user",user:"reserved",name:"预留"});
+  const until=(await run(toggle("30m"))).registrationUntil;
+  assert.ok(until>Date.now()&&until<=Date.now()+1800000);
+  assert.deepEqual(await state(),{open:true});
+  await assert.rejects(signup({admin:true}),/400/);
+  await assert.rejects(signup({password:"short"}),/400/);
+  await assert.rejects(signup({user:"../a"}),/400/);
+  await assert.rejects(signup({},{"X-Magpie-Library":"personal"}),/403/);
+  for(const id of ["owner","reserved","constructor"])await assert.rejects(signup({user:id}),/409/);
+  const both=await Promise.allSettled([signup(),signup()]);
+  assert.deepEqual(both.map(x=>x.status).sort(),["fulfilled","rejected"]);
+  assert.match(both.find(x=>x.status==="rejected").reason.message,/409/);
+  const result=both.find(x=>x.status==="fulfilled").value;
+  assert.equal(result.status,201);
+  const device=JSON.parse(result.data);
+  fields(device,"id","token","user","library");
+  const phone={...connect({...endpoint,...device}),device};
+  assert.equal((await account(phone)).hasPassword,true);
+  const list=await libraries(phone);
+  assert.equal(list.canAdmin,false);
+  assert.deepEqual(list.libraries.map(x=>x.id),["personal"]);
+  await assert.rejects(manage(phone,toggle("open")),/403/);
+  await phone.request("PUT","mine.md","hello",create);
+  await assert.rejects(owner.request("GET","mine.md"),/404/);
+  const file=path.join(dir,"private","access.json");
+  fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),registrationUntil:Date.now()-1}));
+  assert.deepEqual(await state(),{open:false});
+  await assert.rejects(signup({user:"bob"}),/403/);
+  assert.equal((await run(toggle("open"))).registrationUntil,-1);
+  await run(toggle("closed"));
+  await assert.rejects(signup({user:"bob"}),/403/);
+  const desktop=await login(endpoint,user,secret);
+  assert.equal((await desktop.request("GET","mine.md")).data.toString(),"hello");
+  assert.doesNotMatch(fs.readFileSync(file,"utf8"),/Test-registration/);
+});
+
+test("注册按真实来源限额，不影响登录与已配对设备",{skip},async t=>{
+  const {owner,endpoint,run}=await adminServer(t);
+  await run({action:"set-registration",mode:"open"});
+  const visitor=connect(endpoint),password="Test-registration-123";
+  const signup=i=>visitor.request("POST","/v1/register",
+    JSON.stringify({user:"guest"+i,password,label:"Mac"}),{"X-Forwarded-For":"192.0.2."+i});
+  for(let i=1;i<=5;i++)assert.equal((await signup(i)).status,201);
+  await assert.rejects(signup(6),/429/);
+  assert.equal((await libraries(owner)).canAdmin,true);
+  assert.equal((await libraries(await login(endpoint,"guest1",password))).canAdmin,false);
+});
+
+test("手机创建项目复用桌面归类规则，项目列表、原文与其他项目的计划互相隔离",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"magpie-projects-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const store=emptyStore(dir),before=store.syncRevision();
+  const call=(op,args={})=>schedules(store,"phone",{session:"iPhone",role:"phone",op,...args});
+  const first=call("createProject",{title:"读书",question:"近期有哪些新观点？",terms:"读物,专著"});
+  assert.notEqual(store.syncRevision(),before);
+  const second=call("createProject",{title:"旅行",question:"",terms:"路线"});
+  assert.throws(()=>call("createProject",{title:"读书",terms:"",question:""}),{status:409});
+  fs.writeFileSync(store.target("book.md"),"专著与新证据");
+  fs.writeFileSync(store.target("route.md"),"旅行路线");
+  const rows=await call("project",{topic:first.id});
+  assert.deepEqual(rows.docs.map(n=>n.body),["专著与新证据"]);
+  call("save",{...daily,topic:first.id});
+  assert.deepEqual(call("list").plans.map(p=>p.topic),[first.id]);
+  const rules=decode(store.bytes(research+"schema.md").toString());
+  assert.deepEqual(rules.topics.map(t=>t.id),[first.id,second.id]);
+  assert.equal(rules.topics[0].question,"近期有哪些新观点？");
+  assert.deepEqual((await call("project",{topic:second.id})).docs.map(n=>n.body),["旅行路线"]);
+});
+
+test("个人库 HTTPS 入口共用 NAS 计划，手机暂停使准备中的旧任务失效，恢复后两端可读报告",{skip},async t=>{
+  const {nasRunner}=await import("../server/runner.mjs");
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"mc-nas-http-")),dir=path.join(tmp,"active");
+  init(dir);
+  const {store,server,address}=await start(dir,true);
+  t.after(async()=>{await stop(server);fs.rmSync(tmp,{recursive:true,force:true});});
+  const mac=await pair(dir,address),phone=await pair(dir,address);
+  const api=async(c,op,data={})=>JSON.parse((await c.request("POST","/v1/reports",JSON.stringify({
+    action:"schedule",role:c===phone?"phone":"desktop",session:c.device.id,op,...data}))).data);
+  await mac.request("MKCOL",research.slice(0,-1));
+  await mac.request("PUT",research+"schema.md",topicSchema,create);
+  await mac.request("PUT","cache.md","智能体缓存的命中率和耗时。",create);
+  let sends=0,paused=false;
+  const nas=nasRunner(store,{model:"demo",key:()=>"test",log:()=>{},request:async(url,opts)=>{
+    if(!paused){
+      paused=true;
+      await api(phone,"save",{...daily,revision:2,paused:true});
+    }
+    if(opts.body)sends++;
+    return Response.json({id:"demo",items:[],hits:[],message:{items:[]},status:"completed",
+      output:[{type:"message",content:[{type:"output_text",text:"缓存 [1]"}]}]});
+  }});
+  await nas.tick();
+  await assert.rejects(api(phone,"beat",{role:"nas",model:"demo",ready:true}),/400/);
+  assert.ok((await api(phone,"save",daily)).nasManaged);
+  await api(mac,"save",{...daily,revision:1,time:"10:30"});
+  assert.equal((await api(phone,"list")).plans[0].time,"10:30");
+  const due=()=>{const state=store.read("schedules.json");state.plans[0].next=Date.now()-1;store.save("schedules.json",state);};
+  due();await nas.tick();assert.equal(sends,0);assert.equal((await api(mac,"list")).plans[0].paused,true);
+  await api(phone,"save",{...daily,revision:3});due();await nas.tick();
+  assert.equal(sends,1);
+  const {latest}=await api(mac,"list");
+  assert.ok(latest);
+  assert.equal((await api(phone,"read",{id:latest})).role,"nas");
+  assert.equal((await api(mac,"read",{id:latest})).report.text,"缓存 [1]");
+  await nas.stop();
 });

@@ -4,7 +4,7 @@
   "identifier": "app.magpieclip.mobile",
   "build": { "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "label": "main", "title": "MagpieClip", "disableInputAccessoryView": true }],
+    "windows": [{ "label": "main", "title": "MagpieClip", "disableInputAccessoryView": true, "backgroundThrottling": "disabled" }],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:"
     }

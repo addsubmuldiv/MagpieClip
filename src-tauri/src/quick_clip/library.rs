@@ -55,6 +55,7 @@ fn open(app: &AppHandle, visible: bool) {
             let _ = w.emit("clips-changed", ());
         } else if WebviewWindowBuilder::new(&app, "library", WebviewUrl::App("library.html".into()))
             .disable_drag_drop_handler()
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .visible(visible)
             .focused(visible)
             .title("MagpieClip · 知识库")
@@ -786,6 +787,9 @@ async fn apply(
                 let (nas, parent) = folder(loc, target)?;
                 key(nas, &join(parent, file))
             }
+            "trash" if n.nas => key(true, &super::media::synced_trash(
+                &n.path, &n.raw, chrono::Utc::now().timestamp_millis(),
+            )),
             "trash" => key(
                 n.nas,
                 &trash_path(&n.path, &n.raw, chrono::Utc::now().timestamp_millis()),

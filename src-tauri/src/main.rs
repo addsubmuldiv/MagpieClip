@@ -862,6 +862,7 @@ fn main() {
             quick_clip::service::service_tasks,
             quick_clip::service::service_libraries,
             quick_clip::discovery::discover_services,
+            quick_clip::discovery::registration_status,
             quick_clip::service::service_account,
             quick_clip::service::service_admin,
             quick_clip::service::copy_pair_ticket,

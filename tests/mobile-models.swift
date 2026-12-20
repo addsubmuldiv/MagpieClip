@@ -24,6 +24,9 @@ import Foundation
                      Excerpt(title: "[1] 新记录", text: String(repeating: "完整原文", count: 10000), image: nil)]
         precondition(AIWork.detect(study) == .research)
         precondition(allowsAutomaticRequest(study, profile: preset))
+        let largeStudy = [study[0], Excerpt(title: "[1] 项目资料", text: "开放研究", image: nil)] +
+            (2...150).map { Excerpt(title: "[\($0)] 证据", text: "原始资料", image: nil) }
+        precondition(allowsAutomaticRequest(largeStudy, profile: preset))
         var changed = preset
         changed.address = "https://example.invalid/v1/responses"
         precondition(!allowsAutomaticRequest(study, profile: changed))

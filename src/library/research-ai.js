@@ -145,7 +145,7 @@ export function analysisDialog({title,instructions,rows,progress,review,render,p
   later.hidden=true;
   for(const row of input){
     const details=el("details");
-    const label=row.source?"["+row.source+"] "+(row.source===1?"本篇":row.cross?"跨课题":"候选证据")+" · ":"";
+    const label=row.source?"["+row.source+"] "+(row.source===1?"本篇":row.cross?"跨项目":"候选证据")+" · ":"";
     details.append(el("summary",label+row.title),el("p",row.text));
     sources.append(details);
   }

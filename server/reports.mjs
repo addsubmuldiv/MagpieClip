@@ -59,7 +59,7 @@ export function mailbox(store,device,data){
       else{
         const r=data.report;
         if(!r||typeof r.text!=="string"||!r.text||r.text.length>64000||
-           !Array.isArray(r.refs)||r.refs.length>12||!Array.isArray(r.warnings))fail(400);
+           !Array.isArray(r.refs)||!Array.isArray(r.warnings))fail(400);
         job.report=r;job.failed=false;
       }
       save();

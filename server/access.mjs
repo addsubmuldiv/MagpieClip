@@ -59,12 +59,23 @@ export function edit(admin,fn){
   }
   try{return fn();}finally{fs.rmdirSync(lock);}
 }
-function change(admin,{action,user,library,name:label,role:permission}){
+// 旧目录没有此字段，一律按关闭处理。只有已授权的管理设备可以改变开放时间。
+export function registration(access){
+  const until=access.registrationUntil;
+  return until===-1||Number.isSafeInteger(until)&&until>Date.now()?until:0;
+}
+export function addMember(access,user,label){
+  if(typeof user!=="string"||!/^[a-z][a-z0-9_-]{0,31}$/.test(user))invalid("用户 ID 须以小写字母开头，最多 32 位，可含数字、下划线和连字符");
+  if(user in access.users)invalid("用户 ID 已占用",409);
+  access.users[user]={name:name(label),space:"u_"+random()};
+}
+function change(admin,{action,user,library,name:label,role:permission,mode}){
   const access=directory(admin);
   if(action==="add-user"){
-    if(typeof user!=="string"||!/^[a-z][a-z0-9_-]{0,31}$/.test(user))invalid("用户 ID 须以小写字母开头，最多 32 位，可含数字、下划线和连字符");
-    if(user in access.users)invalid("用户 ID 已占用",409);
-    access.users[user]={name:name(label),space:"u_"+random()};
+    addMember(access,user,label);
+  }else if(action==="set-registration"){
+    if(!["closed","30m","open"].includes(mode))invalid("请选择开放时间");
+    access.registrationUntil=mode==="30m"?Date.now()+1800000:mode==="open"?-1:0;
   }else if(action==="add-library"||action==="rename-library"){
     const title=name(label);
     if(action==="add-library")library="s_"+random();
@@ -225,6 +236,7 @@ export function authorize(admin,req,write){
 function overview(admin,current){
   const access=directory(admin);
   return {
+    registrationUntil:registration(access),
     users:Object.keys(access.users).map(id=>userInfo(access,id)),
     libraries:Object.entries(access.shared).map(([id,lib])=>({
       id,name:lib.name,members:[...new Set([...lib.members,...(lib.readers??[])])].map(user=>({user,role:role(lib,user)}))
@@ -233,6 +245,7 @@ function overview(admin,current){
   };
 }
 const fields={
+  "set-registration":["mode"],
   "add-user":["user","name"],"add-library":["name"],"rename-library":["library","name"],
   "set-role":["library","user","role"],pair:["user","label","mode"],revoke:["device"]
 };

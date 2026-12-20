@@ -1,16 +1,14 @@
-/* 只让列表在状态栏与采集栏之间滚动，按钮不会挡住可点的记录。 */
+/* 列表从记录按钮两侧滚过，只有滚到末尾才留出最后一条的操作空间。 */
 .inbox {
   --controls: calc(env(safe-area-inset-bottom) + 84px);
   position: fixed;
   inset: calc(var(--viewport-top, 0px) + env(safe-area-inset-top)) 0 auto;
-  height: calc(var(--viewport, 100dvh) - env(safe-area-inset-top) - var(--controls));
+  height: calc(var(--viewport, 100dvh) - env(safe-area-inset-top));
   min-height: 0;
-  padding-block: 8px 16px;
+  padding-block: 8px calc(var(--controls) + 16px);
+  scroll-padding-bottom: var(--controls);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.inbox:not(.searching) {
-  mask-image: linear-gradient(black calc(100% - 16px), transparent);
 }
 .inbox.searching {
   --controls: env(safe-area-inset-bottom);
@@ -54,6 +52,18 @@
   padding: 3px 4px 3px 15px;
   box-shadow: 0 2px 6px #15185103;
 }
+.online-records {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  padding: 0 2px;
+  color: var(--quiet);
+  font-size: 14px;
+}
+.online-records strong { color: var(--blue); font-weight: 600; flex: none; }
 .querybar:focus-within,
 .composer form:focus-within {
   border-color: var(--blue);
@@ -919,6 +929,19 @@ aside.notice {
 .flag-favorite {
   background: #a55c0b;
 }
+.flag-delete {
+  background: #bf322a;
+}
+.leave-menu .delete-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.leave-menu .delete-help {
+  font-size: 14px;
+  color: var(--quiet);
+}
 .flag-later {
   background: var(--control);
 }
@@ -944,3 +967,22 @@ aside.notice {
     }
   }
 }
+
+.pull-sync {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--quiet);
+  pointer-events: none;
+}
+.pull-sync[data-armed=true], .pull-sync[data-phase=running] { color: var(--blue); }
+.pull-sync svg { transition: transform .16s ease; }
+.pull-sync[data-armed=true] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .pull-sync[data-pulling=false] { transition: height .2s ease-out; }
+  .pull-sync[data-phase=running] svg { animation: pull-turn .85s linear infinite; }
+}
+@keyframes pull-turn { to { transform: rotate(360deg); } }

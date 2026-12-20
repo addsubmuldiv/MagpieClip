@@ -240,3 +240,31 @@
   font-size: 13px;
   color: var(--quiet);
 }
+
+.nas .settings-group > .nas-methods {
+  display: flex;
+  margin: 10px 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+}
+.nas .nas-methods button {
+  flex: 1;
+  min-height: 44px;
+  border-radius: 10px;
+}
+.nas .nas-methods button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: 0 1px 3px var(--line);
+}
+.nas .nas-inline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.nas .nas-inline button {
+  width: auto;
+  flex: none;
+}

@@ -23,11 +23,18 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       MAGPIE_BIND: "0.0.0.0"
+      MAGPIE_NAS_RESEARCH: "${MAGPIE_NAS_RESEARCH:-0}"
+      MAGPIE_RESEARCH_MODEL: "${MAGPIE_RESEARCH_MODEL:-gpt-6.3-astra}"
+      HTTPS_PROXY: "${MAGPIE_HTTPS_PROXY:-}"
+      NODE_USE_ENV_PROXY: "1"
+      NO_PROXY: "localhost,127.0.0.1,::1"
       MAGPIE_STORAGE_ONLY: "${MAGPIE_STORAGE_ONLY:-1}"
     volumes:
       - ../package.json:/app/package.json:ro
       - ../src:/app/src:ro
       - ./:/app/server:ro
+      - ./node_modules:/app/node_modules:ro
+      - ${MAGPIE_SECRETS_DIR:-./empty-secrets}:/run/secrets/magpieclip:ro
       - ${DATA_DIR:?}:/data
     ports:
       - "${LAN_IP:?}:${PORT_TCP:-17643}:17643"

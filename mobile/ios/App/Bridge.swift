@@ -165,6 +165,48 @@ func sourceAction(
 }
 
 import UserNotifications
+import BackgroundTasks
+
+// iOS 决定唤醒时间。冷启动时网页晚于系统回调就绪，因此也保留本轮编号供页面主动获取。
+private let scheduleID = "app.magpieclip.mobile.research"
+@MainActor private enum ScheduleWake {
+    static var task: BGTask?
+    static var generation = ""
+    static var leases = [String: UIBackgroundTaskIdentifier]()
+    static func finishLease(_ id: String) {
+        guard let lease = leases.removeValue(forKey: id), lease != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lease)
+    }
+    @discardableResult static func submit() -> Bool {
+        let request = BGProcessingTaskRequest(identifier: scheduleID)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            return true
+        } catch { return false }
+    }
+    static func stop(_ id: String, success: Bool) {
+        guard let current = task, generation == id else { return }
+        task = nil
+        generation = ""
+        if !success { magpie_schedule_wake(true) }
+        current.setTaskCompleted(success: success)
+    }
+    static func start(_ work: BGTask) {
+        guard UserDefaults.standard.bool(forKey: scheduleID) else {
+            work.setTaskCompleted(success: true)
+            return
+        }
+        submit()
+        let id = UUID().uuidString
+        task = work
+        generation = id
+        work.expirationHandler = { Task { @MainActor in stop(id, success: false) } }
+        magpie_schedule_wake(false)
+    }
+}
 
 // 通知只携带本机任务编号。冷启动时先暂存点击，等知识库加载完成后再打开报告。
 private final class ReportNotifications: NSObject, UNUserNotificationCenterDelegate {
@@ -191,6 +233,9 @@ private final class ReportNotifications: NSObject, UNUserNotificationCenterDeleg
 @_cdecl("magpie_reports_setup")
 func setupReports() {
     UNUserNotificationCenter.current().delegate = ReportNotifications.shared
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: scheduleID, using: .main) { work in
+        Task { @MainActor in ScheduleWake.start(work) }
+    }
 }
 
 @_cdecl("magpie_research_event")
@@ -200,6 +245,34 @@ func researchEvent(_ action: UnsafePointer<CChar>, _ id: UnsafePointer<CChar>, _
     Task { @MainActor in
         let center = UNUserNotificationCenter.current(), reports = ReportNotifications.shared
         switch event {
+        case "enableSchedule":
+            UserDefaults.standard.set(true, forKey: scheduleID)
+            ScheduleWake.submit()
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        case "disableSchedule":
+            UserDefaults.standard.removeObject(forKey: scheduleID)
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: scheduleID)
+            ScheduleWake.stop(ScheduleWake.generation, success: false)
+        case "scheduleBegin":
+            guard !record.isEmpty, ScheduleWake.leases[record] == nil else { break }
+            ScheduleWake.leases[record] = UIApplication.shared.beginBackgroundTask(withName: "项目定时研究") {
+                ScheduleWake.finishLease(record)
+                magpie_schedule_wake(true)
+            }
+        case "scheduleEnd": ScheduleWake.finishLease(record)
+        case "checkSchedule":
+            guard UserDefaults.standard.bool(forKey: scheduleID) else { break }
+            let pending = await BGTaskScheduler.shared.pendingTaskRequests()
+            if UserDefaults.standard.bool(forKey: scheduleID),
+               !pending.contains(where: { $0.identifier == scheduleID }) {
+                ScheduleWake.submit()
+            }
+        case "scheduleWake":
+            if ScheduleWake.task != nil {
+                ScheduleWake.generation.withCString { finish(ticket, $0) }
+                return
+            }
+        case "scheduleFinished": ScheduleWake.stop(record, success: true)
         case "begin":
             reports.end()
             reports.lease = UIApplication.shared.beginBackgroundTask(withName: "深度研究") { reports.end() }

@@ -1,42 +1,55 @@
+import { reports } from "./research";
+import { NasRegistration } from "../../src/shared/NasRegistration";
 import { tap } from "./haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Entry } from "./inbox";
 
 type Status = {
+  scope: string;
+  revision: string | null;
   address: string;
   account: string;
-  pull: boolean;
   pending: number;
   unbound: number;
+  previous: number;
   conflicts: [string, string, boolean][];
 };
-type Candidate = { address: string; fingerprint: string };
+type Candidate = { address: string; fingerprint: string; ca: string; verified?: boolean };
 
 export function useNas(records: Entry[], reload: () => Promise<unknown>) {
   const [status, set] = useState<Status>();
   const [busy, working] = useState(false);
   const [error, warn] = useState("");
   const [last, checked] = useState("");
-  const lock = useRef(false);
-  const run = useCallback(
-    async (action: string, params: Record<string, unknown> = {}) => {
-      if (lock.current) return;
-      lock.current = true;
+  const [restored, report] = useState(0);
+  const running = useRef<Promise<void>>();
+  const perform = useCallback(
+    async (action: string, params: Record<string, unknown>) => {
       let attempted = false;
+      let previous = 0;
       try {
-        let state = await invoke<Status>("nas_status");
+        const state = await invoke<Status>("nas_status");
         set(state);
-        if (action === "auto" && !state.address) return;
+        if (action !== "auto") report(0);
+        if (!state.address && (action === "auto" || action === "sync")) {
+          if (action === "sync") {
+            warn("");
+            await reload();
+          }
+          return;
+        }
         working(true);
         warn("");
         if (action === "connect") {
           await invoke("nas_connect", params);
           action = "sync";
+          params = {};
         }
         attempted = true;
         const changed = await invoke<boolean>("nas_action", { action, ...params });
-        if (changed) await reload();
+        if (changed || action === "sync") await reload();
+        if (action === "relink") { previous = state.previous; return; }
         checked(
           action === "disconnect"
             ? ""
@@ -48,14 +61,23 @@ export function useNas(records: Entry[], reload: () => Promise<unknown>) {
       } finally {
         if (attempted)
           await invoke<Status>("nas_status")
-            .then(set)
-            .catch(() => {});
-        lock.current = false;
+            .then(next => {
+              set(next);
+              if (previous && next.scope === params.id) report(previous - next.previous);
+            })
+            .catch(() => warn("暂时无法确认同步状态，请稍后重试。"));
         working(false);
       }
     },
     [reload],
   );
+  // 手动下拉和后台同步共用同一轮请求，避免重复写入和提前显示完成。
+  const run = useCallback((action: string, params: Record<string, unknown> = {}) => {
+    if (running.current) return running.current;
+    const request = perform(action, params).finally(() => { running.current = undefined; });
+    running.current = request;
+    return request;
+  }, [perform]);
   useEffect(() => {
     const sync = () => {
       if (!document.hidden) void run("auto");
@@ -82,21 +104,38 @@ export function useNas(records: Entry[], reload: () => Promise<unknown>) {
           : last
             ? "已同步 " + last
             : "已连接 NAS";
-  return { status, busy, error, label, run };
+  return { status, busy, error, label, run, restored };
 }
 export type Nas = ReturnType<typeof useNas>;
 
 export function NasSettings({ nas }: { nas: Nas }) {
   const [host, enter] = useState("");
   const [account, user] = useState("owner");
+  const [register, setRegister] = useState(false);
+  function registration(next: boolean) {
+    if (next && account === "owner") user("");
+    if (next !== register) includeOld(false);
+    setRegister(next);
+    warn("");
+  }
   const [candidate, found] = useState<Candidate>();
   const [looking, wait] = useState(false);
   const [pin, confirm] = useState(false);
+  // 只有手动填写的 HTTPS 地址能使用客户端内置的信任根，局域网发现结果始终要核对。
+  const verified = host.startsWith("https://") && candidate?.verified === true;
+  const trusted = verified || pin;
   const [include, includeOld] = useState(false);
-  const [pull, download] = useState(false);
   const [problem, warn] = useState("");
   const [prompt, ask] = useState("");
-  const { status, busy, run, label, error } = nas;
+  const { status, busy, run, label, error, restored } = nas;
+  useEffect(() => { ask(""); }, [status?.scope]);
+  // 注册成功后，断开再连接应直接登录。同意上传旧资料只对本次连接有效。
+  useEffect(() => {
+    if (status?.address) {
+      setRegister(false);
+      includeOld(false);
+    }
+  }, [status?.address]);
   async function lookup() {
     wait(true);
     enter(host.trim());
@@ -112,17 +151,16 @@ export function NasSettings({ nas }: { nas: Nas }) {
   }
   return (
     <div className="nas">
+      {status?.address&&<button onClick={tap(()=>reports.schedule())}>设备状态与定时研究 ›</button>}
       <h2>{status?.address ? "个人库 · " + label : "连接个人库"}</h2>
       <div className="settings-group">
         {status?.address ? (
           <>
             <b>
-              {status.account} · {new URL(status.address).hostname}
+              {status.account + " · " + new URL(status.address).hostname}
             </b>
             <small>
-              打开应用后自动同步新记录、图片、录音和修改。
-              {status.pull ? "也接收电脑新建的摘录。" : "电脑新建的摘录不下载。"}
-              电脑同步同一账号的个人库后即可查看。
+              打开应用后自动同步个人库，电脑上的记录、图片和录音也会下载到手机，离线可用。
             </small>
             <button disabled={busy} onClick={tap(() => run("sync"))}>
               立即同步
@@ -140,6 +178,10 @@ export function NasSettings({ nas }: { nas: Nas }) {
                 </button>
               </div>
             ))}
+            {status.previous > 0 && (
+              <button disabled={busy} onClick={() => ask("relink")}>换过地址？恢复旧记录同步…</button>
+            )}
+            {restored > 0 && <small role="status">已恢复 {restored} 条记录的同步。</small>}
             {status.unbound > 0 && (
               <button disabled={busy} onClick={() => ask("include")}>
                 同步已有的 {status.unbound} 条本机记录…
@@ -151,18 +193,20 @@ export function NasSettings({ nas }: { nas: Nas }) {
             {prompt && (
               <div>
                 <small>
-                  {prompt === "include"
+                  {prompt === "relink"
+                    ? "请确认是原来的个人库。只恢复本机和当前 NAS 上内容一致的记录，之后的修改会同步到这里。"
+                    : prompt === "include"
                     ? "将未关联其他账号的记录、图片和录音上传至个人库，可能包含演示数据。"
                     : "需要连接 NAS 才能注销设备。已下载的内容仍留在手机，待同步的记录将停止上传。"}
                 </small>
                 <button
                   disabled={busy}
                   onClick={() => {
-                    void run(prompt);
+                    void run(prompt, prompt === "relink" ? { id: status.scope } : {});
                     ask("");
                   }}
                 >
-                  确认{prompt === "include" ? "上传" : "断开"}
+                  确认{prompt === "relink" ? "恢复同步" : prompt === "include" ? "上传" : "断开"}
                 </button>
                 <button onClick={() => ask("")}>取消</button>
               </div>
@@ -186,46 +230,60 @@ export function NasSettings({ nas }: { nas: Nas }) {
                 }
               }}
               aria-label="NAS 地址"
-              placeholder="例如 192.168.1.10"
+              placeholder="局域网 IP 或 https://notes.example.com"
               value={host}
               disabled={looking || busy}
               onChange={(e) => {
                 enter(e.target.value);
                 found(undefined);
+                setRegister(false);
+                includeOld(false);
                 confirm(false);
               }}
             />
-            {!candidate && <small>请将 iPhone 与 NAS 连到同一个局域网。</small>}
+            {!candidate && <small>局域网可填 IP，公网请填完整的 HTTPS 地址。</small>}
             {!candidate ? (
               <button className="done" disabled={!host.trim() || looking || busy} onClick={tap(lookup)}>
                 {looking ? "正在查找…" : "查找 NAS"}
               </button>
             ) : (
               <>
-                <small>请与电脑「存储与同步」中的服务器指纹核对。</small>
-                <code>
-                  {candidate.fingerprint.match(/.{4}/g)?.map((part, i) => (
-                    <span key={i}>{part}</span>
-                  ))}
-                </code>
-                <label>
-                  <input type="checkbox" checked={pin} onChange={(e) => confirm(e.target.checked)} />
-                  指纹完全一致
-                </label>
+                {verified ? (
+                  <small role="status">已验证服务器 {candidate.address}</small>
+                ) : (
+                  <>
+                    {candidate.fingerprint === "@https" ? <small>请核对服务器地址 {candidate.address}</small> : (
+                      <>
+                        <small>请向管理员核对服务器指纹，确认是要加入的 NAS。</small>
+                        <code>
+                          {candidate.fingerprint.match(/.{4}/g)?.map((part, i) => (
+                            <span key={i}>{part}</span>
+                          ))}
+                        </code>
+                      </>
+                    )}
+                    <label>
+                      <input type="checkbox" disabled={busy} checked={pin} onChange={(e) => {confirm(e.target.checked);registration(false);}} />
+                      {candidate.fingerprint === "@https" ? "地址正确，我信任此服务器" : "指纹完全一致"}
+                    </label>
+                  </>
+                )}
+                {trusted && <NasRegistration server={candidate} register={register} onChange={registration} busy={busy}/>}
                 <label>
                   账号 ID
                   <input
                     value={account}
+                    maxLength={32}
+                    disabled={busy}
+                    placeholder={register ? "自选账号 ID" : "输入账号 ID"}
                     autoCapitalize="none"
                     autoCorrect="off"
-                    onChange={(e) => user(e.target.value)}
+                    onChange={(e) => { user(e.target.value); includeOld(false); }}
                   />
                 </label>
-                <small>库主使用 owner，其他成员填写自己的账号 ID。</small>
-                <label>
-                  <input type="checkbox" checked={pull} onChange={(e) => download(e.target.checked)} />
-                  同时下载个人库里的电脑摘录
-                </label>
+                {!register && <small>库主使用 owner，其他成员填写自己的账号 ID。</small>}
+                {register && account.trim() && (!/^[a-z][a-z0-9_-]{0,31}$/.test(account.trim()) || ["owner","constructor"].includes(account.trim())) &&
+                  <small role="alert">请换一个符合要求的账号 ID。</small>}
                 {!!status?.unbound && (
                   <label>
                     <input type="checkbox" checked={include} onChange={(e) => includeOld(e.target.checked)} />
@@ -234,19 +292,19 @@ export function NasSettings({ nas }: { nas: Nas }) {
                 )}
                 <button
                   className="done"
-                  disabled={busy || !pin || !account.trim()}
+                  disabled={busy || !trusted || !/^[a-z][a-z0-9_-]{0,31}$/.test(account.trim()) || register && ["owner","constructor"].includes(account.trim())}
                   onClick={tap(() =>
                     run("connect", {
                       host,
                       account,
+                      register,
                       pin: candidate.fingerprint,
                       address: candidate.address,
                       include,
-                      pull,
                     }),
                   )}
                 >
-                  输入密码并连接
+                  {register ? "设置密码并注册" : "输入密码并连接"}
                 </button>
               </>
             )}
@@ -257,8 +315,8 @@ export function NasSettings({ nas }: { nas: Nas }) {
       {!status?.address && (
         <>
           <h2>哪些内容会同步？</h2>
-          <p>默认只上传连接后保存的记录，包括图片和原录音。草稿始终留在手机。</p>
-          <p>可以另选上传已有记录或下载电脑摘录。</p>
+          <p>连接后自动下载个人库里的记录、图片和录音，并同步手机上新保存的记录。</p>
+          <p>手机上已有的记录可自行选择上传，草稿只留在手机。</p>
         </>
       )}
     </div>

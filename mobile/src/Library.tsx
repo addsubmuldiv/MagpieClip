@@ -1,12 +1,18 @@
+import { Projects } from "./Projects";
+import { PersonalReader, usePersonalFeed } from "./PersonalReader";
+import { readableLine } from "./personalFeed.js";
 import { onReportLink, reports } from "./research";
 import { feedback, tap } from "./haptics";
 import { SwipeRow, type Revealed } from "./SwipeRow";
 import { usePushPage } from "./navigation";
 import { useNas } from "./Nas";
+import { PullSync } from "./PullSync";
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   ArrowLeft,
   BookOpenText,
+  FolderOpen,
   Bookmark,
   BookmarkPlus,
   Camera,
@@ -47,6 +53,7 @@ import { webSource } from "./SourceActions";
 import type { FailedCapture, Entry } from "./inbox";
 
 function group(date: Date) {
+  if (!Number.isFinite(+date)) return "未标日期";
   const day = (d: Date) => d.toLocaleDateString("zh-CN");
   const now = new Date();
   if (day(date) === day(now)) return "今天";
@@ -88,6 +95,7 @@ type Props = {
   issue: string;
   failures: FailedCapture[];
   hasDraft: boolean;
+  projectRemoved:(id:string)=>void;
   hydrating: boolean;
   notice: string;
   expanded: boolean;
@@ -103,6 +111,7 @@ export function Library({
   ready,
   issue,
   hasDraft,
+  projectRemoved,
   failures,
   hydrating,
   notice,
@@ -115,6 +124,12 @@ export function Library({
   album,
 }: Props) {
   const nas = useNas(records, reload);
+  const [projects,showProjects]=useState(false);
+  useEffect(()=>{
+    const open=()=>showProjects(true);
+    window.addEventListener("magpie-projects",open);
+    return ()=>window.removeEventListener("magpie-projects",open);
+  },[]);
   const [preferences, setPreferences] = useState(loadPreferences);
   const [settings, showSettings] = useState<"general" | "sync" | null>(null);
   useAppearance(preferences.theme);
@@ -126,6 +141,9 @@ export function Library({
   const [saved, setSaved] = useState(readSaved);
   const [warning, setWarning] = useState("");
   const [revealed, reveal] = useState<Revealed>(null);
+  const [removal, confirmRemoval] = useState<{note: Entry; scope: string}>();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [selection, select] = useState<string[] | null>(null);
   const [detail, open] = useState<Reference>();
   useEffect(() => onReportLink((note, quote) => {
@@ -136,8 +154,11 @@ export function Library({
   const [scope, ask] = useState<{ docs: Entry[]; label: string }>();
   const [limit, setLimit] = useState(50);
   const inbox = useRef<HTMLElement>(null);
+  const [atTop, setAtTop] = useState(true);
   const input = useRef<HTMLInputElement>(null);
-  const index = useMemo(() => buildIndex(records), [records]);
+  const feed=usePersonalFeed(records,nas.status?.scope,nas.status?.revision??(nas.error?'retry':null));
+  const all=feed.notes;
+  const index = useMemo(() => buildIndex(all), [all]);
   const active = search ? filters : initial;
   const query = useMemo(() => {
     let q = "";
@@ -154,14 +175,19 @@ export function Library({
     query,
   );
   const { visible, words, similar } = useMemo(() => find(index, active, hits), [active, index, hits]);
-  const list: Entry[] = search ? visible.slice(0, limit) : records.slice(0, 50);
-  const tags = useMemo(() => [...new Set(records.flatMap((n) => n.tags))], [records]);
+  const online=useMemo(()=>all.filter(n=>n.remoteScope),[all]);
+  const [onlineScope,showOnline]=useState<string>();
+  const onlyOnline=!search&&!!online.length&&onlineScope===nas.status?.scope;
+  const results=search?visible:onlyOnline?online:all;
+  const list: Entry[] = results.slice(0, limit);
+  const tags = useMemo(() => [...new Set(all.flatMap((n) => n.tags))], [all]);
   const sites = [...index.sites.keys()].filter((s) => s !== "iPhone");
   const label = searchLabel(filters);
   const summary = searchLabel({ ...filters, text: "" });
   const count = useMemo(() => (panel ? find(index, panel, hits).visible.length : 0), [panel, index, hits]);
   const savedIndex = saved.findIndex((f) => JSON.stringify(f) === JSON.stringify(filters));
-  const selected: Entry[] = selection ? visible.filter((n: Entry) => selection.includes(n.id)) : visible;
+  // 在线浏览不改变本机问答的资料范围，避免自动把未下载的文章发给模型。
+  const selected: Entry[] = visible.filter((n:Entry)=>!n.remoteScope&&(!selection||selection.includes(n.id)));
   const noBody =
     !!selected.length &&
     selected.every((n) => !n.body.trim() || n.body.trim() === n.source.trim()) &&
@@ -185,6 +211,7 @@ export function Library({
     }
   }
   function explore() {
+    showOnline(undefined);
     inbox.current?.scrollTo(0, 0);
     setSearch(true);
     if (!expanded && !search) void reload(true);
@@ -217,7 +244,27 @@ export function Library({
   }
   const searching = search && !expanded;
   const filterPage = usePushPage(() => (fromHome.current ? close() : setPanel(null)), undefined, !!panel);
-  const covered = !!(detail || scope || settings || panel);
+  async function deleteRecord() {
+    if (!removal || deleting) return;
+    const {note, scope: expectedScope} = removal;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await invoke("project_records", { scope: "iphone-local", data: {
+        action: "deleteRecords", expectedScope,
+        records: [{ name: "local:" + note.id + ".md", version: note.version }],
+      } });
+      await reload();
+      feed.retry();
+      confirmRemoval(undefined);
+      void feedback("success");
+    } catch (error) {
+      setDeleteError(String(error));
+    } finally {
+      setDeleting(false);
+    }
+  }
+  const covered = !!(detail || scope || settings || panel || projects || removal);
   useLayoutEffect(() => {
     if (inbox.current) inbox.current.inert = covered;
   }, [covered]);
@@ -236,6 +283,9 @@ export function Library({
   const latest = useMemo(() => new Map(records.map((n) => [n.id, n])), [records]);
   const needsRefresh = scope?.docs.some((doc) => latest.get(doc.id)?.memoryVersion !== doc.memoryVersion);
   const currentDocs = useMemo(() => scope?.docs.map((doc) => latest.get(doc.id) ?? doc) ?? [], [scope, latest]);
+  useEffect(()=>{
+    if(detail?.note.remoteScope&&detail.note.remoteScope!==nas.status?.scope)open(undefined);
+  },[detail,nas.status?.scope]);
   const preview = search || preferences.preview;
   return (
     <>
@@ -258,10 +308,21 @@ export function Library({
         ref={inbox}
         className={"inbox" + (search ? " searching" : "")}
         aria-hidden={covered}
-        onScroll={() => {
+        onScroll={(event) => {
+          setAtTop(event.currentTarget.scrollTop <= 1);
           if (revealed) reveal(null);
         }}
       >
+        {ready && !search && !covered && !selection && (
+          <PullSync list={inbox} connected={!!nas.status?.address}
+            refresh={async () => {
+              await nas.run("sync");
+              if (feed.error) feed.retry();
+            }}
+            warning={!!(issue || feed.error || nas.error || nas.status?.conflicts.length || nas.status?.pending)}
+            result={issue ? "本机记录未完全刷新" : feed.error ? "个人库列表未更新" : nas.error ? "同步未完成，请检查连接" :
+              nas.status?.address ? nas.label : "已刷新本机记录"}/>
+        )}
         {!search && (
           <header>
             <span className="brand">
@@ -290,7 +351,8 @@ export function Library({
             </button>
           ) : null}
           <h1>{search ? "查找" : "知识库"}</h1>
-          <button className="ask-btn" disabled={searching || !selected.length || noBody} onClick={tap(askAll)}>
+          {!search&&<button className="project-entry" onClick={tap(()=>showProjects(true))}><FolderOpen size={18}/>项目</button>}
+          <button className="ask-btn" disabled={onlyOnline || searching || !selected.length || noBody} onClick={tap(askAll)}>
             <Sparkles size={17} />
             {selection ? "问已选 " + selected.length : search && label ? "问结果" : "问 AI"}
           </button>
@@ -338,6 +400,16 @@ export function Library({
             {search && "筛选"}
           </button>
         </div>
+        {!search&&online.length>0&&(
+          <button className="online-records" aria-pressed={onlyOnline} onClick={tap(()=>{
+            showOnline(onlyOnline?undefined:nas.status?.scope);
+            setLimit(50);
+            reveal(null);
+          })}>
+            <span>个人库有 {online.length} 条记录未下载</span>
+            <strong>{onlyOnline?"显示全部":"单独查看"}</strong>
+          </button>
+        )}
         {search && (
           <>
             {!!saved.length && !label && (
@@ -389,7 +461,7 @@ export function Library({
             </div>
           </>
         )}
-        {noBody && (
+        {!onlyOnline && noBody && (
           <small className="no-body">
             这些记录暂无可引用的正文。{search ? "请放宽筛选或打开记录。" : "打开记录可查看来源。"}
           </small>
@@ -405,7 +477,9 @@ export function Library({
             {issue} <button onClick={() => reload()}>重试</button>
           </p>
         )}
+        {feed.error&&<p role="alert">个人库列表暂时无法更新。<button onClick={tap(feed.retry)}>重试</button></p>}
         {ready &&
+          !feed.error &&
           !issue &&
           (!hasDraft || search) &&
           !searching &&
@@ -441,13 +515,18 @@ export function Library({
               {!search && (!i || group(row.date) !== group(list[i - 1].date)) && <h3>{group(row.date)}</h3>}
               <SwipeRow
                 note={row}
-                disabled={!!selection}
+                disabled={!!selection||!!row.remoteScope}
                 side={revealed?.id === row.id ? revealed.side : undefined}
                 reveal={reveal}
                 save={onUpdate}
+                remove={() => {
+                  setDeleteError("");
+                  confirmRemoval({note: row, scope: nas.status?.scope ?? ""});
+                }}
               >
                 <button
                   className="row"
+                  disabled={!!selection&&!!row.remoteScope}
                   aria-label={selection ? "选择 " + row.title : undefined}
                   aria-pressed={selection ? checked : undefined}
                   onClick={() => {
@@ -472,7 +551,7 @@ export function Library({
                   {selection && (checked ? <CheckCircle2 size={20} /> : <Circle size={20} />)}
                   {preview && !!row.images.length && (
                     <span className="thumb">
-                      <Photo file={row.images[0]} />
+                      <Photo file={row.images[0]} scope={row.remoteScope} />
                     </span>
                   )}
                   <span className="summary">
@@ -480,7 +559,7 @@ export function Library({
                       {row.favorite && <Star size={14} fill="currentColor" />}
                       {row.later && <Bookmark size={14} fill="currentColor" />}
                       {preview ? (
-                        <Highlight text={urlTitle ? link.hostname : row.title} words={words} />
+                        <Highlight text={urlTitle ? link.hostname : readableLine(row.title)||row.title} words={words} />
                       ) : row.audio.length ? (
                         "语音记录"
                       ) : row.images.length ? (
@@ -499,13 +578,14 @@ export function Library({
                               row.thought.toLowerCase().includes(word) &&
                               !row.body.toLowerCase().includes(word),
                           ) && <em>命中我的想法 · </em>}
-                        <Highlight text={excerpt} words={words} />
+                        <Highlight text={readableLine(excerpt)} words={words} />
                       </span>
                     )}
                     <small>
                       {preview && row.audio.length > 0 && <em>{row.audio.length} 段录音 · </em>}
                       {match && <em>语义相近 · </em>}
-                      {search
+                      {row.remoteScope&&<em>个人库 · </em>}
+                      {search||!Number.isFinite(+row.date)
                         ? group(row.date)
                         : row.date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
                       {preview &&
@@ -521,8 +601,8 @@ export function Library({
             </div>
           );
         })}
-        {search && visible.length > limit && (
-          <button className="more" onClick={() => setLimit(limit + 50)}>
+        {(results.length>limit||(!search&&!onlyOnline&&!expanded&&records.length>=50)) && (
+          <button className="more" onClick={tap(() => {if(!search&&!onlyOnline&&!expanded)void reload(true);setLimit(limit+50);})}>
             显示更多
           </button>
         )}
@@ -642,7 +722,19 @@ export function Library({
           </button>
         </main>
       )}
-      {!search && !settings && !detail && !scope && (
+      {removal && <div className="backdrop">
+        <section role="alertdialog" aria-modal="true" aria-label="删除记录" className="leave-menu">
+          <h3>删除这条记录？</h3>
+          <p className="delete-title">{removal.note.title || readableLine(removal.note.body).slice(0, 48) || "无标题记录"}</p>
+          <p className="delete-help">{removal.scope ? "已同步的记录也会从其他设备移除，可从电脑回收站恢复。仅存本机的记录删除后无法恢复。" : "将从本机删除，无法恢复。"}</p>
+          {deleteError && <p role="alert">{deleteError}</p>}
+          <button className="danger" disabled={deleting} onClick={() => void deleteRecord()}>{deleting ? "正在删除…" : "确认删除"}</button>
+          <button disabled={deleting} onClick={() => confirmRemoval(undefined)}>取消</button>
+        </section>
+      </div>}
+      {projects&&<Projects removed={id=>{projectRemoved(id);feed.retry();}} covered={!!(detail||scope)} back={()=>showProjects(false)} read={note=>open({note,quote:""})}
+        sync={()=>{showProjects(false);showSettings("sync");}}/>}
+      {!search && !covered && (
         <>
           {notice && (
             <aside className="notice" role="status">
@@ -650,7 +742,7 @@ export function Library({
               {notice}
             </aside>
           )}
-          <CaptureButton {...{ record, voice, camera, album, hydrating }} />
+          <CaptureButton {...{ record, voice, camera, album, hydrating, atTop }} />
         </>
       )}
       {scope && !needsRefresh && (
@@ -672,7 +764,9 @@ export function Library({
           <button onClick={() => ask(undefined)}>返回</button>
         </main>
       )}
-      {detail && (
+      {detail?.note.remoteScope&&detail.note.remoteScope===nas.status?.scope&&
+        <PersonalReader note={detail.note} quote={detail.quote} scope={detail.note.remoteScope} back={()=>open(undefined)}/>}
+      {detail && !detail.note.remoteScope && (
         <Detail
           key={detail.note.id}
           note={detail.note}
@@ -694,12 +788,13 @@ export function Library({
 
 // 轻点保留在用户手势内，让 iOS 可以同步弹出键盘。长按后可直接滑选，也可松手再点。
 function CaptureButton({
+  atTop,
   record,
   voice,
   camera,
   album,
   hydrating,
-}: Pick<Props, "record" | "voice" | "camera" | "album" | "hydrating">) {
+}: Pick<Props, "record" | "voice" | "camera" | "album" | "hydrating"> & { atTop: boolean }) {
   const choices = [
     { name: "相册", icon: ImagePlus, action: album },
     { name: "拍照", icon: Camera, action: camera },
@@ -739,6 +834,12 @@ function CaptureButton({
       document.removeEventListener("keydown", key);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (!atTop) {
+      held.current = true;
+      close();
+    }
+  }, [atTop]);
   async function expand() {
     if (held.current || open) return;
     window.clearTimeout(timer.current);
@@ -763,7 +864,7 @@ function CaptureButton({
   return (
     <>
       {open && <button className="capture-shade" aria-label="关闭采集菜单" onClick={close} />}
-      <nav aria-label="快速采集">
+      <nav aria-label="快速采集" aria-hidden={!atTop}>
         {open && (
           <div className="capture-options" ref={menu}>
             {choices.map(({ name, icon: Icon }, i) => (
@@ -784,7 +885,7 @@ function CaptureButton({
           aria-label="记录"
           aria-expanded={open}
           aria-description="轻点写文字，长按可选择语音、拍照或相册"
-          disabled={hydrating}
+          disabled={hydrating || !atTop}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if (!e.isPrimary || e.button !== 0) return;

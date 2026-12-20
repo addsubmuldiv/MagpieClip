@@ -77,6 +77,9 @@ fn vault(address: &str, id: &str) -> Result<keyring::Entry, String> {
 pub(super) fn restore(address: &str, id: &str) -> Result<Dav, String> {
     let raw = vault(address, id)?.get_password().map_err(|_| VAULT)?;
     let (ca, token) = raw.split_once(':').ok_or(VAULT)?;
+    if !super::nas_wire::valid_service(address, ca) {
+        return Err("服务器身份已变化，请重新连接。".into());
+    }
     Dav::paired(client(ca)?, address, id, token)
 }
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -125,6 +128,8 @@ pub(super) async fn pair(ticket: &str, address: &str) -> Result<(String, Dav, St
 
 #[derive(Deserialize)]
 pub struct Login {
+    #[serde(default)]
+    register: bool,
     user: String,
     label: String,
     ca: String,
@@ -136,23 +141,13 @@ pub(super) async fn login(
     password: &str,
     address: &str,
 ) -> Result<(String, Dav, String, String), String> {
-    if input.ca.len() > 4096 || super::discovery::server_ip(address).is_none()
+    if input.ca.len() > 4096 || !super::nas_wire::valid_service(address, &input.ca)
         || super::discovery::fingerprint(&input.ca)? != input.fingerprint
     {
         return Err("服务器身份已变化，请重新查找并核对指纹。".into());
     }
-    let base = endpoint(address)?;
     let http = client(&input.ca).map_err(|_| "无法验证服务器，请重新查找 NAS。")?;
-    let response = http.post(base.join("/v1/login").unwrap())
-        .json(&serde_json::json!({"user":input.user,"password":password,"label":input.label}))
-        .send().await.map_err(|_| "无法安全连接 NAS，请检查网络和服务器证书。")?;
-    match response.status().as_u16() {
-        201 => {}
-        401 | 403 => return Err("请核对账号 ID 和密码。库主使用 owner，首次使用请先通过配对码设置密码。".into()),
-        429 | 503 => return Err("登录请求过多，请稍后重试。".into()),
-        400 => return Err("请检查用户 ID、设备名称和密码。".into()),
-        _ => return Err("登录失败，请确认 NAS 已升级并重试。".into()),
-    }
+    let response = super::nas_wire::sign_in(&http,address,&input.user,password,&input.label,input.register).await?;
     let d: Device = response.json().await.map_err(|_| "无法读取登录结果。")?;
     if !is_device(&d.id) || d.token.len() != 32 || d.user.as_ref().map(|u| &u.id) != Some(&input.user) {
         return Err("登录结果与账号不一致。".into());
@@ -247,6 +242,7 @@ pub async fn service_libraries(app:AppHandle, window:WebviewWindow, identity:Str
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum AdminRequest {
     List,
+    SetRegistration { mode: String },
     AddUser { user: String, name: String },
     AddLibrary { name: String },
     RenameLibrary { library: String, name: String },
@@ -257,6 +253,8 @@ pub enum AdminRequest {
 
 #[derive(Deserialize, Serialize)]
 pub struct Directory {
+    #[serde(rename = "registrationUntil", skip_serializing_if = "Option::is_none")]
+    registration_until: Option<i64>,
     users: Vec<Account>,
     libraries: Vec<SharedLibrary>,
     devices: Vec<PairedDevice>,
@@ -331,9 +329,11 @@ pub async fn report_mailbox(
     locations::check(&window)?;
     let loc=locations::current(&app)?;
     if loc.identity()!=identity || loc.prefs.shared() || !loc.remote()?.is_service() ||
-        !matches!(data["action"].as_str(), Some("enable"|"disable"|"poll"|"finish")) {
+        !matches!(data["action"].as_str(), Some("enable"|"disable"|"poll"|"finish"|"schedule")) {
         return Err("请先连接 NAS 个人知识库".into());
     }
+    let mut data = data;
+    if data["action"]=="schedule" { data["role"]="desktop".into(); }
     loc.remote()?.reports(data).await
 }
 
@@ -414,6 +414,7 @@ mod tests {
         let found = scan("127.0.0.1").unwrap().pop().unwrap();
         assert_eq!(found.address, address);
         let input = || Login {
+            register: false,
             user: "owner".into(), label: "Second computer".into(),
             ca: found.ca.clone(), fingerprint: found.fingerprint.clone(),
         };
@@ -450,6 +451,12 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "使用 MAGPIE_TEST_GATEWAY_SOCKET 指定专用网关的内网地址和端口"]
+    fn live_gateway() {
+        tauri::async_runtime::block_on(super::super::nas_wire::check_gateway());
+    }
+
+    #[test]
     #[ignore = "使用临时回环服务验证桌面端的私有库隔离、共享读写和撤权"]
     fn live_spaces() {
         let scratch = std::path::PathBuf::from(std::env::var_os("MAGPIE_DATA").unwrap());
@@ -478,6 +485,25 @@ mod tests {
                 async move { owner.admin(&request).await.unwrap() }
             };
             use serde_json::json;
+            let ca = serde_json::from_slice::<Ticket>(&URL_SAFE_NO_PAD.decode(ticket.trim()[4..].as_bytes()).unwrap()).unwrap().ca;
+            let fingerprint = super::super::discovery::fingerprint(&ca).unwrap();
+            let input = |register| Login {
+                register, user: "friend".into(), label: "Mac".into(), ca: ca.clone(), fingerprint: fingerprint.clone(),
+            };
+            let password = uuid::Uuid::new_v4().to_string();
+            let status = || super::super::nas_wire::registration_status(&address, &ca, &fingerprint);
+            assert!(!status().await.unwrap());
+            let open = run(json!({"action":"set-registration","mode":"30m"})).await;
+            assert!(open.registration_until.unwrap() > 0 && status().await.unwrap());
+            let (first, mine, _, _) = login(input(true), &password, &address).await.unwrap();
+            forget_login(&address, &first).unwrap();
+            assert!(mine.admin(&AdminRequest::List).await.is_err());
+            mine.put("signed-up.md", "personal", None).await.unwrap();
+            run(json!({"action":"set-registration","mode":"closed"})).await;
+            assert!(!status().await.unwrap());
+            let (second, other, _, _) = login(input(false), &password, &address).await.unwrap();
+            forget_login(&address, &second).unwrap();
+            assert_eq!(other.read("signed-up.md").await.unwrap().0, "personal");
             let users = run(json!({"action":"add-user","user":"alice","name":"小明"})).await;
             assert!(users.users.iter().any(|u| u.id == "alice" && u.name == "小明"));
             let issued = run(json!({"action":"pair","user":"alice","label":"Mac","mode":"write"})).await;

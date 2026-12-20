@@ -15,11 +15,17 @@ pub struct Service {
     pub(super) ca: String,
     #[serde(skip_deserializing)]
     pub(super) fingerprint: String,
+    // 广播返回的字段永远不能代替用户确认。只有内置根证书验证成功才可跳过确认。
+    #[serde(skip_deserializing)]
+    pub(super) verified: bool,
     #[serde(skip_serializing)]
     nonce: String,
 }
 
 pub(super) fn fingerprint(ca: &str) -> Result<String, String> {
+    if ca == PUBLIC {
+        return Ok(PUBLIC.into());
+    }
     let bytes = STANDARD.decode(ca).map_err(|_| "无法读取服务器证书")?;
     Ok(format!("{:X}", Sha256::digest(bytes)))
 }
@@ -37,7 +43,8 @@ pub(super) fn server_ip(address: &str) -> Option<Ipv4Addr> {
 fn parse(bytes: &[u8], sender: SocketAddr, nonce: &str) -> Option<Service> {
     let mut item: Service = serde_json::from_slice(bytes).ok()?;
     let ip = server_ip(&item.address)?;
-    if sender.ip() != ip
+    if item.ca == PUBLIC
+        || sender.ip() != ip
         || sender.port() != 17644
         || item.nonce != nonce
         || item.name.is_empty()
@@ -102,10 +109,170 @@ pub(super) fn scan(host: &str) -> Result<Vec<Service>, String> {
     Ok(found)
 }
 
+// 只有用户手动输入的 HTTPS 地址可以使用公共根证书。广播永远走独立的指纹校验。
+const PUBLIC: &str = "@https";
+// 仅专用客户端在编译时带入网关域名和 DER 格式的公开根证书。映射端口由用户选择。
+// 不能从服务器响应、局域网广播或网页参数中决定信任哪张公网证书。
+fn gateway_root(url: &Url) -> Option<&'static str> {
+    let host = option_env!("MAGPIE_GATEWAY_HOST")?;
+    if host.is_empty() || url.domain() != Some(host) {
+        return None;
+    }
+    Some(option_env!("MAGPIE_GATEWAY_CA").unwrap_or(""))
+}
+
+pub(super) fn valid_service(address: &str, ca: &str) -> bool {
+    let Ok(url) = endpoint(address) else {
+        return false;
+    };
+    if url.path() != "/library/" || url.port() == Some(0) || url.as_str() != address {
+        return false;
+    }
+    if let Some(root) = gateway_root(&url) {
+        return ca == root && ca != PUBLIC && !ca.is_empty();
+    }
+    ca == PUBLIC || server_ip(address).is_some()
+}
+
+fn public_address(host: &str) -> Result<String, String> {
+    let invalid = "请填写 HTTPS 服务器地址，例如 https://notes.example.com";
+    if !host.starts_with("https://")
+        || host.starts_with("https:///")
+        || host.contains(['@', ' ', '\\'])
+    {
+        return Err(invalid.into());
+    }
+    let base = host.strip_suffix('/').unwrap_or(host);
+    let value = if base.ends_with("/library") {
+        format!("{base}/")
+    } else {
+        format!("{base}/library/")
+    };
+    let url = endpoint(&value)?;
+    if url.path() != "/library/" || url.port() == Some(0) {
+        return Err(invalid.into());
+    }
+    Ok(url.to_string())
+}
+
+pub(super) async fn lookup(host: &str) -> Result<Option<Service>, String> {
+    if host.is_empty() || host.parse::<Ipv4Addr>().is_ok_and(local) {
+        return Ok(None);
+    }
+    let address = public_address(host)?;
+    let error = "无法验证服务器，请检查 HTTPS 地址、证书及知识库服务。";
+    let url = endpoint(&address)?;
+    let root = gateway_root(&url);
+    let ca = root.unwrap_or(PUBLIC);
+    if !valid_service(&address, ca) {
+        return Err(error.into());
+    }
+    let response = client(ca)?
+        .get(url.join("/health").unwrap())
+        .send()
+        .await
+        .map_err(|_| error)?;
+    if response.status().as_u16() != 200 {
+        return Err(error.into());
+    }
+    Ok(Some(Service {
+        name: "HTTPS".into(),
+        address,
+        ca: ca.into(),
+        fingerprint: fingerprint(ca)?,
+        verified: root.is_some(),
+        nonce: String::new(),
+    }))
+}
+
+// 只替换域名解析，使用正式证书和域名校验，便于端口转发前验证本机部署。
+#[cfg(test)]
+pub(crate) async fn check_gateway() {
+    let host = option_env!("MAGPIE_GATEWAY_HOST").unwrap();
+    let socket: SocketAddr = std::env::var("MAGPIE_TEST_GATEWAY_SOCKET")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(matches!(socket.ip(), std::net::IpAddr::V4(ip) if local(ip)));
+    let url =
+        endpoint(&public_address(&format!("https://{host}:{}", socket.port())).unwrap()).unwrap();
+    let ca = gateway_root(&url).unwrap();
+    let http = client_builder(ca)
+        .unwrap()
+        .resolve(host, socket)
+        .build()
+        .unwrap();
+    for (path, status) in [
+        ("/health", 200),
+        ("/v1/register", 200),
+        ("/v1/admin", 404),
+        ("/v1/pair", 404),
+        ("/library/", 401),
+    ] {
+        let reply = http.get(url.join(path).unwrap()).send().await.unwrap();
+        assert_eq!(reply.status().as_u16(), status);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn discovery_cannot_claim_automatic_trust() {
+        let packet = br#"{"address":"https://192.168.5.2:17643/library/","nonce":"n","name":"LAN","ca":"YWJj","verified":true}"#;
+        assert!(
+            !parse(packet, "192.168.5.2:17644".parse().unwrap(), "n")
+                .unwrap()
+                .verified
+        );
+    }
+
+    #[test]
+    fn configured_gateway_is_limited_to_one_host() {
+        let Some(host) = option_env!("MAGPIE_GATEWAY_HOST") else {
+            return;
+        };
+        let ca = option_env!("MAGPIE_GATEWAY_CA").unwrap();
+        client(ca).unwrap();
+        for port in [8443, 26443] {
+            let url = public_address(&format!("https://{host}:{port}")).unwrap();
+            assert!(valid_service(&url, ca));
+            assert!(!valid_service(&url, PUBLIC));
+            assert!(!valid_service(&url, "YWJj"));
+            assert!(!valid_service(
+                &format!("https://{host}.example.org:{port}/library/"),
+                ca
+            ));
+        }
+    }
+
+    #[test]
+    fn explicit_https_only() {
+        let base = public_address("https://notes.example.com:8443").unwrap();
+        assert_eq!(base, "https://notes.example.com:8443/library/");
+        assert!(valid_service(&base, PUBLIC));
+        assert!(!valid_service(&base, "YWJj"));
+        assert!(valid_service(
+            &public_address("https://203.0.113.5/library/").unwrap(),
+            PUBLIC
+        ));
+        for bad in [
+            "http://example.com",
+            "https://a:b@host",
+            "https://a/b",
+            "https://a/../",
+            "https://a?x",
+            "https://a#x",
+            "https://a:0",
+            "https:///host",
+        ] {
+            assert!(public_address(bad).is_err(), "{bad}");
+        }
+        let fake = br#"{"address":"https://192.168.5.2:17643/library/","nonce":"token","name":"NAS","ca":"@https"}"#;
+        assert!(parse(fake, "192.168.5.2:17644".parse().unwrap(), "token").is_none());
+        client(PUBLIC).unwrap();
+    }
     #[test]
     fn discovery_checks_return_address_and_request_id() {
         let packet = br#"{"address":"https://192.168.5.2:17643/library/","nonce":"token","name":"NAS","ca":"YWJj","fingerprint":"fake"}"#;
@@ -179,23 +346,104 @@ pub(super) fn is_device(user: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 pub(super) fn client(ca: &str) -> Result<Client, String> {
-    let cert = Certificate::from_der(
-        &STANDARD
-            .decode(ca)
-            .map_err(|_| "服务证书无效，请重新连接。")?,
-    )
-    .map_err(|_| "服务证书无效，请重新连接。")?;
-    Client::builder()
-        .use_rustls_tls()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(cert)
+    client_builder(ca)?
+        .build()
+        .map_err(|_| "服务证书无效，请重新连接。".into())
+}
+
+fn client_builder(ca: &str) -> Result<reqwest::ClientBuilder, String> {
+    let builder = Client::builder().use_rustls_tls();
+    let builder = if ca == PUBLIC {
+        builder
+    } else {
+        let cert = Certificate::from_der(
+            &STANDARD
+                .decode(ca)
+                .map_err(|_| "服务证书无效，请重新连接。")?,
+        )
+        .map_err(|_| "服务证书无效，请重新连接。")?;
+        builder
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(cert)
+    };
+    Ok(builder
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| "服务证书无效，请重新连接。".into())
+        .timeout(Duration::from_secs(15)))
+}
+
+// 两端核对服务器身份后才查询注册状态。旧服务没有此接口，仍可照常登录。
+pub(super) async fn registration_status(
+    address: &str,
+    ca: &str,
+    pin: &str,
+) -> Result<bool, String> {
+    if ca.len() > 4096 || !valid_service(address, ca) || fingerprint(ca)? != pin {
+        return Err("服务器身份已变化，请重新核对。".into());
+    }
+    let error = "无法查询注册状态，请稍后刷新。";
+    let mut res = client(ca)?
+        .get(endpoint(address)?.join("/v1/register").unwrap())
+        .send()
+        .await
+        .map_err(|_| error)?;
+    match res.status().as_u16() {
+        200 => {}
+        401 | 403 | 404 | 405 => return Ok(false),
+        _ => return Err(error.into()),
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| error)? {
+        if bytes.len() + chunk.len() > 1024 {
+            return Err(error.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    #[derive(Deserialize)]
+    struct Policy {
+        open: bool,
+    }
+    Ok(serde_json::from_slice::<Policy>(&bytes)
+        .map_err(|_| error)?
+        .open)
+}
+
+pub(super) async fn sign_in(
+    http: &Client,
+    address: &str,
+    user: &str,
+    password: &str,
+    label: &str,
+    register: bool,
+) -> Result<reqwest::Response, String> {
+    let route = if register {
+        "/v1/register"
+    } else {
+        "/v1/login"
+    };
+    let res = http
+        .post(endpoint(address)?.join(route).unwrap())
+        .json(&serde_json::json!({"user":user,"password":password,"label":label}))
+        .send()
+        .await
+        .map_err(|_| {
+            if register {
+                "无法确认注册结果，请检查网络后尝试登录。"
+            } else {
+                "无法安全连接 NAS，请检查网络和服务器地址。"
+            }
+        })?;
+    match res.status().as_u16() {
+        201 => Ok(res),
+        403 if register => Err("注册已关闭，请联系管理员。".into()),
+        409 if register => Err("账号 ID 已被使用，请换一个或直接登录。".into()),
+        401 | 403 => Err("请核对账号 ID 和密码。库主使用 owner。".into()),
+        429 | 503 => Err("尝试次数过多，请稍后再试。".into()),
+        400 => Err("请检查账号 ID、设备名称和密码。".into()),
+        _ => Err("未能连接个人库，请确认 NAS 服务版本后重试。".into()),
+    }
 }
 
 // 缺失不代表删除授权。两端都按上次一致的版本判断能否自动合并。

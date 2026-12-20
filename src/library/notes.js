@@ -41,7 +41,7 @@ export function parse(row) {
   const {header, body, sections, files,audio,position} = parts(row.raw);
   const meta = {};
   for (const line of header.split(/\r?\n/)) {
-    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieId|magpieOriginal|magpieDocument):\s*(.*)$/.exec(line);
+    const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieId|magpieProjects|magpieOriginal|magpieDocument):\s*(.*)$/.exec(line);
     if (m) try { meta[m[1]] = JSON.parse(m[2]); } catch { meta[m[1]] = m[2]; }
   }
   const title = String(meta.title || body.trim().split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 90) || row.name.slice(row.name.indexOf(":") + 1));
@@ -55,6 +55,8 @@ export function parse(row) {
   const images = files;
   if(typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)) images.unshift(meta.image);
   return {...row, magpieId:typeof meta.magpieId==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/.test(meta.magpieId)?meta.magpieId:"",
+    magpieProjects:Array.isArray(meta.magpieProjects)&&meta.magpieProjects.every(id=>typeof id==="string"&&/^[a-zA-Z0-9_-]{1,100}$/.test(id))
+      ?[...new Set(meta.magpieProjects)]:undefined,
     magpieOriginal:typeof meta.magpieOriginal==="string"?meta.magpieOriginal:"", created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
     summaryPosition:position, audio, images, image:images[0] || "",
     later:meta.later === true, read:meta.read === true,

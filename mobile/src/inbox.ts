@@ -15,15 +15,18 @@ export type Capture = {
   tags?: string;
   summary?: string;
   magpieOriginal?: string;
+  magpieProjects?: string[];
   count: number;
   audio?: string[];
 };
 export type Entry = {
+  remoteScope?: string;
   magpieId: string;
   name: string;
   version: string;
   memoryVersion: string;
   magpieOriginal: string;
+  magpieProjects?: string[];
   raw: string;
   search: string;
   summary: string;
@@ -189,10 +192,10 @@ export function save(capture: Capture, images: File[]) {
 export function quickEntry() {
   return invoke<number>("quick_entry");
 }
-export async function picture(name: string) {
+export async function picture(name: string, scope?:string) {
   // 桌面旧摘录可能直接嵌入图片，独立附件仍通过本机按文件名和摘要复核。
   if (/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(name)) return name;
-  const bytes = await invoke<ArrayBuffer>("attachment", { name });
+  const bytes = await invoke<ArrayBuffer>("attachment", { name, scope });
   return URL.createObjectURL(new Blob([bytes], { type: name.endsWith(".png") ? "image/png" : "image/jpeg" }));
 }
 

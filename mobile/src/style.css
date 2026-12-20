@@ -175,9 +175,32 @@ p {
 nav {
   position: fixed;
   z-index: 4;
+  width: max-content;
+  pointer-events: none;
   bottom: calc(env(safe-area-inset-bottom) + 12px);
   left: 50%;
   transform: translateX(-50%);
+}
+nav button.primary,
+nav .capture-options {
+  pointer-events: auto;
+}
+nav[aria-hidden="true"] {
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 14px) scale(.96);
+}
+nav[aria-hidden="true"] button,
+nav[aria-hidden="true"] .capture-options {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  nav[aria-label="快速采集"] {
+    transition: transform 220ms cubic-bezier(.2, .8, .2, 1), opacity 180ms ease-out;
+  }
+  nav[aria-hidden="true"] {
+    transition: transform 160ms ease-in, opacity 140ms ease-out, visibility 0s 160ms;
+  }
 }
 nav button.primary {
   width: 108px;

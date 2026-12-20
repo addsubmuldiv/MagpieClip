@@ -99,7 +99,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
       for(const e of h.evidence||[])form.append(el("small",e.kind+" · "+e.title));
     }
     const result=field("结果或搁置原因",h.result);
-    const restart=field("搁置后，同课题出现这些词时提醒我（逗号分隔）",h.restart);
+    const restart=field("搁置后，同项目出现这些词时提醒我（逗号分隔）",h.restart);
     const mute=el("label","不再提醒重启这项研究"),silenced=el("input");
     silenced.type="checkbox";silenced.checked=!!h.silenced;mute.prepend(silenced);form.append(mute);
     status.onchange=()=>{
@@ -160,7 +160,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
     const modify=(state,until)=>change(r,data=>{data.actions[key]={state,until};});
     const apply=edit=>research.save(r,edit).catch(e=>{error.textContent=String(e);});
     const names=r.data.rules.topics.filter(t=>topics.includes(t.id));
-    const heading=[locationOf(r),kind,...names.map(t=>t.title)];
+    const heading=[locationOf(r),kind.replaceAll("课题","项目"),...names.map(t=>t.title)];
     if(row?.kind&&row.kind!==kind)heading.splice(2,0,row.kind);
     if(state==="snoozed")heading.push("已推迟至明天");
     if(state==="ignored")heading.push("已忽略");
@@ -317,7 +317,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
         for(const r of locations)if(r.feed)for(const id of r.feed.data.muted){
           if(r===pair?.second&&pair.first.feed?.data.muted.includes(id))continue;
           const t=r.data.rules.topics.find(t=>t.id===id);
-          body.append(button("取消静音 · "+(t?.title||"已移出的课题"),()=>change(r,data=>data.muted=data.muted.filter(k=>k!==id))));
+          body.append(button("取消静音 · "+(t?.title||"已移出的项目"),()=>change(r,data=>data.muted=data.muted.filter(k=>k!==id))));
         }
       }
       const rows=all.filter(e=>(e.state==="new")===(selected==="动态")).sort((a,b)=>first(b)-first(a)||b.event.time-a.event.time);
@@ -325,7 +325,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
       rows.slice(0,pageSize).forEach(drawEvent);
     }
     if(!body.childElementCount)body.append(el("p",selected==="假设"?"在摘录的研究线索中点「加入假设」，记录想验证的问题。":
-      selected==="动态"?"暂无新动态。发现跨课题启发、需要确认的归类和证据变化时，会显示在这里。":"暂无已处理的动态。"));
+      selected==="动态"?"暂无新动态。发现跨项目启发、需要确认的归类和证据变化时，会显示在这里。":"暂无已处理的动态。"));
     if(total>pageSize)body.append(button("查看更多",()=>{pageSize+=30;render();}));
   }
   function update(){

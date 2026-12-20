@@ -36,33 +36,55 @@ const rules=`用简体中文撰写一份精炼、可核查的研究报告，按�
 [1] 是刚保存的记录。围绕其具体问题，按以下标题分段，纯文本输出。
 核心发现
 与已有记录的关联
-跨课题启发
+跨项目启发
 近 30 天进展
 反例与矛盾
 潜在创新点
 下一步验证
-每条事实紧跟实际支持它的编号，如 [1][2]。涉及多份资料时分别引用，直接结论必须有依据。不要额外输出参考资料清单，应用会按编号附上。先核对条件、数值、单位、版本与时间，区分证据和假设。跨课题联想解释共同机制及不适用边界。明确哪些是推测，建议可验证的下一步。
+每条事实紧跟实际支持它的编号，如 [1][2]。涉及多份资料时分别引用，直接结论必须有依据。不要额外输出参考资料清单，应用会按编号附上。先核对条件、数值、单位、版本与时间，区分证据和假设。跨项目联想解释共同机制及不适用边界。明确哪些是推测，建议可验证的下一步。
 只有提供的公开资料能作为近期进展。仓库更新时间不代表发表时间，只有标题时不推断论文结论。没有材料的部分写“暂无足够证据”，不得虚构来源、链接、首创性或研究结果。`;
 
-export async function recent(query,fetch,now=Date.now()){
-  const warnings=[], grouped=await Promise.all(Object.keys(sources).map(async source=>{
-    try{
-      return results(source,await fetch(source,query),true).filter(row=>{
-        const parts=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(row.date);
-        if(!parts)return false;
-        const date=Date.UTC(+parts[1],+parts[2]-1,+parts[3]);
-        return date>=Math.floor(now/86400000)*86400000-30*86400000&&date<=now;
-      });
-    }catch{warnings.push(sources[source]+" 暂时不可用");return [];}
-  }));
-  // 交替取各来源的结果，避免第一个来源占满全部名额。
-  const rows=[],seen=new Set();
-  for(let i=0;i<8;i++)for(const list of grouped){
-    const row=list[i];
-    if(!row||seen.has(row.url)||rows.length>=5)continue;
-    seen.add(row.url);
-    rows.push({source:sources[row.source],author:row.author,title:row.kind+" · "+row.title,date:row.date,url:row.url,text:row.excerpt||"仅有标题"});
+export async function recent(query,fetch,now=Date.now(),budget=normalContext){
+  const {countTokens}=await import("gpt-tokenizer/encoding/o200k_base");
+  const rows=[],warnings=[],seen=new Set();
+  let remaining=(budget===largeContext?largeContext:normalContext)-answerReserve;
+  const active=new Map(Object.keys(sources).map(source=>[source,{source,page:0,read:0,pages:new Set()}]));
+  while(active.size&&remaining>0){
+    const grouped=await Promise.all([...active.values()].map(async cursor=>{
+      const {source}=cursor;
+      try{
+        const raw=await fetch(source,query,cursor.page++);
+        const entries=source==="paper"?raw?.message?.items:source==="web"?raw?.hits:raw?.items;
+        const total=source==="paper"?raw?.message?.["total-results"]:source==="web"?raw?.nbHits:raw?.total_count;
+        const items=results(source,raw,true);
+        cursor.read+=entries.length;
+        if(!entries.length||!Number.isFinite(total)||cursor.read>=total)active.delete(source);
+        // 有些服务到达可翻页边界后会重复返回最后一页。
+        const signature=entries.map(e=>e?.DOI||e?.html_url||e?.objectID||e?.url||e?.title).join("\n");
+        if(entries.length&&cursor.pages.has(signature))throw Error("重复页面");
+        cursor.pages.add(signature);
+        return items.filter(row=>{
+          const parts=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(row.date);
+          if(!parts)return false;
+          const date=Date.UTC(+parts[1],+parts[2]-1,+parts[3]);
+          return date>=Math.floor(now/86400000)*86400000-30*86400000&&date<=now;
+        });
+      }catch{
+        active.delete(source);
+        warnings.push(sources[source]+(cursor.page>1?" 仅取得部分结果":" 暂时不可用"));
+        return [];
+      }
+    }));
+    for(let i=0;i<Math.max(...grouped.map(list=>list.length));i++)for(const list of grouped){
+      const row=list[i];
+      if(!row||seen.has(row.url))continue;
+      seen.add(row.url);
+      const item={source:sources[row.source],author:row.author,title:row.kind+" · "+row.title,date:row.date,url:row.url,text:row.excerpt||"仅有标题"};
+      remaining-=countTokens(item.title+"\n"+item.text,{disallowedSpecial:new Set()});
+      rows.push(item);
+    }
   }
+  if(active.size)warnings.push("公开资料已达到上下文容量，未继续翻页。");
   if(!rows.length)warnings.push("本次未取得可核对日期的近期资料。");
   return {rows,warnings};
 }
@@ -80,9 +102,12 @@ export async function related(note,docs,engine){
     for(let i=0;i<50&&engine.status().phase==="indexing";i++)await new Promise(r=>setTimeout(r,100));
     if(engine.status().phase==="ready")hits=await engine.citations(query,eligible);
   }
-  if(!hits.length){
+  {
+    // 语义索引可能只返回最靠前的候选，逐篇补查未命中记录，按原文去重。
+    const ranked=new Set(hits.filter(h=>h.score>0).map(h=>h.name));
     const rank=citationRanker(query);
     for(const n of eligible){
+      if(ranked.has(n.name))continue;
       const it=rank(n);
       let result=it.next();
       while(!result.done)result=it.next();
@@ -91,18 +116,18 @@ export async function related(note,docs,engine){
     sortCitations(hits);
   }
   const candidates=hits.filter(h=>h.score>0&&h.quote&&byName.get(h.name)?.version===h.version&&
-    byName.get(h.name).body.includes(h.quote)).slice(0,30);
+    byName.get(h.name).body.includes(h.quote));
   const contrast=candidates.find(h=>h.kind==="反例或限制");
   const bridge=candidates.find(h=>h.why==="相同机制");
   const used=new Set(),rows=[];
   for(const h of [candidates[0],contrast,bridge,...candidates]){
-    if(!h||used.has(h.name)||rows.length>=6)continue;
+    if(!h||used.has(h.name))continue;
     const n=byName.get(h.name);
     const at=n.body.indexOf(h.quote),end=n.body.indexOf("\n",at+h.quote.length);
     const paragraph=n.body.slice(n.body.lastIndexOf("\n",at-1)+1,end<0?undefined:end).trim();
     const text=clean(paragraph)===paragraph?paragraph:h.quote;
-    if(!text||used.has(text)||!n.body.includes(text)||(n.source&&used.has(n.source)))continue;
-    used.add(n.name);used.add(text);if(n.source)used.add(n.source);
+    if(!text||used.has(text)||!n.body.includes(text))continue;
+    used.add(n.name);used.add(text);
     rows.push({...recordInfo(n),name:n.name,version:n.version,title:n.title,text});
   }
   return rows;
@@ -111,14 +136,18 @@ export async function related(note,docs,engine){
 // 两端按同一个总窗口计入研究要求、完整正文、编号和参考资料。保留回答和消息封装空间。
 // 分词器按需加载。兼容服务可能使用不同词表，所以这里是本地估算，不向其他服务询价或发送原文。
 export const normalContext=512*1024,largeContext=1_050_000,answerReserve=16*1024;
-export async function material(note,local,web,recipient,budget=normalContext){
+export async function material(note,local,web,recipient,budget=normalContext,topic=null){
   const limit=budget===largeContext?largeContext:normalContext;
   const {countTokens}=await import("gpt-tokenizer/encoding/o200k_base");
   const count=text=>countTokens(text,{disallowedSpecial:new Set()});
   const refs=[{...recordInfo(note),title:note.title||"新记录",text:clean(note.body),name:note.name,version:note.version}];
-  const input=[{title:"深度研究要求",text:recipient+"\n"+rules},{title:"[1] 新记录",text:refs[0].text}];
+  const instructions=topic?rules.replace("[1] 是刚保存的记录。围绕其具体问题，","[1] 是项目资料，项目名和问题只限定研究范围。结合全部本库证据与近 30 天的公开资料，")
+    .replace("核心发现","本期新增与研究结论").replace("与已有记录的关联","新进展如何支持、补充或挑战本库观点")+
+    "\n标为本期首次检索的资料只代表本轮新检出，并非首次发表。不要把上期已检出的材料当作新增。给出与本项目相关的新启发，同时标注本库和外部证据编号。":rules;
+  const input=[{title:"深度研究要求",text:recipient+"\n"+instructions},
+    {title:topic?"[1] 项目资料":"[1] 新记录",text:topic?JSON.stringify({...topic,record:refs[0].text}):refs[0].text}];
   // 单独计算各项，避免每加一份引用就重算整个长文。额外预留角色、分隔符等开销。
-  let tokens=count(rules)+count(JSON.stringify(input[1]))+128;
+  let tokens=count(instructions)+count(JSON.stringify(input[1]))+128;
   if(tokens+answerReserve>limit)throw Error("context");
   for(let i=0;i<Math.max(local.length,web.length);i++){
     for(const row of [local[i],web[i]]){
@@ -174,7 +203,7 @@ export function createRunner(host,db=localStorage){
       const {note,docs}=await verify(job);
       const local=await related(note,host.scope?.(note,docs)??docs,await host.engine(docs));
       await verify(job,local);
-      const {rows,warnings}=job.query?await recent(job.query,host.fetch):{rows:[],warnings:[]};
+      const {rows,warnings}=job.query?await recent(job.query,async(...args)=>{check(job);return host.fetch(...args);},Date.now(),job.budget):{rows:[],warnings:[]};
       const {input,refs,tokens,omitted}=await material(note,local,rows,job.recipient,job.budget);
       if(omitted)warnings.push("上下文不足，已略过 "+omitted+" 条参考资料。新记录正文已完整发送。");
       const {model}=await verify(job,local);

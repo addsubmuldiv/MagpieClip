@@ -29,6 +29,14 @@ function difference(text,other){
 
 export function mountSync({$,storage,command,notify,el,page,openStorage,load,requestRefresh,notes}){
   const button=$("sync"),details=$("report"),banner=$("connection");
+  const account=$("nasAccount");
+  function accountEntry(state){
+    const local=!state.mode||state.mode==="local";
+    const login=local&&!state.hasNasConnection;
+    account.dataset.page=login?"nas-login":"storage";
+    account.querySelector("span").textContent=login?"登录 NAS 账号":local?"恢复 NAS 同步":
+      state.nas==="login"?"重新连接 NAS":state.service?"我的 NAS 账号":"存储与同步";
+  }
   const report=page(details,"存储与同步"),rows=el("div");
   report.content.append(rows);
   const action=(label,fn,style="")=>{
@@ -59,6 +67,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
   // 一次完整读取、一次完整同步和密码是否在内存里是三个不同状态。
   function render(){
     const {state,count,failed,progress}=service.view;
+    accountEntry(state);
     const result=state.report?.Ok;
     const pending=result?result.conflicts.length+result.skipped.length:0;
     let status="",message="",tone="",cta="重新读取",handle=refresh;
@@ -109,6 +118,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
   function reset(){
     report.close();
     service.reset();
+    accountEntry({});
     button.hidden=details.hidden=banner.hidden=true;
     compare.close();
   }
@@ -140,7 +150,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
       },"link"));
     }
     for(const file of result?.research_conflicts||[]){
-      params.push(action(file==="schema.md"?"比较课题规则 ›":"比较研究动态、假设和实验 ›",()=>{
+      params.push(action(file==="schema.md"?"比较项目规则 ›":"比较研究动态、假设和实验 ›",()=>{
         compareResearch(target,file).catch(e=>notify(String(e)));
       },"link"));
     }
@@ -160,7 +170,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
       items.push(panel);
       choice.add(new Option("保留"+label+"版本",key));
     }
-    command(file==="schema.md"?"课题规则冲突":"研究动态、假设和实验冲突",
+    command(file==="schema.md"?"项目规则冲突":"研究动态、假设和实验冲突",
       "选择后将用这份完整文件替换另一份，原有版本会备份到本地 .magpieclip-sync 文件夹。",
       [...items,choice],"保留所选版本并同步",async()=>{
         if(!choice.value)throw Error("请选择要保留的版本。");
@@ -171,7 +181,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
   }
   button.onclick=()=>{
     const target=context();
-    command("双向同步","同步本地和 NAS 的摘录、图片和录音"+(service.view.state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
+    command("双向同步","同步本地和 NAS 的摘录、图片和录音"+(service.view.state.sharedResearch?"，并合并项目规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
       if(!current(target)||service.view.progress)throw Error("状态已变化，请重新查看。");
       void sync(target);
     });

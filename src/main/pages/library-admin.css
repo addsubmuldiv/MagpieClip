@@ -71,6 +71,9 @@
   gap: 8px;
 }
 .library-admin .la-panel :is(input,select,textarea) { background: var(--card); }
+.library-admin .la-registration { gap: 4px; }
+.library-admin .la-registration .la-row { flex-wrap: wrap; }
+.library-admin .la-registration strong { flex-basis: 145px; }
 .library-admin textarea {
   height: 64px;
   color: var(--text);

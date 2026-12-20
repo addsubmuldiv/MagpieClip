@@ -46,7 +46,7 @@ const msg=e=>String(e).replace(/^Error: /,"");
 const topicFile=t=>"topics/"+t.id+".md";
 const byDate=(a,b)=>(+b.date||0)-(+a.date||0);
 const dateLabel=n=>Number.isFinite(+n.date)?n.date.toLocaleDateString("zh-CN"):"时间未知";
-export function mountResearch({semantic,storage,notify,openNote,markdown,reload,onHypothesis}){
+export function mountResearch({schedule,semantic,storage,notify,openNote,markdown,reload,onHypothesis}){
   const button=$("research"),list=$("researchTopics"),workspace=el("div",null,"researchWorkspace");
   workspace.hidden=true;workspace.setAttribute("role","main");
   document.body.append(workspace);
@@ -92,11 +92,12 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const entry={
       content,pane,link,
       get open(){return currentPage===entry;},
-      show(){
+      show(preserve=false){
         close();
         currentPage=entry;
         document.body.classList.add("research-open");
-        pane.hidden=false;pane.scrollTop=0;
+        pane.hidden=false;
+        if(!preserve)pane.scrollTop=0;
         link.setAttribute("aria-current","page");
         link.classList.add("active");
       },
@@ -110,7 +111,9 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       currentPage.pane.hidden=true;
       currentPage.link.removeAttribute("aria-current");
       currentPage.link.classList.remove("active");
+      const closed=currentPage;
       currentPage=null;
+      closed.onHide?.();
     }
     hub=null;
     workspace.hidden=true;workspace.replaceChildren();
@@ -165,7 +168,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       list.append(row);
     }
     const firstError=[...roots.values()].find(r=>r.error&&(!r.shared||preferred()?.error));
-    const all=action(firstError?(offline&&firstError.key==="nas"?"联网后更新课题":"课题读取异常 · 查看"):items.length?"查看全部课题 →":"管理课题 →",()=>center(firstError||hub?.root),"topicAll");
+    const all=action(firstError?(offline&&firstError.key==="nas"?"联网后更新项目":"项目读取异常 · 查看"):items.length?"查看全部项目 →":"管理项目 →",()=>center(firstError||hub?.root),"topicAll");
     list.append(all);
     $("today").classList.toggle("active",hub?.page==="today");
     button.classList.toggle("active",!!hub&&hub.page!=="today"&&!list.querySelector(".active"));
@@ -218,8 +221,8 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       if(first.busy||first.error)return center(first);
       return editTopic(first);
     }
-    const {d,content}=box("选择课题保存位置");
-    content.append(el("p",first.shared?"两个位置的研究记录有冲突，请选择保存位置。":"每个位置独立管理课题，自动归类只匹配该位置的摘录。"));
+    const {d,content}=box("选择项目保存位置");
+    content.append(el("p",first.shared?"两个位置的研究记录有冲突，请选择保存位置。":"每个位置独立管理项目，自动归类只匹配该位置的摘录。"));
     for(const r of roots.values())content.append(action(label(r.key),()=>{
       d.close();
       if(r.busy||r.error)center(r);
@@ -227,10 +230,10 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     }));
   }
   function editTopic(r,topic,suggestion){
-    const {d,content}=box(topic?"编辑课题":"新建课题");
+    const {d,content}=box(topic?"编辑项目":"新建项目");
     const fields={},advanced=el("details"),initial=topic||suggestion;
     advanced.append(el("summary","高级匹配规则"));
-    for(const [name,title,hint] of [["title","课题名称","例如 多智能体协作研究"],["question","你想研究什么？","描述你关心的问题和想验证的猜想"],["terms","匹配词","用逗号分隔，命中任一词即可"],["exclude","排除词","命中后不自动归入"]]){
+    for(const [name,title,hint] of [["title","项目名称","例如 多智能体协作研究"],["question","你想研究什么？","描述你关心的问题和想验证的猜想"],["terms","匹配词","用逗号分隔，命中任一词即可"],["exclude","排除词","命中后不自动归入"]]){
       const l=el("label",title),field=el(name==="question"?"textarea":"input");
       field.value=Array.isArray(initial?.[name])?initial[name].join("，"):initial?.[name]||"";
       field.placeholder=hint;field.maxLength=name==="title"?80:600;
@@ -241,7 +244,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     content.append(topicAdvisor(fields,suggestion?.notes||[]),advanced);
     const history=!topic&&checkbox(content,"从已有收藏中寻找相关资料",true);
     const auto=checkbox(content,"自动匹配今后新增的摘录",topic?.auto!==false);
-    const cross=checkbox(content,"寻找与其他课题的联系",topic?.cross!==false);
+    const cross=checkbox(content,"寻找与其他项目的联系",topic?.cross!==false);
     const status=el("p","","danger"),bar=el("footer");
     async function apply(remove){
       bar.inert=true;
@@ -256,29 +259,29 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       finally{bar.inert=false;}
     }
     if(topic){
-      const del=action("删除课题",()=>{
+      const del=action("删除项目",()=>{
         if(del.dataset.ready)return apply(true);
-        del.dataset.ready="1";del.textContent="确认删除课题";
-        status.textContent="只移除课题和归类规则，保留原笔记。";
+        del.dataset.ready="1";del.textContent="确认删除项目";
+        status.textContent="只移除项目和归类规则，保留原笔记。";
       },"danger");bar.append(del);
     }
-    bar.append(action(topic?"保存更改":"创建课题",()=>apply(false),"primary"));
+    bar.append(action(topic?"保存更改":"创建项目",()=>apply(false),"primary"));
     content.append(el("small",label(r.key)+" · 根据标题、标签、正文和摘要在此位置归类，手动指定优先。"),status,bar);
     fields.title.focus();
   }
   function merge(r){
-    const {d,content}=box("合并课题");
-    content.append(el("p","合并后保留资料、标签和手动归类，旧课题页将归档，原文件不移动。"));
+    const {d,content}=box("合并项目");
+    content.append(el("p","合并后保留资料、标签和手动归类，旧项目页将归档，原文件不移动。"));
     const choices=r.data.rules.topics.map(t=>({t,check:checkbox(content,t.title,false)}));
-    const title=el("input"),name=el("label","合并后的课题名称");
+    const title=el("input"),name=el("label","合并后的项目名称");
     title.maxLength=80;name.append(title);content.append(name);
     const question=el("textarea"),goal=el("label","研究问题");
     question.maxLength=600;goal.append(question);content.append(goal);
     const error=el("p","","danger"),bar=el("footer");
     const ok=action("确认合并",async()=>{
       const ids=choices.filter(c=>c.check.checked).map(c=>c.t.id);
-      if(ids.length<2)return error.textContent="请至少选择两个课题。";
-      if(!title.value.trim())return error.textContent="请填写合并后的课题名称。";
+      if(ids.length<2)return error.textContent="请至少选择两个项目。";
+      if(!title.value.trim())return error.textContent="请填写合并后的项目名称。";
       bar.inert=true;
       try{
         await save(r,next=>mergeTopics(next,ids,{title:title.value.trim(),question:question.value.trim()},r.data.docs));
@@ -289,8 +292,8 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     bar.append(action("取消",()=>d.close()),ok);content.append(error,bar);
   }
   function assign(r,n){
-    const {d,content}=box("指定课题");
-    content.append(el("h3",n.title),el("small","可选择多个课题。手动指定后不再自动变更，可随时恢复自动归类。"));
+    const {d,content}=box("指定项目");
+    content.append(el("h3",n.title),el("small","可选择多个项目。手动指定后不再自动变更，可随时恢复自动归类。"));
     const chosen=new Set(n.topicIds);
     for(const t of r.data.rules.topics){
       const l=el("label"),input=el("input");input.type="checkbox";input.checked=chosen.has(t.id);
@@ -301,7 +304,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     async function apply(auto){
       bar.inert=true;
       try{
-        await save(r,next=>assignTopics(next,n.id,auto?null:chosen));
+        await save(r,next=>assignTopics(next,n.id,auto?null:chosen,!!n.magpieProjects));
         d.close();
       }catch(e){error.textContent=msg(e);}
       finally{bar.inert=false;}
@@ -332,7 +335,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const restore=state=>{
       const root=live();
       if(!root||root.busy||root.error)return notify("资料暂不可用，请刷新后再试。");
-      if(t&&!root.data.rules.topics.some(x=>x.id===t.id))return notify("原课题已移出，请重新选择。");
+      if(t&&!root.data.rules.topics.some(x=>x.id===t.id))return notify("原项目已移出，请重新选择。");
       center(root,page,tab,false,state);
     };
     hub.refreshQuestion=reports(hub.content,r,t,visit,write,semantic,{live,restore,initial:hub.question,identity});
@@ -356,7 +359,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       content.append(head);progress.today(content,[...roots.values()]);
       workspace.scrollTop=scroll;return;
     }
-    head.append(page==="home"||!r.data?el("h1","研究课题"):action("← 全部课题 · "+label(r.key),()=>center(r),"link"),
+    head.append(page==="home"||!r.data?el("h1","项目"):action("← 全部项目 · "+label(r.key),()=>center(r),"link"),
       action("返回摘录",close,"link"));
     content.append(head);
     if(page==="home"||!r.data)home(r);
@@ -411,8 +414,9 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       const tools=el("div",null,"researchBar");
       if(tab==="概览"&&rows.some(n=>evidence(n)))tools.append(topicOverview(t,rows,visit,
         (item,sources)=>recordClaim(r,sources[0].note,item,sources)));
+      if(schedule)tools.append(action("定时研究",()=>schedule(t.id),"link"));
       tools.append(action("查找已有工作",()=>openStudy({query:t.question||t.title,topics:[t.title],root:r}),"link"),
-        action("编辑课题",()=>editTopic(r,t),"link"));
+        action("编辑项目",()=>editTopic(r,t),"link"));
       title.append(tools);
     }
     content.append(title);
@@ -444,7 +448,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
           const results=resultScopes([n,...links.map(link=>link.note)]).get(r.key);
           if(!results?.length)return notify("原文已变化，请重新选择。");
           center(r,"ask","概览",false,{
-            question:question.slice(0,380)+" 请逐项核对各课题的条件、反例和替代解释，给出可推翻判断的对照实验。",
+            question:question.slice(0,380)+" 请逐项核对各项目的条件、反例和替代解释，给出可推翻判断的对照实验。",
             selection:{mode:"results",results,checked:true},planSources:citations
           });
         }
@@ -457,7 +461,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       return;
     }
     if(!rows.length){
-      content.append(el("p","还没有相关资料。可在摘录中点「指定课题」，或编辑课题调整匹配条件。"));
+      content.append(el("p","还没有相关资料。可在摘录中点「指定项目」，或编辑项目调整匹配条件。"));
       return;
     }
     if(tab==="研究线索"){
@@ -482,7 +486,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       }else{
         const card=el("div",null,"topicCard"),head=el("div",null,"researchBar");
         head.append(action(n.title,()=>visit(n),"topicName"),el("small",date));
-        if(editable)head.append(action("指定课题",()=>assign(r,n),"link"));
+        if(editable)head.append(action("指定项目",()=>assign(r,n),"link"));
         card.append(head);
         for(const pic of [n,...n.attachments.filter(a=>a.topicIds.includes(t.id))]){
           if(!pic.images.length)continue;
@@ -508,15 +512,15 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     if(!r.data)return;
     const {rules,docs}=r.data,editable=!r.busy&&!r.error;
     const tools=el("div",null,"researchBar");
-    if(editable)tools.append(action("＋ 新建课题",()=>editTopic(r),"primary"));
+    if(editable)tools.append(action("＋ 新建项目",()=>editTopic(r),"primary"));
     if(editable)tools.append(action("问知识库",()=>center(r,"ask")));
-    if(editable&&rules.topics.length>1)tools.append(action("合并课题",()=>merge(r)));
+    if(editable&&rules.topics.length>1)tools.append(action("合并项目",()=>merge(r)));
     tools.append(action("Wiki 索引",()=>center(r,"index.md")),action("更新日志",()=>center(r,"log.md")));
     if(editable)tools.append(action("检查并重建",()=>reload(true)));
     const auto=unassigned(docs,rules);
     if(editable&&rules.topics.length&&auto.length)tools.append(aiClassify(auto,rules.topics,
       (items,reviewed)=>save(r,next=>applyClassification(next,items,reviewed))));
-    content.append(tools,el("small",(r.shared?"":"每个位置单独管理课题。")+"归类只关联资料，不移动文件。"));
+    content.append(tools,el("small",(r.shared?"":"每个位置单独管理项目。")+"归类只关联资料，不移动文件。"));
     if(!rules.topics.length)content.append(el("p","写下想持续研究的问题，系统会从现有摘录中寻找相关资料。"));
     for(const {t,id,rows} of entries(r)){
       const card=el("div",null,"topicCard"),head=el("div",null,"researchBar");
@@ -553,7 +557,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     for(const n of pending){
       const line=el("div",null,"researchBar");
       line.append(action(n.title,()=>visit(n),"ellipsis"));
-      if(editable&&rules.topics.length)line.append(action("指定课题",()=>assign(r,n),"link"));
+      if(editable&&rules.topics.length)line.append(action("指定项目",()=>assign(r,n),"link"));
       content.append(line);
     }
     content.append(el("small","删除笔记后仍会保留首次保存的原始资料。"));
@@ -562,7 +566,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const {content}=box("原始资料");
     try{
       const raw=await r.data.io.read("originals/"+n.id+".md");
-      if(!raw)throw Error("尚无快照，请在研究课题中检查并重建。");
+      if(!raw)throw Error("尚无快照，请在项目中检查并重建。");
       const first=parse({raw,name:n.name});
       content.append(el("small","首次归档 · "+n.id));
       if(first.magpieOriginal)content.append(el("h3","AI 整理前正文"),el("pre",first.magpieOriginal));
@@ -603,7 +607,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     feedback.replaceChildren();
     if(!n){
       if(r?.busy)feedback.append(el("small","正在整理研究线索…"));
-      if(r?.error)feedback.append(action("课题暂不可用 · 查看原因",()=>center(r),"link"));
+      if(r?.error)feedback.append(action("项目暂不可用 · 查看原因",()=>center(r),"link"));
       return;
     }
     const {rules}=r.data;
@@ -614,7 +618,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
         (n.directIds.includes(t.id)?"手动指定":"来自关联文档");
       bar.append(chip);
     }
-    if(!r.error&&!r.busy)bar.append(action(rules.topics.length?"指定课题":"新建课题",()=>rules.topics.length?assign(r,n):editTopic(r),"link"));
+    if(!r.error&&!r.busy)bar.append(action(rules.topics.length?"指定项目":"新建项目",()=>rules.topics.length?assign(r,n):editTopic(r),"link"));
     bar.append(action("原始资料",()=>original(r,n),"link"));
     feedback.append(bar);
     renderClues(feedback,r,n,expanded??(!!n.magpieId&&n.magpieId===focus));
@@ -634,12 +638,12 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const relations=combineRelations(local?.links,fallback);
     const editable=!r.error&&!r.busy;
     const apply=edit=>save(r,edit).catch(e=>notify(msg(e)));
-    const more=el("details"),lead=el("summary","研究线索 · "+relations.length+" 条参考"+(relations.some(s=>s.cross)?" · 含跨课题启发":""));
+    const more=el("details"),lead=el("summary","研究线索 · "+relations.length+" 条参考"+(relations.some(s=>s.cross)?" · 含跨项目启发":""));
     const parent=n.sourceId&&r.data.docs.find(doc=>doc.id===n.sourceId);
     const siblings=n.attachments;
     if(siblings.length)lead.textContent+=" · "+siblings.reduce((sum,p)=>sum+p.images.length,0)+" 张关联图";
     if(parent)lead.textContent+=" · 已关联文档";
-    if(hints.length)lead.textContent+=" · 有待确认课题";
+    if(hints.length)lead.textContent+=" · 有待确认项目";
     more.append(lead);
     if(parent)more.append(action("关联文档 · "+parent.title,()=>visit(parent),"link"));
     for(const pic of siblings)more.append(action("查看配图 · "+pic.title,()=>visit(pic),"link"));
@@ -653,14 +657,14 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
         action("不相关",()=>apply(next=>((next.rejected??={})[n.id]??=[]).push(t.id)),"link"));
       more.append(line);
     }
-    if(editable&&n.rejected.length)more.append(action("恢复忽略的课题建议",()=>apply(next=>delete next.rejected[n.id]),"link"));
+    if(editable&&n.rejected.length)more.append(action("恢复忽略的项目建议",()=>apply(next=>delete next.rejected[n.id]),"link"));
     if(!relations.length&&!parent&&!siblings.length&&!hints.length){
       more.append(el("p","还没有找到独立的参考资料。"));
-      if(editable&&rules.topics.length)more.append(action("检查课题归属",()=>assign(r,n),"link"));
+      if(editable&&rules.topics.length)more.append(action("检查项目归属",()=>assign(r,n),"link"));
     }
     for(const row of relations){
       const card=el("div",null,"topicCard");
-      card.append(el("small",(row.cross?"跨课题启发":"相关资料")+(row.kind?" · "+row.kind:"")+" · "+label(rootOf(row.note.name))+" · "+dateLabel(row.note)+" · 版本 "+row.note.version.slice(0,8)),action(row.note.title,()=>visit(row.note,row.quote),"topicName"),
+      card.append(el("small",(row.cross?"跨项目启发":"相关资料")+(row.kind?" · "+row.kind:"")+" · "+label(rootOf(row.note.name))+" · "+dateLabel(row.note)+" · 版本 "+row.note.version.slice(0,8)),action(row.note.title,()=>visit(row.note,row.quote),"topicName"),
         el("p",row.reason));
       if(row.sourceQuote)card.append(el("small","本篇原文"),el("blockquote",row.sourceQuote),el("small","对照原文"));
       if(row.quote)card.append(el("blockquote",row.quote));

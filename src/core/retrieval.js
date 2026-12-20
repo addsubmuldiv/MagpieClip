@@ -24,7 +24,7 @@ export function historyFor(question,refs,turns){
   return history;
 }
 
-const overview=/^(?:请|帮我)?(?:总结|概括|梳理|提炼|汇总)(?:一下)?(?:全部|所有|这些|选中|当前|本次|本课题|我的|知识库|里|的|资料|摘录|记录|内容|要点|重点|文档|文章|[。？！\s])*$/;
+const overview=/^(?:请|帮我)?(?:总结|概括|梳理|提炼|汇总)(?:一下)?(?:全部|所有|这些|选中|当前|本次|本课题|本项目|我的|知识库|里|的|资料|摘录|记录|内容|要点|重点|文档|文章|[。？！\s])*$/;
 const key=({note,quote})=>JSON.stringify([note.id,note.version,quote]);
 export const sameEvidence=(a,b)=>a.note.id===b.note.id&&a.note.version===b.note.version&&a.quote===b.quote;
 

@@ -33,6 +33,8 @@ pub struct Capture {
         skip_serializing_if = "String::is_empty"
     )]
     pub original: String,
+    #[serde(default, rename = "magpieProjects", skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<String>>,
     pub count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio: Vec<String>,
@@ -543,7 +545,6 @@ impl Store {
     ) -> Result<String> {
         if !valid_id(id)
             || !self.recorded(id)?
-            || crate::nas::identity(raw).as_deref() != Some(id)
             || raw.len() > 4 * 1024 * 1024
         {
             return Err("无效记录".into());
@@ -554,7 +555,22 @@ impl Store {
         if format!("{:x}", Sha256::digest(&old)) != version {
             return Err("记录已变化".into());
         }
-        let before = crate::nas::attachments(std::str::from_utf8(&old)?)?;
+        let old = std::str::from_utf8(&old)?;
+        if crate::nas::identity(raw).as_deref() != Some(id) {
+            // 旧摘录只接受同一路径和创建时间的修改。正常记录不能移除或替换编号。
+            let remote: String = self.db.query_row(
+                "SELECT path FROM replicas WHERE id=?1 AND base IS NOT NULL",
+                [id],
+                |r| r.get(0),
+            )?;
+            if crate::nas::identity(old).is_some()
+                || crate::nas::document_id(&remote, old).as_deref() != Some(id)
+                || crate::nas::document_id(&remote, raw).as_deref() != Some(id)
+            {
+                return Err("无效记录".into());
+            }
+        }
+        let before = crate::nas::attachments(old)?;
         let after = crate::nas::attachments(raw)?;
         if let Some(expected) = images {
             if !before
@@ -657,6 +673,7 @@ mod tests {
             tags: String::new(),
             summary: String::new(),
             original: String::new(),
+            projects: None,
             source: String::new(),
             note: String::new(),
             count: 2,
@@ -671,7 +688,7 @@ mod tests {
     #[test]
     fn organization_fields_survive_recovery_and_old_receipts_still_load() -> Result<()> {
         let legacy = serde_json::to_value(sample())?;
-        for field in ["tags", "summary", "magpieOriginal"] {
+        for field in ["tags", "summary", "magpieOriginal", "magpieProjects"] {
             assert!(legacy.get(field).is_none());
         }
         let capture = Capture {
@@ -679,6 +696,7 @@ mod tests {
             tags: "轮渡，时刻表".into(),
             summary: "图片说明（AI）：轮渡时刻表".into(),
             original: "嗯，九点出发".into(),
+            projects: Some(vec!["project1".into()]),
             ..serde_json::from_value::<Capture>(legacy)?
         };
         let temp = tempfile::tempdir()?;
@@ -688,6 +706,7 @@ mod tests {
         assert_eq!(saved.tags, capture.tags);
         assert_eq!(saved.summary, capture.summary);
         assert_eq!(saved.original, capture.original);
+        assert_eq!(saved.projects, capture.projects);
         Ok(())
     }
 

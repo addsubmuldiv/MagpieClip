@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { Camera, Mic, ScanText, ImagePlus, Link2, LockKeyhole } from "lucide-react";
 import { Recordings, stopPlayback } from "./Recordings";
 import { RichBody, type BodyHandle } from "./RichBody";
+import { ProjectPicker } from "./ProjectPicker";
 import { Library } from "./Library";
 import { invoke } from "@tauri-apps/api/core";
 import { quickKey, storeDraft, readDraft, readPhotos, writePhotos, type QuickDraft } from "./LocalDraft";
@@ -18,7 +19,7 @@ import "./richMobile.css";
 
 function metadata(saved?: QuickDraft) {
   return { title: saved?.title ?? "", tags: saved?.tags ?? "", summary: saved?.summary ?? "",
-    magpieOriginal: saved?.magpieOriginal ?? "" };
+    magpieProjects: saved?.magpieProjects, projectTitle: saved?.projectTitle, magpieOriginal: saved?.magpieOriginal ?? "" };
 }
 
 function App() {
@@ -272,7 +273,8 @@ function App() {
       if (document.hidden) return;
       quickEntry()
         .then((open) => {
-          if (open === 2) void voice();
+          if (open === 3) window.dispatchEvent(new Event("magpie-projects"));
+          else if (open === 2) void voice();
           else if (open) begin();
         })
         .catch(() => {});
@@ -284,11 +286,14 @@ function App() {
     const stopIndexingUpdates = onIndexed((note, previous) => {
       setRecords(rows => rows.map(row => row.id === note.id && row.version === previous ? note : row));
     });
+    const refreshRecords=()=>void reload();
+    window.addEventListener("magpie-records-changed",refreshRecords);
     window.addEventListener("magpie-quick", resume);
     return () => {
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("focus", resume);
       stopIndexingUpdates();
+      window.removeEventListener("magpie-records-changed",refreshRecords);
       window.removeEventListener("magpie-quick", resume);
     };
   }, [reload, begin, voice]);
@@ -439,6 +444,8 @@ function App() {
               {saving ? "保存中" : "保存"}
             </button>
           </header>
+          <ProjectPicker disabled={locked} ids={meta.magpieProjects} title={meta.projectTitle}
+            choose={(magpieProjects,projectTitle)=>setMeta(old=>({...old,magpieProjects,projectTitle}))}/>
           {(meta.title || meta.tags || meta.summary || meta.magpieOriginal) && (
             <details className="ai-applied">
               <summary>{meta.title || "整理结果"} · 编辑</summary>
@@ -506,7 +513,7 @@ function App() {
             </button>
             <OrganizeButton fields={{ ...meta, body }} photos={files} audio={!!audio.length} disabled={locked}
               apply={next => {
-                setMeta({ title: next.title, tags: next.tags, summary: next.summary, magpieOriginal: next.magpieOriginal || "" });
+                setMeta({ ...meta, title: next.title, tags: next.tags, summary: next.summary, magpieOriginal: next.magpieOriginal || "" });
                 setBody(next.body);
                 void feedback("selection");
               }} />
@@ -541,6 +548,15 @@ function App() {
           issue={issue}
           failures={failures}
           hasDraft={resumeDraft}
+          projectRemoved={id=>{
+            if(meta.magpieProjects?.includes(id)){
+              const next={...meta,magpieProjects:[],projectTitle:undefined};
+              setMeta(next);
+              const saved=readDraft<QuickDraft>(quickKey);
+              if(saved?.id===draft.current.id)storeDraft(quickKey,{...saved,...next});
+            }
+            void reload();
+          }}
           hydrating={hydrating}
           notice={notice}
           expanded={expanded}

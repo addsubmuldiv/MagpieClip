@@ -53,6 +53,7 @@ pub async fn search_work(
     source: String,
     query: String,
     recent: Option<bool>,
+    page: Option<u32>,
 ) -> Result<Value, String> {
     if window.label() != "library"
         || request.len() != 32
@@ -60,7 +61,7 @@ pub async fn search_work(
     {
         return Err("请从知识库发起检索。".into());
     }
-    let endpoint = if recent == Some(true) { recent_url(&source, &query)? } else { query_url(&source, &query)? };
+    let endpoint = if recent == Some(true) { recent_url(&source, &query, page.unwrap_or(0))? } else { query_url(&source, &query)? };
     let (handle, reg) = AbortHandle::new_pair();
     {
         let mut active = PENDING.lock().unwrap();

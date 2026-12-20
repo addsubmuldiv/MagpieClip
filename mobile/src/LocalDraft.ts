@@ -27,6 +27,8 @@ export type QuickDraft = {
   tags?: string;
   summary?: string;
   magpieOriginal?: string;
+  magpieProjects?: string[];
+  projectTitle?: string;
   audio?: string[];
   count: number;
 };

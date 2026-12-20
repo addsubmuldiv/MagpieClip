@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{borrow::Cow, collections::BTreeSet, path::Path};
 
 const DIR: &str = "attachments";
-use crate::quick_clip::media::{self, reference, PHOTO, RECORDING};
+use crate::quick_clip::media::{self, reference, PHOTO};
 pub(super) fn links(raw: &str) -> BTreeSet<&str> {
     raw.lines()
         .rev()
@@ -12,40 +12,8 @@ pub(super) fn links(raw: &str) -> BTreeSet<&str> {
         .map_while(reference)
         .collect()
 }
-fn link(note: &str, path: &str) -> String {
-    let prefix = if media::is_audio(path) {
-        RECORDING
-    } else {
-        PHOTO
-    };
-    format!("{prefix}{}{path})", "../".repeat(note.matches('/').count()))
-}
-pub(super) fn rebase(raw: &str, note: &str) -> String {
-    if !raw.contains(PHOTO) && !raw.contains(RECORDING) {
-        return raw.to_owned();
-    }
-    let mut offset = raw.len();
-    let mut seen = false;
-    for line in raw.split_inclusive('\n').rev() {
-        if reference(line.trim_end_matches(['\r', '\n'])).is_some() {
-            seen = true;
-        } else if seen || !line.trim().is_empty() {
-            break;
-        }
-        offset -= line.len();
-    }
-    let mut next = raw[..offset].to_owned();
-    for line in raw[offset..].split_inclusive('\n') {
-        let text = line.trim_end_matches(['\r', '\n']);
-        if let Some(path) = reference(text) {
-            next.push_str(&link(note, path));
-            next.push_str(&line[text.len()..]);
-        } else {
-            next.push_str(line)
-        }
-    }
-    next
-}
+use media::link;
+pub(super) use media::rebase;
 fn verify(path: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
     let digest = format!("{:x}", Sha256::digest(&data));
     if data.is_empty() || !local::valid_attachment(path) || !split(path).1.starts_with(&digest) {

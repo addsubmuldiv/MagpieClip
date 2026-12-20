@@ -35,7 +35,7 @@ export function results(source,raw,full=false){
   const rows=source==="paper"?raw?.message?.items:source==="web"?raw?.hits:raw?.items;
   if(!Array.isArray(rows))throw Error("暂时无法读取结果。");
   const out=[];
-  for(const entry of rows.slice(0,8)){
+  for(const entry of full?rows:rows.slice(0,8)){
     if(!entry||typeof entry!=="object")continue;
     let title,url,date,author,excerpt,kind,links=[];
     if(source==="paper"){

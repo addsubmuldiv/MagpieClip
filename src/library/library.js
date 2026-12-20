@@ -78,6 +78,7 @@ async function post(cmd,data={}){
     if(data.canApply){sync.failure(error);return;}
     loading=false;
     library.reset();
+    reports.resetLibrary();
     drafts.reset();
     clearAttachments();
     feed.context("",false);
@@ -91,6 +92,7 @@ function openSettings(page){
   return desktop.settings(page).catch(error=>notify(String(error)));
 }
 $("settings").onclick=()=>openSettings();
+$("nasAccount").onclick=()=>openSettings($("nasAccount").dataset.page||"nas-login");
 desktop.onStorageChanged(()=>{
   drafts.reset();
   clearAttachments();
@@ -733,10 +735,11 @@ function removeNotes(rows){
     summary.append(line);
   }
   const dual=sync.dual();
-  const mirror=rows.some(n=>n.replica)?"　另一处副本会保留，下次同步时可决定如何处理。":dual?"　只处理清单中的文件，不会直接删除其他位置的副本。":"";
+  const mirror=!purge&&rows.some(n=>n.replica||n.name.startsWith("nas:"))?"　版本一致的同步副本也会移入回收站。":dual?"　只处理清单中的文件。":"";
   const label=purge?"彻底删除":"移入回收站";
   const detail=purge?"无法撤销，已保存的历史版本不会一并清除。":"30 天内可从回收站恢复。";
-  command(label+" · "+rows.length+" 条","位置为"+where+"。"+detail+mirror,[summary],label,()=>manageNotes(purge?"purge":"trash",rows.map(item)));
+  const items=rows.flatMap(n=>!purge&&n.replica?[item(n),{...item(n),name:n.replica}]:[item(n)]);
+  command(label+" · "+rows.length+" 条","位置为"+where+"。"+detail+mirror,[summary],label,()=>manageNotes(purge?"purge":"trash",items));
 }
 function moveNotes(rows){
   const target=folderSelect(folders,folder);
@@ -965,7 +968,7 @@ function resumeEdit(entry){
   command("原文件已变化","可对照后继续编辑。保存时，草稿中的同名字段将替换当前文件。",[panes],"用草稿继续编辑",()=>write(n,"body",false,entry));
 }
 let stopReading=()=>{};
-const research=mountResearch({semantic,storage:desktop.research,notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
+const research=mountResearch({schedule:id=>reports.schedule(id),semantic,storage:desktop.research,notify,markdown,onHypothesis:(...args)=>feed.hypothesis(...args),reload:(repair=false)=>post("load",{repair}),openNote:name=>{
   const n=grouped.find(row=>row.name===name||row.replica===name);
   if(!n)return notify("原文已移动，请刷新后重试。");
   selected=n.name;reset();

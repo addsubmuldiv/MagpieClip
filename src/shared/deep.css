@@ -1,5 +1,5 @@
 .deep-panel,.deep-banner{--fg:var(--ink,var(--text,CanvasText));--sheet:var(--card,Canvas);--dim:var(--quiet,var(--sec,light-dark(#526374,#abbac9)));--edge:var(--line,#8883);font:15px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;color:var(--fg);overflow-wrap:anywhere}
-.deep-panel{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:#10263855;padding:16px;box-sizing:border-box;backdrop-filter:blur(5px)}
+.modal-mask.deep-panel{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:#10263855;padding:16px;box-sizing:border-box;backdrop-filter:blur(5px)}
 .deep-panel .modal{border-radius:20px;background:var(--sheet);width:min(620px,100%);max-height:85dvh;min-width:0;box-shadow:0 14px 50px #0002;display:flex;flex-direction:column;overflow:hidden;outline:none}
 .deep-panel .modal.sm{width:min(450px,100%)}
 .deep-panel .modal-body{padding:0 21px 20px;overflow:auto;overscroll-behavior:contain}
@@ -26,7 +26,7 @@
 .deep-empty{padding:40px 0 18px;text-align:center;color:var(--dim)}
 .deep-empty b{display:block;margin:8px}
 .deep-banner{position:fixed;top:calc(env(safe-area-inset-top) + 14px);left:50%;transform:translateX(-50%);z-index:9999;box-shadow:0 5px 25px #0002;white-space:nowrap;cursor:pointer}
-@media(max-width:560px){.deep-panel{padding:0;align-items:end}.deep-panel .modal{border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom);max-height:88dvh}}
+@media(max-width:560px){.modal-mask.deep-panel{padding:0;align-items:end}.deep-panel .modal{border-radius:22px 22px 0 0;padding-bottom:env(safe-area-inset-bottom);max-height:88dvh}}
 .deep-panel .deep-terms{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;font-size:14px;padding:5px 0 8px;white-space:nowrap}
 .deep-terms span{color:var(--fg);white-space:normal;overflow-wrap:anywhere}
 .deep-chips{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
@@ -35,3 +35,36 @@
 .deep-panel .deep-cite{display:inline;min-height:0;padding:2px 5px;border-radius:5px;background:var(--accent-soft);font-size:.9em;vertical-align:baseline;font-weight:600}
 .deep-panel .deep-ref{padding:10px 6px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .deep-panel .deep-ref:focus{outline:2px solid var(--accent);outline-offset:-1px;background:var(--accent-soft);border-radius:9px}
+.deep-panel .deep-nav{display:flex;justify-content:space-between;margin-bottom:8px}
+.deep-panel input[type=time]{background:var(--sheet);color:var(--fg);font:inherit;padding:5px;border:1px solid var(--edge);border-radius:8px}
+.deep-panel select{max-width:78%;text-overflow:ellipsis}
+.deep-panel .deep-item input[type=time]{width:auto;max-width:55%}
+.deep-panel .deep-card summary{font-size:13px;color:var(--accent);cursor:pointer;padding-top:6px}
+.deep-panel .deep-item .deep-chips{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:6px 0}
+.deep-panel .deep-item .deep-chips button{width:100%;white-space:nowrap;padding:4px 0;font-size:12px;min-height:34px}
+@media(max-width:360px){.deep-panel .deep-item .deep-chips{grid-template-columns:repeat(4,1fr)}}
+
+/* 知识库使用已有的双栏页面。只让右侧工作区滚动，报告不再嵌套滚动区域。 */
+.deep-page{font:inherit;--dim:var(--sec)}
+.deep-page button:not(:disabled):hover{background:var(--hov)}
+.deep-page button.deep-primary:hover{background:var(--action);filter:brightness(.95)}
+.deep-page .deep-nav{align-items:center;margin-bottom:12px}
+.deep-page .deep-nav h3{margin:0;font-size:16px}
+.deep-page .deep-card{background:var(--side);padding:14px 18px;border-radius:12px}
+.researchContent .deep-page label{display:flex;justify-content:flex-start;margin:18px 0 0}
+.researchContent .deep-page label>input[type=checkbox]{width:18px;height:18px;margin:0 0 0 auto}
+.researchContent .deep-page label>input[type=time]{margin:0 0 0 auto}
+.deep-page h3+.deep-card{margin-top:14px}
+.deep-page .deep-card label:first-child{margin-top:0}
+.researchContent .deep-page select{margin:0 0 0 auto;width:auto;max-width:70%;min-width:140px;background:var(--side);color:var(--text);border-radius:7px;padding:5px 10px}
+.deep-page .deep-empty{padding:clamp(48px,14vh,160px) 12px}
+.deep-page .deep-empty b{color:var(--fg);font-size:17px}
+.deep-page .deep-job{display:flex;align-items:center;gap:8px;margin:0;padding:6px 0;border:0;border-bottom:1px solid var(--edge)}
+.deep-page .deep-item>.deep-row{flex:1;min-width:0;padding:12px;grid-template-columns:minmax(0,1fr)}
+.deep-page .deep-item>.deep-row:disabled{cursor:default}
+.deep-page .deep-item>.deep-row~button{flex:none;color:var(--dim);font-size:13px}
+.deep-page .deep-row span{display:flex;align-items:center;gap:6px;font-size:15px}
+.deep-page .deep-row span svg{flex:none;color:var(--dim)}
+.deep-page .deep-text{font-size:16px;line-height:1.9;padding:22px 0}
+.deep-page footer{justify-content:flex-end;margin-top:24px;padding:16px 0;border-top:1px solid var(--edge)}
+.deep-page [role=alert]{color:var(--danger)}
