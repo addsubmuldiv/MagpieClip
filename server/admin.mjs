@@ -1,4 +1,4 @@
-import {init,digest,random,decode,research,note,attachment,valid} from "./store.mjs";
+import {init,digest,random,decode,research,note,attachment,audio,maxAudio,valid} from "./store.mjs";
 import {decodeFeed} from "../src/library/feed-store.js";
 import {validateRules} from "../src/library/research-store.js";
 import fs from "node:fs";
@@ -76,10 +76,11 @@ if(cmd==="serve"){
   const missing=new Set(),conflicts=[];
   for(const file of files){
     const data=fs.readFileSync(path.join(source,file));
-    if(!valid(file)||data.length>4194304||(!/\.md$/i.test(file)&&!attachment.test(file))||
+    if(!valid(file)||(audio(file)?!data.length||data.length>maxAudio:data.length>4194304)||(!/\.md$/i.test(file)&&!attachment.test(file))||
        (attachment.test(file)&&attachment.exec(file)[1]!==digest(data)))conflicts.push(file);
-    if(note(file))for(const m of data.toString().matchAll(/!\[MagpieClip\]\((?:\.\.\/)*(attachments\/[a-f0-9]{64}\.(?:png|jpg))\)/g))
-      if(!files.includes(m[1]))missing.add(m[1]);
+    if(note(file))for(const m of data.toString().matchAll(/(?:!\[MagpieClip\]|\[原始录音\])\((?:\.\.\/)*(attachments\/[a-f0-9]{64}\.[a-z0-9]+)\)/g)){
+      if(attachment.test(m[1])&&!files.includes(m[1]))missing.add(m[1]);
+    }
   }
   const occupied=fs.existsSync(dest)&&(cmd==="export"||fs.readdirSync(dest).some(s=>s!==".magpieclip-research")||
     fs.existsSync(path.join(dest,research))&&fs.readdirSync(path.join(dest,research)).some(s=>s!=="schema.md")||

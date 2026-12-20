@@ -304,8 +304,10 @@ export const zhMain = {
   "perms.screenMissing": "识图取字必需，授权后即可框选屏幕文字识别。",
   "perms.screenDesc": "识图取字的前提；默认识别在本机完成，开启识图用模型后截图会发送给模型服务。",
   "perms.selfCheck": "取词健康自检",
-  "perms.selfCheckSub":
-    "划词失灵时的诊断：权限已授权却无浮动条时，到系统设置关掉再打开MagpieClip的「辅助功能」，再重启应用。",
+  "perms.selfCheckSub": "检查能否通过辅助功能访问当前应用。",
+  "perms.selfCheckPending": "开启「辅助功能」后会自动检查。",
+  "perms.selfCheckFailed": "如持续异常，请在系统设置中重新开启 MagpieClip 的「辅助功能」，再重启应用。",
+  "perms.pending": "待授权",
   "perms.checking": "检测中",
   "perms.granted": "已授权",
   "perms.notGranted": "未授权",

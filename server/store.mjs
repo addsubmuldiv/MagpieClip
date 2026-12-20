@@ -18,7 +18,9 @@ export function fail(status,message="操作失败") { throw Object.assign(Error(
 export const research = ".magpieclip-research/";
 export const history = ".magpieclip-history/";
 const revision = /^\.magpieclip-history\/[a-f0-9]{64}\/[1-9]\d{0,18}-[a-f0-9]{32}-([a-f0-9]{64})\.md$/;
-export const attachment = /^attachments\/([a-f0-9]{64})\.(png|jpg)$/;
+export const attachment = /^attachments\/([a-f0-9]{64})\.(png|jpg|m4a|mp3|wav|aac|flac|caf|aiff|aif)$/;
+export const audio = p => attachment.test(p) && !/\.(?:png|jpg)$/.test(p);
+export const maxAudio = 32 * 1024 * 1024;
 const visible = p => !p.split("/").some(s=>/^[.@]/.test(s)||s==="#recycle");
 export const note = p => /\.md$/i.test(p) && visible(p);
 export function valid(p) {
@@ -76,7 +78,7 @@ export function init(dir,{storageOnly=true}={}) {
   }
   function bytes(rel) {
     const f=target(rel),s=fs.statSync(f);
-    if(!s.isFile()||s.size>4194304)fail(413);
+    if(!s.isFile()||s.size>(audio(rel)?maxAudio:4194304))fail(413);
     return fs.readFileSync(f);
   }
   function files(dir="",out=[]) {

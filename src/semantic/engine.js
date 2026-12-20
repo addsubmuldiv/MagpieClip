@@ -1,23 +1,26 @@
 // 纯计算层。只接收文本和研究规则的快照，索引随会话销毁，不写回用户资料。
 import {average,cosine} from "./vectors.js";
-import {anchors,analyze,mechanismQuotes} from "./relations.js";
-import {citationRanker,sortCitations} from "./citations.js";
+import {anchors,analyze,mechanismQuotes,segments} from "./relations.js";
+import {adjacent,citationRanker,sortCitations} from "./citations.js";
 
-function passages(text){
-  const parts=[];
-  for(const [match] of text.matchAll(/[^\r\n。！？!?]{1,280}(?:[。！？!?]+|$)?/gu)){
-    const line=match.trim();
-    if(line)parts.push(line);
-  }
-  // 超长文档均匀抽样，末尾也参与。全文检索仍覆盖完整原文。
-  if(parts.length<=64)return parts;
-  return Array.from({length:64},(_,i)=>parts[Math.round(i*(parts.length-1)/63)]);
+function sample(parts,limit){
+  if(parts.length<=limit)return parts;
+  return Array.from({length:limit},(_,i)=>parts[Math.round(i*(parts.length-1)/(limit-1))]);
 }
 function indexNote(note,encode){
-  const body=passages(note.body).map(text=>({text,vector:encode(text)})).filter(p=>p.vector);
+  // 搜索同时看单句和相邻上下文。关系图仍用单句，避免把相邻叙述误作关系证据。
+  const parts=[],pairs=[];
+  let previous;
+  for(const part of segments(note.body)){
+    parts.push(part.text);
+    if(adjacent(note.body,previous,part))pairs.push(note.body.slice(previous.start,part.end));
+    previous=part;
+  }
+  const vectors=texts=>[...new Set(texts)].map(text=>({text,vector:encode(text)})).filter(p=>p.vector);
+  const body=vectors(sample(parts,64)),windows=vectors(sample(pairs,16));
   const fields=[note.title,note.tags.join(" "),note.summary,note.thought]
     .filter(Boolean).map(text=>({text:text.slice(0,280),vector:encode(text.slice(0,2048))})).filter(p=>p.vector);
-  return {note,body,fields,center:average(body.map(p=>p.vector)),mechanisms:mechanismQuotes(note.body)};
+  return {note,body,windows,fields,center:average(body.map(p=>p.vector)),mechanisms:mechanismQuotes(note.body)};
 }
 function closest(query,parts){
   let score=-Infinity,quote="";
@@ -31,8 +34,9 @@ export function search(index,encode,query){
   const vector=encode(query.slice(0,1024)),hits=[];
   if(!vector)return hits;
   const labels=anchors({body:query});
-  for(const {note,body,fields,mechanisms} of index.values()){
-    const primary=closest(vector,body),extra=closest(vector,fields);
+  for(const {note,body,windows,fields,mechanisms} of index.values()){
+    const single=closest(vector,body),pair=closest(vector,windows||[]),extra=closest(vector,fields);
+    const primary=pair.score>single.score+0.04?pair:single;
     const match=primary.score>=extra.score-0.04?primary:extra;
     const label=labels.find(k=>mechanisms.has(k));
     if(label&&match.score<0.6)hits.push({name:note.name,version:note.version,score:0.6,quote:mechanisms.get(label)});
@@ -88,6 +92,15 @@ function neighbor(row,other){
 // 计算与传输分开。每个实例只服务一个库，修订号淘汰旧快照，序号淘汰旧课题规则。
 export function createEngine(encode,emit){
   let index=new Map(),revision=0,sequence=0,latestQuestion=0;
+  // 长文首次问答会读到抽样之外的句子。后续追问复用它们，限制额外向量约 4 MiB。
+  const overflow=new Map();
+  function cached(text){
+    if(overflow.has(text))return overflow.get(text);
+    const vector=encode(text);
+    if(overflow.size>=4096)overflow.delete(overflow.keys().next().value);
+    overflow.set(text,vector);
+    return vector;
+  }
   async function work(items,valid,step,progress){
     let last=Date.now(),done=0;
     for(const item of items){
@@ -104,7 +117,7 @@ export function createEngine(encode,emit){
   return async function receive(msg){
     const {type,revision:rev}=msg;
     if(type==="replace"){
-      revision=rev;
+      revision=rev;overflow.clear();
       const next=new Map();
       const ok=await work(msg.documents,()=>rev===revision,n=>{
         const prev=index.get(n.name);
@@ -116,7 +129,7 @@ export function createEngine(encode,emit){
       emit({type:"hits",revision,id:msg.id,hits:search(index,encode,msg.query)});
     }else if(type==="citations"){
       latestQuestion=msg.id;
-      const rank=citationRanker(msg.query,encode),hits=[];
+      const rank=citationRanker(msg.query,cached),hits=[];
       const valid=()=>rev===revision&&latestQuestion===msg.id;
       function* scan(){
         for(const {name,version} of msg.docs){

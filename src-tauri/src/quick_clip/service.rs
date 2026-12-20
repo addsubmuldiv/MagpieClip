@@ -5,13 +5,11 @@ use super::{
     locations,
 };
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    engine::general_purpose::URL_SAFE_NO_PAD,
     Engine,
 };
-use reqwest::{Certificate, Client};
 use serde::{Deserialize,Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
 use tauri::{AppHandle, WebviewWindow};
 
 #[derive(Deserialize)]
@@ -67,28 +65,8 @@ impl Catalog {
 }
 const INVALID: &str = "配对码无效，请在 NAS 上重新生成。";
 const VAULT: &str = "无法使用系统凭据库，请解锁后重新配对。";
-pub(super) fn is_device(user: &str) -> bool {
-    user.len() == 36
-        && user.starts_with("mc1_")
-        && user
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-}
-fn client(ca: &str) -> Result<Client, String> {
-    let cert =
-        Certificate::from_der(&STANDARD.decode(ca).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
-    Client::builder()
-        .use_rustls_tls()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(cert)
-        .no_proxy()
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| INVALID.into())
-}
+pub(super) use super::nas_wire::is_device;
+use super::nas_wire::client;
 
 #[cfg(any(windows, target_os = "macos"))]
 fn vault(address: &str, id: &str) -> Result<keyring::Entry, String> {
@@ -170,7 +148,7 @@ pub(super) async fn login(
         .send().await.map_err(|_| "无法安全连接 NAS，请检查网络和服务器证书。")?;
     match response.status().as_u16() {
         201 => {}
-        401 | 403 => return Err("账号或密码不正确。首次使用请先通过配对码设置密码。".into()),
+        401 | 403 => return Err("请核对账号 ID 和密码。库主使用 owner，首次使用请先通过配对码设置密码。".into()),
         429 | 503 => return Err("登录请求过多，请稍后重试。".into()),
         400 => return Err("请检查用户 ID、设备名称和密码。".into()),
         _ => return Err("登录失败，请确认 NAS 已升级并重试。".into()),

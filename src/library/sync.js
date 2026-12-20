@@ -1,4 +1,4 @@
-import {attachmentImage} from "./attachments.js";
+import {attachmentImage,recordingPlayers} from "./attachments.js";
 import {parse} from "./notes.js";
 import {createSync} from "../core/sync.js";
 import "./sync.css";
@@ -171,7 +171,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
   }
   button.onclick=()=>{
     const target=context();
-    command("双向同步","同步本地和 NAS 的摘录和图片"+(service.view.state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
+    command("双向同步","同步本地和 NAS 的摘录、图片和录音"+(service.view.state.sharedResearch?"，并合并课题规则、研究动态、假设和实验记录":"")+"。遇到冲突时等你选择。",[],"立即同步",()=>{
       if(!current(target)||service.view.progress)throw Error("状态已变化，请重新查看。");
       void sync(target);
     });
@@ -213,6 +213,10 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
       for(const [name,value] of fields)pair(name,value(n),value(other));
     }else pair("正文",n.body);
     if(n.images.join(",")!==(other?.images.join(",")||""))box.append(n.image?picture(n):el("p","没有附图"));
+    if((n.audio||[]).join(",")!==(other?.audio||[]).join(",")){
+      if(n.audio?.length)box.append(...recordingPlayers(n));
+      else box.append(el("p","没有录音"));
+    }
     if(box.childElementCount===1)pair("文件属性与格式",rawText(n),rawText(other));
     box.append(snapshot(n));
     return box;
@@ -221,6 +225,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
   // 缺失必须由两边完整读取并由后端再次确认。失联和读取不完整绝不是删除指令。
   const compare=el("dialog",null,"syncCompare");
   compare.setAttribute("aria-labelledby","syncTitle");
+  compare.onclose=()=>{if(!compare.open)compare.replaceChildren();};
   document.body.append(compare);
   function conflict(path){
     const target=context();

@@ -335,7 +335,7 @@ fn tap_location() -> u32 {
 
 fn tap_thread() {
     let loc = tap_location();
-    let trusted = unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) != 0 };
+    let trusted = is_accessibility_granted();
     debug_log(format!(
         "capture 启动：AXIsProcessTrusted={trusted}，tap location={}",
         if loc == K_CG_HID_EVENT_TAP { "HID" } else { "Session" }
@@ -386,19 +386,28 @@ fn tap_thread() {
     }
 }
 
-/// tap 死活观测：靠 tap_thread 内的「3 分钟无事件预防性重建」兜底，
-/// 早期的心跳打印线程（每 15s 一条）已移除——诊断价值低且刷屏
+/// 没有辅助功能权限时，聚焦应用查询失败不能说明服务异常。
+fn ax_check_message(granted: bool, probe: impl FnOnce() -> bool) -> &'static str {
+    match granted.then(probe) {
+        None => "AX 自检：辅助功能未授权，跳过取词检查",
+        Some(true) => "AX 自检：通过 ✓（聚焦应用查询 rc=0），AX 服务可用",
+        Some(false) => "AX 自检：辅助功能已授权，但聚焦应用查询失败。若持续失败，请重新授权并重启应用",
+    }
+}
 
-/// 启动 AX 自检：立即实测 AX 服务与输入监控是否放行（结果同时供自检页展示）
+#[test]
+fn ax_check_distinguishes_missing_permission_from_failed_probe() {
+    let skipped = ax_check_message(false, || panic!("未授权时不应查询聚焦应用"));
+    assert!(skipped.contains("未授权"));
+    assert!(!skipped.contains("已授权"));
+    assert!(ax_check_message(true, || false).contains("已授权，但聚焦应用查询失败"));
+    assert!(ax_check_message(true, || true).contains("通过"));
+}
+
+/// 启动时独立检查辅助功能和输入监控，前者未授权也要报告后者。
 fn ax_self_test() {
     std::thread::sleep(Duration::from_secs(2));
-    if ax_service_probe() {
-        debug_log("AX 自检：通过 ✓（聚焦应用查询 rc=0），AX 服务可用");
-    } else {
-        debug_log(
-            "AX 自检：失败 ✗ —— TCC 已授权但 AX 服务拒绝。修复：系统设置取消勾选辅助功能里的应用 → 等 5 秒 → 重新勾选 → 重启应用",
-        );
-    }
+    debug_log(ax_check_message(is_accessibility_granted(), ax_service_probe));
 
     if listen_event_access() {
         debug_log("输入监控自检：通过 ✓（ListenEventAccess=true）");

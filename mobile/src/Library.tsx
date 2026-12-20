@@ -1,0 +1,838 @@
+import { feedback, tap } from "./haptics";
+import { SwipeRow, type Revealed } from "./SwipeRow";
+import { usePushPage } from "./navigation";
+import { useNas } from "./Nas";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  ArrowLeft,
+  Bookmark,
+  BookmarkPlus,
+  Camera,
+  Mic,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  ImagePlus,
+  Settings as Gear,
+  Plus,
+  Search,
+  Share,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  X,
+} from "lucide-react";
+import { buildIndex, queryIndex } from "../../src/core/search.js";
+import logo from "../../design/app-icon-magpie.svg";
+import { useKnowledge, type Reference } from "./knowledge";
+import {
+  find,
+  initial,
+  kinds,
+  marks,
+  readings,
+  relations,
+  normalizeFilters,
+  searchLabel,
+  snippet,
+} from "./discovery.js";
+import { Assistant } from "./Assistant";
+import { Detail } from "./Detail";
+import { Photo } from "./Photo";
+import { Settings, loadPreferences, useAppearance } from "./Settings";
+import { Recovery } from "./Recovery";
+import { webSource } from "./SourceActions";
+import type { FailedCapture, Entry } from "./inbox";
+
+function group(date: Date) {
+  const day = (d: Date) => d.toLocaleDateString("zh-CN");
+  const now = new Date();
+  if (day(date) === day(now)) return "今天";
+  now.setDate(now.getDate() - 1);
+  return day(date) === day(now) ? "昨天" : day(date);
+}
+function Highlight({ text, words }: { text: string; words: string[] }) {
+  const norm = text.normalize("NFKC"),
+    plain = norm.toLowerCase();
+  const matches = words
+    .map((w) => ({ pos: plain.indexOf(w), w }))
+    .filter((m) => m.pos >= 0)
+    .sort((a, b) => a.pos - b.pos);
+  const first = matches[0];
+  if (!first) return <>{text}</>;
+  const { pos, w } = first;
+  return (
+    <>
+      {norm.slice(0, pos)}
+      <mark>{norm.slice(pos, pos + w.length)}</mark>
+      {norm.slice(pos + w.length)}
+    </>
+  );
+}
+
+type Filters = typeof initial;
+const storageKey = "magpie.mobile.saved.v1";
+function readSaved(): Filters[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    return Array.isArray(saved)
+      ? saved
+          .map(normalizeFilters)
+          .filter(
+            (f) => f && Object.keys(initial).every((k) => typeof f[k] === typeof initial[k as keyof Filters]),
+          )
+      : [];
+  } catch {
+    return [];
+  }
+}
+type Props = {
+  records: Entry[];
+  ready: boolean;
+  issue: string;
+  failures: FailedCapture[];
+  hasDraft: boolean;
+  hydrating: boolean;
+  notice: string;
+  expanded: boolean;
+  reload: (all?: boolean) => Promise<Entry[] | undefined>;
+  onUpdate: (n: Entry) => void;
+  record: () => void;
+  voice: () => void;
+  camera: () => void;
+  album: () => void;
+};
+export function Library({
+  records,
+  ready,
+  issue,
+  hasDraft,
+  failures,
+  hydrating,
+  notice,
+  expanded,
+  reload,
+  onUpdate,
+  record,
+  voice,
+  camera,
+  album,
+}: Props) {
+  const nas = useNas(records, reload);
+  const [preferences, setPreferences] = useState(loadPreferences);
+  const [settings, showSettings] = useState<"general" | "sync" | null>(null);
+  useAppearance(preferences.theme);
+  const defaults = { ...initial, smart: preferences.smart };
+  const [search, setSearch] = useState(false);
+  const [filters, set] = useState(defaults);
+  const fromHome = useRef(false);
+  const [panel, setPanel] = useState<Filters | null>(null);
+  const [saved, setSaved] = useState(readSaved);
+  const [warning, setWarning] = useState("");
+  const [revealed, reveal] = useState<Revealed>(null);
+  const [selection, select] = useState<string[] | null>(null);
+  const [detail, open] = useState<Reference>();
+  const [scope, ask] = useState<{ docs: Entry[]; label: string }>();
+  const [limit, setLimit] = useState(50);
+  const inbox = useRef<HTMLElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const index = useMemo(() => buildIndex(records), [records]);
+  const active = search ? filters : initial;
+  const query = useMemo(() => {
+    let q = "";
+    if (active.smart || panel?.smart)
+      queryIndex(index, active.text, [], (value: string) => {
+        q = value;
+        return [];
+      });
+    return q;
+  }, [active, index, panel?.smart]);
+  const { client, phase, hits } = useKnowledge(
+    records,
+    !!scope || (search && expanded && (filters.smart || !!panel?.smart)),
+    query,
+  );
+  const { visible, words, similar } = useMemo(() => find(index, active, hits), [active, index, hits]);
+  const list: Entry[] = search ? visible.slice(0, limit) : records.slice(0, 50);
+  const tags = useMemo(() => [...new Set(records.flatMap((n) => n.tags))], [records]);
+  const sites = [...index.sites.keys()].filter((s) => s !== "iPhone");
+  const label = searchLabel(filters);
+  const summary = searchLabel({ ...filters, text: "" });
+  const count = useMemo(() => (panel ? find(index, panel, hits).visible.length : 0), [panel, index, hits]);
+  const savedIndex = saved.findIndex((f) => JSON.stringify(f) === JSON.stringify(filters));
+  const selected: Entry[] = selection ? visible.filter((n: Entry) => selection.includes(n.id)) : visible;
+  const noBody =
+    !!selected.length &&
+    selected.every((n) => !n.body.trim() || n.body.trim() === n.source.trim()) &&
+    (expanded || search || records.length < 50);
+  function change(overrides: Partial<Filters>) {
+    inbox.current?.scrollTo(0, 0);
+    set({ ...filters, ...overrides });
+    select(null);
+    setLimit(50);
+    setWarning("");
+  }
+  function toggleSaved() {
+    const next = savedIndex < 0 ? [filters, ...saved] : saved.filter((_, i) => i !== savedIndex);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setSaved(next);
+      void feedback("selection");
+      setWarning("");
+    } catch {
+      setWarning("本机未能保存搜索条件。");
+    }
+  }
+  function explore() {
+    inbox.current?.scrollTo(0, 0);
+    setSearch(true);
+    if (!expanded && !search) void reload(true);
+  }
+  function close() {
+    setSearch(false);
+    setPanel(null);
+    select(null);
+    set(defaults);
+    setLimit(50);
+    setWarning("");
+    input.current?.blur();
+    inbox.current?.scrollTo(0, 0);
+  }
+  async function askAll() {
+    if (!expanded) {
+      const docs = await reload(true);
+      if (docs) ask({ docs, label: "本机知识库" });
+      return;
+    }
+    ask({ docs: selected, label: selection ? "已选资料" : label ? "本次结果" : "本机知识库" });
+  }
+  function read(ref: Reference) {
+    open(ref);
+  }
+  function filterChoice(value: Filters) {
+    void feedback("selection");
+    setPanel(value);
+  }
+  const searching = search && !expanded;
+  const filterPage = usePushPage(() => (fromHome.current ? close() : setPanel(null)), undefined, !!panel);
+  const covered = !!(detail || scope || settings || panel);
+  useLayoutEffect(() => {
+    if (inbox.current) inbox.current.inert = covered;
+  }, [covered]);
+  useEffect(() => {
+    if (!revealed) return;
+    function outside(e: Event) {
+      if (!(e.target as Element).closest(".swipe-row[data-open]")) reveal(null);
+    }
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [revealed]);
+  useEffect(() => {
+    reveal(null);
+  }, [search, covered, !!selection]);
+  const versions = useMemo(() => new Map(records.map((n) => [n.id, n.version])), [records]);
+  const needsRefresh = scope?.docs.some((doc) => versions.get(doc.id) !== doc.version);
+  const preview = search || preferences.preview;
+  return (
+    <>
+      {settings && (
+        <Settings
+          nas={nas}
+          openSync={settings === "sync"}
+          value={preferences}
+          change={(next) => {
+            setPreferences(next);
+            set({ ...initial, smart: next.smart });
+          }}
+          back={() => showSettings(null)}
+          issue={issue}
+          latest={records[0]?.version}
+          retry={() => reload()}
+        />
+      )}
+      <main
+        ref={inbox}
+        className={"inbox" + (search ? " searching" : "")}
+        aria-hidden={covered}
+        onScroll={() => {
+          if (revealed) reveal(null);
+        }}
+      >
+        {!search && (
+          <header>
+            <span className="brand">
+              <img src={logo} alt="" />
+              MagpieClip
+            </span>
+            <div className="inbox-tools">
+              {nas.status?.address && (
+                <button className="nas-badge" onClick={tap(() => showSettings("sync"))}>
+                  {nas.label}
+                </button>
+              )}
+              <button aria-label="设置" onClick={tap(() => showSettings("general"))}>
+                <Gear size={21} />
+              </button>
+            </div>
+          </header>
+        )}
+        <div className="heading">
+          {search ? (
+            <button aria-label="回收件箱" onClick={close}>
+              <ArrowLeft size={20} />
+            </button>
+          ) : null}
+          <h1>{search ? "查找" : "收件箱"}</h1>
+          <button className="ask-btn" disabled={searching || !selected.length || noBody} onClick={tap(askAll)}>
+            <Sparkles size={17} />
+            {selection ? "问已选 " + selected.length : search && label ? "问结果" : "问 AI"}
+          </button>
+        </div>
+        <div className="querybar">
+          <label>
+            <Search size={18} />
+            <input
+              type="text"
+              enterKeyHint="search"
+              ref={input}
+              aria-label="搜索知识库"
+              value={filters.text}
+              onFocus={() => {
+                setPanel(null);
+                explore();
+              }}
+              onChange={(e) => change({ text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+              placeholder={search ? "输入关键词" : "搜索正文、想法、标签或来源"}
+              maxLength={250}
+            />
+          </label>
+          {filters.text && (
+            <button aria-label="清空关键词" onClick={() => change({ text: "" })}>
+              <X size={17} />
+            </button>
+          )}
+          <button
+            aria-label="筛选"
+            data-filter="true"
+            aria-expanded={!!panel}
+            className={summary ? "applied" : ""}
+            onClick={() => {
+              void feedback();
+              fromHome.current = !search;
+              explore();
+              setPanel(filters);
+              input.current?.blur();
+            }}
+          >
+            <SlidersHorizontal size={18} />
+            {search && "筛选"}
+          </button>
+        </div>
+        {search && (
+          <>
+            {!!saved.length && !label && (
+              <details className="saved">
+                <summary>常用搜索（{saved.length}）</summary>
+                {saved.map((f, i) => (
+                  <button key={i} onClick={() => change(f)}>
+                    {searchLabel(f)}
+                  </button>
+                ))}
+              </details>
+            )}
+            {summary && (
+              <div className="filter-label">
+                <button aria-label="清除筛选" onClick={() => change({ ...defaults, text: filters.text })}>
+                  {summary}
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+            {warning && <p role="alert">{warning}</p>}
+            <div className="totals">
+              <small>
+                {searching ? "正在读取本机资料…" : visible.length + " 条结果"}
+                {filters.smart &&
+                  (phase === "ready"
+                    ? " · 智能搜索"
+                    : phase === "error"
+                      ? " · 仅查关键词"
+                      : phase === "indexing"
+                        ? " · 智能索引准备中"
+                        : "")}
+              </small>
+              {!!label && !selection && (
+                <button
+                  aria-label={savedIndex >= 0 ? "取消保存搜索" : "保存搜索"}
+                  aria-pressed={savedIndex >= 0}
+                  onClick={toggleSaved}
+                >
+                  {savedIndex >= 0 ? <Bookmark size={18} fill="currentColor" /> : <BookmarkPlus size={18} />}
+                </button>
+              )}
+              <button
+                disabled={!selection && !visible.length}
+                onClick={tap(() => select(selection ? null : []))}
+              >
+                {selection ? "取消选择" : "多选"}
+              </button>
+            </div>
+          </>
+        )}
+        {noBody && (
+          <small className="no-body">
+            这些记录暂无可引用的正文。{search ? "请放宽筛选或打开记录。" : "打开记录可查看来源。"}
+          </small>
+        )}
+        {hasDraft && !search && (
+          <button className="draft-bar" onClick={record}>
+            有一条未完成的记录 <b>继续草稿</b>
+          </button>
+        )}
+        {!!failures.length && <Recovery failures={failures} reload={reload} preview={preferences.preview} />}
+        {issue && !failures.length && (
+          <p role="alert">
+            {issue} <button onClick={() => reload()}>重试</button>
+          </p>
+        )}
+        {ready &&
+          !issue &&
+          (!hasDraft || search) &&
+          !searching &&
+          !list.length &&
+          (search ? (
+            <div className="none">
+              <Search />
+              <h2>没找到匹配的资料</h2>
+              <p>换个关键词，或放宽筛选条件。</p>
+              <button onClick={() => change(defaults)}>清除条件</button>
+            </div>
+          ) : (
+            <div className="empty">
+              <div className="paper">
+                <img src={logo} alt="" />
+              </div>
+              <h2>记下第一个想法</h2>
+              <p>
+                点下方「记录」写几句话，
+                <br />
+                也可以从相册或浏览器分享 <Share size={16} /> 到这里。
+              </p>
+            </div>
+          ))}
+        {list.map((row, i) => {
+          const match = similar.get(row);
+          const link = webSource(row.source);
+          const urlTitle = link && row.title === row.source;
+          const excerpt = search ? snippet(row, words, match) : row.thought;
+          const checked = selection?.includes(row.id);
+          return (
+            <div key={row.id}>
+              {!search && (!i || group(row.date) !== group(list[i - 1].date)) && <h3>{group(row.date)}</h3>}
+              <SwipeRow
+                note={row}
+                disabled={!!selection}
+                side={revealed?.id === row.id ? revealed.side : undefined}
+                reveal={reveal}
+                save={onUpdate}
+              >
+                <button
+                  className="row"
+                  aria-label={selection ? "选择 " + row.title : undefined}
+                  aria-pressed={selection ? checked : undefined}
+                  onClick={() => {
+                    void feedback("selection");
+                    if (selection)
+                      select(checked ? selection.filter((id) => id !== row.id) : [...selection, row.id]);
+                    else {
+                      const direct = words.find((word: string) => row.body.toLowerCase().includes(word));
+                      const at = direct ? row.body.toLowerCase().indexOf(direct) : -1;
+                      read({
+                        note: row,
+                        quote:
+                          match?.quote && row.body.includes(match.quote)
+                            ? match.quote
+                            : at >= 0
+                              ? row.body.slice(at, at + direct.length)
+                              : "",
+                      });
+                    }
+                  }}
+                >
+                  {selection && (checked ? <CheckCircle2 size={20} /> : <Circle size={20} />)}
+                  {preview && !!row.images.length && (
+                    <span className="thumb">
+                      <Photo file={row.images[0]} />
+                    </span>
+                  )}
+                  <span className="summary">
+                    <strong>
+                      {row.favorite && <Star size={14} fill="currentColor" />}
+                      {row.later && <Bookmark size={14} fill="currentColor" />}
+                      {preview ? (
+                        <Highlight text={urlTitle ? link.hostname : row.title} words={words} />
+                      ) : row.audio.length ? (
+                        "语音记录"
+                      ) : row.images.length ? (
+                        "图片记录"
+                      ) : row.source ? (
+                        "链接记录"
+                      ) : (
+                        "文字记录"
+                      )}
+                    </strong>
+                    {preview && excerpt && excerpt !== row.source && (
+                      <span>
+                        {search &&
+                          words.some(
+                            (word: string) =>
+                              row.thought.toLowerCase().includes(word) &&
+                              !row.body.toLowerCase().includes(word),
+                          ) && <em>命中我的想法 · </em>}
+                        <Highlight text={excerpt} words={words} />
+                      </span>
+                    )}
+                    <small>
+                      {row.read && "已读 · "}
+                      {preview && row.audio.length > 0 && <em>{row.audio.length} 段录音 · </em>}
+                      {match && <em>语义相近 · </em>}
+                      {search
+                        ? group(row.date)
+                        : row.date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                      {preview &&
+                        (!row.audio.length || row.source || row.images.length > 0) &&
+                        " · " +
+                          ((urlTitle ? link.pathname + link.search : link?.hostname || row.source) ||
+                            (row.images.length ? row.images.length + " 张图片" : "随手记"))}
+                    </small>
+                  </span>
+                  {!selection && <ChevronRight size={17} />}
+                </button>
+              </SwipeRow>
+            </div>
+          );
+        })}
+        {search && visible.length > limit && (
+          <button className="more" onClick={() => setLimit(limit + 50)}>
+            显示更多
+          </button>
+        )}
+      </main>
+      {panel && (
+        <main
+          ref={filterPage.page}
+          className="filter-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="筛选资料"
+        >
+          <header>
+            <button onClick={filterPage.dismiss}>取消</button>
+            <b>筛选</b>
+            <button onClick={() => filterChoice({ ...defaults, text: filters.text })}>重置</button>
+          </header>
+          <div className="filter-body">
+            <h2>资料类型</h2>
+            <div className="filter-grid" role="group" aria-label="资料类型">
+              {Object.entries(kinds).map(([value, name]) => (
+                <button
+                  key={value}
+                  aria-pressed={panel.kind === value}
+                  onClick={() => filterChoice({ ...panel, kind: panel.kind === value ? "" : value })}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+            <h2>
+              标记 <span>可多选</span>
+            </h2>
+            <div className="filter-grid marks" role="group" aria-label="标记">
+              {(Object.keys(marks) as (keyof typeof marks)[]).map((key) => (
+                <button
+                  key={key}
+                  aria-pressed={panel[key]}
+                  onClick={() => filterChoice({ ...panel, [key]: !panel[key] })}
+                >
+                  {panel[key] && <Check size={14} />}
+                  {marks[key]}
+                </button>
+              ))}
+            </div>
+            <h2>范围与排序</h2>
+            <div className="filters">
+              <label>
+                时间
+                <select
+                  value={panel.days}
+                  onChange={(e) => setPanel({ ...panel, days: Number(e.target.value) })}
+                >
+                  <option value={0}>全部时间</option>
+                  <option value={1}>今天</option>
+                  <option value={7}>近 7 天</option>
+                  <option value={30}>近 30 天</option>
+                </select>
+              </label>
+              <label>
+                来源
+                <select value={panel.site} onChange={(e) => setPanel({ ...panel, site: e.target.value })}>
+                  <option value="">全部网站</option>
+                  {sites.map((site) => (
+                    <option key={site}>{site}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                标签
+                <select value={panel.tag} onChange={(e) => setPanel({ ...panel, tag: e.target.value })}>
+                  <option value="">{tags.length ? "全部标签" : "暂无标签"}</option>
+                  {tags.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              {(
+                [
+                  ["reading", "阅读状态", readings],
+                  ["relation", "资料关联", relations],
+                ] as const
+              ).map(([key, label, options]) => (
+                <label key={key}>
+                  {label}
+                  <select value={panel[key]} onChange={(e) => setPanel({ ...panel, [key]: e.target.value })}>
+                    <option value="">不限</option>
+                    {Object.entries(options).map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <label>
+                排序
+                <select value={panel.sort} onChange={(e) => setPanel({ ...panel, sort: e.target.value })}>
+                  <option value="rank">最相关</option>
+                  <option value="newest">最新优先</option>
+                  <option value="oldest">最早优先</option>
+                  <option value="title">按标题</option>
+                </select>
+              </label>
+            </div>
+            <button
+              className="smart-mode"
+              aria-pressed={panel.smart}
+              onClick={() => filterChoice({ ...panel, smart: !panel.smart })}
+            >
+              <Sparkles size={17} />
+              {panel.smart ? "智能搜索" : "仅查关键词"}
+              <span />
+            </button>
+          </div>
+          <button
+            className="primary"
+            aria-label="查看结果"
+            onClick={() => {
+              void feedback();
+              change(panel);
+              setPanel(null);
+            }}
+          >
+            {searching ? "查看结果" : "查看 " + count + " 条结果"}
+          </button>
+        </main>
+      )}
+      {!search && !settings && !detail && !scope && (
+        <>
+          {notice && (
+            <aside className="notice" role="status">
+              <Check size={17} />
+              {notice}
+            </aside>
+          )}
+          <CaptureButton {...{ record, voice, camera, album, hydrating }} />
+        </>
+      )}
+      {scope && !needsRefresh && (
+        <Assistant
+          covered={!!detail}
+          onlineEnabled={preferences.online}
+          docs={scope.docs}
+          scope={scope.label}
+          client={client}
+          phase={phase}
+          read={read}
+          back={() => ask(undefined)}
+        />
+      )}
+      {scope && needsRefresh && (
+        <main className="overlay">
+          <p>所选资料已更改，请重新选择后提问。</p>
+          <button onClick={() => ask(undefined)}>返回</button>
+        </main>
+      )}
+      {detail && (
+        <Detail
+          key={detail.note.id}
+          note={detail.note}
+          quote={detail.quote}
+          back={() => open(undefined)}
+          save={(note) => {
+            onUpdate(note);
+            open({ note, quote: detail.quote });
+          }}
+          ask={() => {
+            open(undefined);
+            ask({ docs: [detail.note], label: "当前记录" });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// 轻点保留在用户手势内，让 iOS 可以同步弹出键盘。长按后可直接滑选，也可松手再点。
+function CaptureButton({
+  record,
+  voice,
+  camera,
+  album,
+  hydrating,
+}: Pick<Props, "record" | "voice" | "camera" | "album" | "hydrating">) {
+  const choices = [
+    { name: "相册", icon: ImagePlus, action: album },
+    { name: "拍照", icon: Camera, action: camera },
+    { name: "语音", icon: Mic, action: voice },
+  ];
+  const [open, show] = useState(false);
+  const [hover, highlight] = useState(-1);
+  const menu = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const start = useRef<{ id: number; y: number } | undefined>(undefined);
+  const held = useRef(false);
+  const gesture = useRef(0);
+  function reset() {
+    window.clearTimeout(timer.current);
+    start.current = undefined;
+    highlight(-1);
+  }
+  function close() {
+    gesture.current++;
+    reset();
+    show(false);
+  }
+  useEffect(() => {
+    const hide = () => {
+      held.current = true;
+      close();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hide();
+    };
+    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("keydown", key);
+    return () => {
+      gesture.current++;
+      window.clearTimeout(timer.current);
+      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
+  async function expand() {
+    if (held.current || open) return;
+    window.clearTimeout(timer.current);
+    held.current = true;
+    const current = gesture.current;
+    // 上滑和长按共用一次触感。取消或开始下一次手势后，迟到的回调不能重开菜单。
+    await feedback();
+    if (gesture.current === current) show(true);
+  }
+  function under(e: PointerEvent) {
+    const box = menu.current?.getBoundingClientRect();
+    if (!box || e.clientX < box.left || e.clientX > box.right) return -1;
+    return Array.from(menu.current!.children).findIndex((el) => {
+      const bounds = el.getBoundingClientRect();
+      return e.clientY >= bounds.top && e.clientY <= bounds.bottom;
+    });
+  }
+  function choose(i: number) {
+    close();
+    if (i >= 0 && !hydrating) choices[i].action();
+  }
+  return (
+    <>
+      {open && <button className="capture-shade" aria-label="关闭采集菜单" onClick={close} />}
+      <nav aria-label="快速采集">
+        {open && (
+          <div className="capture-options" ref={menu}>
+            {choices.map(({ name, icon: Icon }, i) => (
+              <button
+                key={name}
+                className={hover === i ? "aimed" : ""}
+                disabled={hydrating}
+                onClick={tap(() => choose(i))}
+              >
+                <Icon size={21} />
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          className="primary"
+          aria-label="记录"
+          aria-expanded={open}
+          aria-description="轻点写文字，长按可选择语音、拍照或相册"
+          disabled={hydrating}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (!e.isPrimary || e.button !== 0) return;
+            reset();
+            gesture.current++;
+            held.current = false;
+            start.current = { id: e.pointerId, y: e.clientY };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            timer.current = window.setTimeout(expand, 360);
+          }}
+          onPointerMove={(e) => {
+            const point = start.current;
+            if (!point || e.pointerId !== point.id) return;
+            if (!held.current && point.y - e.clientY > 12) void expand();
+            if (held.current) highlight(under(e));
+          }}
+          onPointerUp={(e) => {
+            if (start.current?.id !== e.pointerId) return;
+            const y = start.current.y;
+            reset();
+            if (!held.current) return;
+            const i = under(e);
+            if (i >= 0) choose(i);
+            else if (Math.abs(e.clientY - y) > 18) close();
+          }}
+          onPointerCancel={() => {
+            held.current = true;
+            close();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              show(true);
+            }
+          }}
+          onClick={(e) => {
+            if (held.current && e.detail > 0) return;
+            if (open) close();
+            else record();
+          }}
+        >
+          <Plus size={21} />
+          记录
+        </button>
+      </nav>
+    </>
+  );
+}

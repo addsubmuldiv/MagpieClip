@@ -318,8 +318,10 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "perms.screenDesc":
     "The basis of text capture; recognition runs on this device by default, and screenshots are sent to your model service only when vision processing is turned on.",
   "perms.selfCheck": "Capture health check",
-  "perms.selfCheckSub":
-    "A check for when text capture stops working: if all permissions are granted but no floating bar appears, turn MagpieClip's Accessibility off and back on in System Settings, then restart the app.",
+  "perms.selfCheckSub": "Checks whether Accessibility can reach the active app.",
+  "perms.selfCheckPending": "The check runs automatically after you allow Accessibility.",
+  "perms.selfCheckFailed": "If the check keeps failing, turn Accessibility off and back on for MagpieClip in System Settings, then restart the app.",
+  "perms.pending": "Awaiting permission",
   "perms.checking": "Checking",
   "perms.granted": "Granted",
   "perms.notGranted": "Not granted",

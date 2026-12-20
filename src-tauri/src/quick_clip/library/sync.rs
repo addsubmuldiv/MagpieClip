@@ -227,24 +227,7 @@ async fn files(loc: &Locations, nas: bool) -> Result<BTreeSet<String>, String> {
     Ok(paths)
 }
 
-#[derive(Debug, PartialEq)]
-enum Plan {
-    Equal,
-    Upload,
-    Download,
-    Conflict,
-}
-fn plan(base: Option<&str>, local: Option<&str>, nas: Option<&str>) -> Plan {
-    if local == nas {
-        Plan::Equal
-    } else if nas == base && local.is_some() {
-        Plan::Upload
-    } else if local == base && nas.is_some() {
-        Plan::Download
-    } else {
-        Plan::Conflict
-    }
-}
+use crate::quick_clip::nas_wire::{plan, Plan};
 
 async fn fetch(
     loc: &Locations,

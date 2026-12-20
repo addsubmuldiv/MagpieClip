@@ -1,9 +1,13 @@
 import {uid} from "./research-store.js";
 import {analysisDialog} from "./research-ai.js";
 import {linkedHypotheses} from "./study-log.js";
-import {citationRows,experimentRecords,graphRows,makeReport,reportMarkdown,reportStatus} from "./research-report.js";
-import {scopeDocuments,defaultCitations,questionSuggestions,canResume} from "./research-query.js";
+import {experimentRecords,graphRows,makeReport,reportMarkdown,reportStatus} from "./research-report.js";
+import {scopeDocuments,questionSuggestions,canResume} from "./research-query.js";
 import {locateCitation,prepareQuestion} from "./research-conversation.js";
+import {createResearchMemory} from "../core/research-memory.js";
+import {runHarness,toolRequest,parseCalls,stepText,callText,maxRounds} from "../core/knowledge-harness.js";
+import {sameEvidence,historyFor} from "../core/retrieval.js";
+import {createEvidenceMemory} from "../core/evidence-memory.js";
 import "./research-workspace.css";
 
 function el(name,text,cls){
@@ -144,7 +148,7 @@ function launchQuestion(task,live,restore){
   });
 }
 
-export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial}){
+export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial,identity}){
   const {rules,docs}=r.data;
   const history=topic?(rules.claims||[]).filter(c=>c.report?.topic===topic.id).reverse():[];
   const experiments=()=>topic?experimentRecords(linkedHypotheses(r),topic.id):[];
@@ -181,25 +185,97 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   const scope=el("div",null,"questionSources"),sources=el("details"),count=el("summary");
   sources.append(count,scope);
   status.setAttribute("role","status");
-  const ask=button("带引用问答",()=>generate(false),"primary");
-  const deep=button("深度研究",()=>generate(true));
-  const local=button("本地整理报告",()=>generate(null));
-  controls.append(ask,deep,local);
+  const ask=button("基于原文回答",()=>generate(false),"primary");
+  const deep=button("展开分析",()=>generate(true));
+  const local=button("整理原文（离线）",()=>generate(null));
+  const trace=el("details"),editor=el("div",null,"researchBar");
+  const extra=button("AI 补查",extend);
+  const keep=button("记住这次研究",()=>editName());
+  const moreActions=el("details");
+  moreActions.append(el("summary","更多操作"),extra,deep,keep);
+  controls.append(ask,local,moreActions);
   const coverage=el("small");
-  parent.append(bar,coverage,topics,follow,label,suggestions,sources,controls,status,preview);
+  const memory=createEvidenceMemory(localStorage,identity&&identity+"."+r.key);
+  const researchStore=createResearchMemory(localStorage,identity&&identity+"."+r.key);
+  const shelf=el("details"),memoryCount=el("summary"),saved=el("div",null,"questionSources");
+  shelf.append(memoryCount,saved);
+  parent.append(bar,coverage,topics,follow,label,suggestions,shelf,trace,sources,controls,editor,status,preview);
   let picks=[],runs=[],turns=[],timer,sequence=0,touched=false,selectedDocs=[],seeds=[],restored;
   const currentScope=()=>({mode:range.value,topic:topic?.id,ids:topicChoices.filter(t=>t.input.checked).map(t=>t.id),
     results:range.value==="results"?preset.results:undefined,checked:preset?.checked});
   const query=()=>question.value.trim();
   const selected=()=>picks.filter(v=>v.checked);
+  let memories=[],pinned=[];
+  let threads=[],steps=[],round=0,stopped=false;
+  function editName(thread){
+    const name=el("input");
+    name.maxLength=160;name.value=thread?.label||query().slice(0,160);
+    name.setAttribute("aria-label","研究名称");
+    editor.replaceChildren(el("small","本机只记住名称和原文位置。相关提问会带回原句。"),name,
+      button("保存研究",()=>{
+        if(!name.value.trim()){name.focus();return;}
+        const ok=thread?researchStore.rename(thread.id,name.value):researchStore.save(name.value,selected());
+        updateMemory(ok);
+        if(ok){editor.replaceChildren();status.textContent="已加入本机记忆。";}
+      }),button("取消",()=>editor.replaceChildren()));
+    name.focus();name.select();
+  }
+  function refreshMemory(){
+    threads=researchStore.list(selectedDocs);
+    memories=memory.list(selectedDocs);
+    pinned=pinned.filter(ref=>memories.some(m=>sameEvidence(ref,m)));
+    memoryCount.textContent="本机记忆 · 当前范围 "+memories.length+" 段 · "+threads.length+" 项研究";
+    saved.replaceChildren(el("small","仅在相关时优先选用。资料改动后需重新记住。"));
+    for(const thread of threads){
+      const card=el("div",null,"questionSource");
+      card.append(el("strong",thread.label),el("small",thread.refs.length+" 段"),
+        button("继续研究",()=>{
+          clearTurns();preview.replaceChildren();pinned=[];seeds=[];
+          question.value=thread.label;
+          restored=thread.refs.map(({note,quote})=>({id:note.id,version:note.version,quote}));
+          sources.open=true;schedule(0);question.focus();
+        }),button("改名",()=>editName(thread)),button("忘记研究",()=>updateMemory(researchStore.forget(thread.id))));
+      saved.append(card);
+    }
+    for(const ref of memories){
+      const card=el("div",null,"questionSource");
+      card.append(el("strong",ref.note.title),button("加入本次提问",()=>{
+        if(selected().length>=12){status.textContent="请先取消一段原文。";return;}
+        // 保留用户手动勾选和取消过的资料，重新绘制时不恢复自动推荐。
+        if(!pinned.some(p=>sameEvidence(p,ref)))pinned.push(ref);
+        restored=[...selected(),ref].map(({note,quote})=>({id:note.id,version:note.version,quote}));
+        sources.open=true;schedule(0);question.focus();
+      }),button("忘记",()=>updateMemory(memory.set(ref,false))),el("p",ref.quote));
+      saved.append(card);
+    }
+    const clear=button("清空本库记忆",()=>{
+      clear.textContent="确认清空本库所有范围的记忆";
+      clear.onclick=()=>updateMemory(memory.clear()&&researchStore.clear());
+    });
+    saved.append(clear);
+    for(const row of picks){
+      if(row.toggle)row.toggle.textContent=memoryLabel(row);
+    }
+  }
+  const remembered=row=>memories.some(ref=>sameEvidence(ref,row));
+  const memoryLabel=row=>remembered(row)?"忘记":"记住原句";
+  function updateMemory(ok){
+    if(!ok){status.textContent="未能更新记忆，请核对原文或本机存储空间。";return;}
+    refreshMemory();
+  }
   function refreshCount(){
     const amount=selected().length;
     count.textContent="已选 "+amount+" 段原文 · "+selectedDocs.length+" 份资料可查"+(amount>12?"，最多选 12 段":"");
+    if(range.value==="results"&&selectedDocs.some(n=>n.thought?.trim()))
+      count.textContent+=" · 默认不含我的想法，可展开附上";
+    keep.disabled=!amount||amount>12;
+    extra.disabled=!steps.length||!query()||!selectedDocs.length||amount>10||round>=maxRounds||stopped;
+    extra.title=amount>10?"补查最多可带 10 段原文":stopped?"没有更多新原文":round>=maxRounds?"本次问题已补查两次":"预览后发送问题和所选原文";
     ask.disabled=deep.disabled=local.disabled=!amount||amount>12;
   }
   function setQuestion(value,refs=[]){
     restored=null;
-    seeds=refs;
+    seeds=refs;pinned=[];
     question.value=value;
     schedule(0);
     question.focus();
@@ -210,10 +286,11 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   function changeScope(){
     restored=null;
     if(seeds.length||turns.length)question.value="";
-    seeds=[];
+    seeds=[];pinned=[];
     clearTurns();preview.replaceChildren();
     topics.hidden=range.value!=="selected";
     selectedDocs=scopeDocuments(r.key,r.data,currentScope());
+    refreshMemory();
     coverage.hidden=range.value!=="results";
     if(!coverage.hidden){
       const excluded=preset.results.length-selectedDocs.length;
@@ -236,6 +313,8 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   function schedule(delay){
     clearTimeout(timer);
     const token=++sequence;
+    steps=[];round=0;stopped=false;trace.hidden=true;
+    editor.replaceChildren();
     touched=false;
     picks=[];runs=[];scope.replaceChildren();refreshCount();
     count.textContent="正在从 "+selectedDocs.length+" 份资料中查找原文…";
@@ -247,24 +326,63 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
   async function choose(token){
     if(!parent.isConnected||sequence!==token)return;
     const previous=turns.at(-1);
-    const text=[query(),previous?.title].filter(Boolean).join(" ");
-    let hits;
-    if(text&&semantic.status().phase==="ready"){
-      try{hits=await semantic.citations(text,selectedDocs);}catch{/* 仍可根据原文查找 */}
-      if(semantic.status().phase!=="ready")hits=undefined;
+    const text=query();
+    const active=()=>parent.isConnected&&sequence===token;
+    const result=await runHarness(selectedDocs,text,semantic,{threads,
+      previous:previous?.sources,previousTitle:previous?.title,memories,seeds:[...pinned,...seeds],restored,active
+    });
+    if(!active())return;
+    paint(result);
+  }
+  function extend(){
+    const token=sequence,text=query(),refs=selected(),previous={steps,round,refs};
+    const snapshot=new Map(selectedDocs.map(n=>[n.id,n.version]));
+    function active(){
+      if(!parent.isConnected||token!==sequence||query()!==text||round!==previous.round||
+        selected().length!==refs.length||!refs.every(r=>r.checked))return false;
+      const root=live();
+      if(root?.key!==r.key||!root.data||root.busy||root.error)return false;
+      const current=scopeDocuments(root.key,root.data,currentScope());
+      return current.length===snapshot.size&&current.every(n=>snapshot.get(n.id)===n.version);
     }
-    if(!parent.isConnected||sequence!==token)return;
-    const options=citationRows(selectedDocs,text,hits);
-    // 追问时保留上轮原文，即使这次同一文档命中了另一句。
-    const linked=restored||previous?.sources||seeds;
-    for(const ref of linked){
-      const note=selectedDocs.find(n=>n.id===ref.id&&n.version===ref.version&&n.body.includes(ref.quote));
-      if(note&&!options.some(o=>o.note===note&&o.quote===ref.quote)){
-        options.push({note,quote:ref.quote,score:0,why:previous?"上轮引用":"问题来源"});
+    analysisDialog({...toolRequest(text,refs,steps),title:"AI 补查",beforeSend:active,
+      progress:"正在规划补查…",review:"检查下方步骤。执行时只在本机查找，不会自动发送新原文。",
+      render(raw,output,dialog){
+        const calls=parseCalls(raw,refs.length);
+        if(!calls.length){if(active()){stopped=true;refreshCount();}output.append(el("p","没有需要补查的内容。"));return;}
+        for(const call of calls)output.append(el("p",callText(call)));
+        const execute=button("在本机执行",async()=>{
+          execute.disabled=true;
+          const valid=()=>dialog.open&&active();
+          try{
+            const result=await runHarness(selectedDocs,text,semantic,{
+              threads,memories,active:valid,preserveSelection:true,excluded:picks.filter(p=>p.excluded),
+              extension:{...previous,raw}
+            });
+            if(!valid())throw Error();
+            for(const row of result.rows){
+              if(picks.some(p=>p.excluded&&sameEvidence(p,row)))row.excluded=true;
+            }
+            result.rows.push(...picks.filter(p=>!result.rows.some(row=>sameEvidence(row,p))));
+            const checkedRuns=runs.map(run=>run.input.checked);
+            touched=true;
+            sources.open=true;trace.open=true;
+            paint(result);
+            runs.forEach((run,i)=>run.input.checked=!!checkedRuns[i]);
+            if(result.stopped)status.textContent="没有补到新的原文。";
+            dialog.close();
+          }catch{output.append(el("p","资料或选择已变化，请重新补查。"));}
+        },"primary");
+        output.append(execute);
       }
-    }
-    const recommended=restored?new Set(options.filter(row=>restored.some(s=>s.id===row.note.id&&
-      s.version===row.note.version&&s.quote===row.quote))):defaultCitations(options,linked);
+    });
+  }
+  function paint(result){
+    const text=query(),{rows:options,selected:recommended}=result;
+    ({steps,round,stopped}=result);
+    trace.hidden=!text;
+    trace.replaceChildren(el("summary","查找过程 · "+steps.length+" 步"),...steps.map(s=>el("p",stepText(s))));
+    scope.replaceChildren();runs=[];editor.replaceChildren();
     picks=options.map(row=>({...row,checked:recommended.has(row)})).sort((a,b)=>Number(b.checked)-Number(a.checked));
     let shown=0;
     const more=button("查看更多原文",draw);
@@ -273,9 +391,27 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
       for(const row of picks.slice(shown,shown+20)){
         const {note,quote}=row;
         const {l,input}=check(note.title,row.checked);
-        input.onchange=()=>{touched=true;row.checked=input.checked;refreshCount();};
+        input.onchange=()=>{
+          touched=true;row.checked=input.checked;row.excluded=!row.checked;
+          if(!row.checked&&row.thoughtBox){
+            row.thoughtBox.checked=false;row.includeThought=false;
+          }
+          if(!row.checked)pinned=pinned.filter(ref=>!sameEvidence(ref,row));
+          refreshCount();
+        };
         const card=el("div",null,"questionSource");
-        card.append(l,el("small",[row.why||"其他资料",row.kind].filter(Boolean).join(" · ")),el("p",quote));
+        row.toggle=button(memoryLabel(row),()=>updateMemory(memory.set(row,!remembered(row))));
+        card.append(l,el("small",[row.why||"其他资料",row.kind].filter(Boolean).join(" · ")),row.toggle,el("p",quote));
+        if(note.thought?.trim()){
+          const thought=check("本次附上我的想法，仅供背景");
+          row.thoughtBox=thought.input;
+          thought.input.onchange=()=>{
+            touched=true;row.includeThought=thought.input.checked;
+            if(row.includeThought){row.checked=input.checked=true;row.excluded=false;}
+            refreshCount();
+          };
+          card.append(thought.l,el("small",note.thought.slice(0,400)));
+        }
         scope.append(card);
       }
       shown+=20;
@@ -291,8 +427,9 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
     });
     refreshCount();
     status.textContent=!picks.length?(range.value==="selected"&&!currentScope().ids.length?"请先勾选课题。":"这个范围内还没有可引用的正文。"):
-      !recommended.size?(text?"没有找到相关原文，请换个问法或展开手动选择。":"输入问题自动选材，也可以展开手动选择。"):
+      !recommended.size?(text?"没有找到相关原文，仅保存链接时，请先补充正文。也可展开手动选择。":"输入问题自动选材，也可以展开手动选择。"):
       "本地整理不联网。AI 只在确认后发送预览内容，实验记录仅在本机附入报告。";
+    if(restored)touched=true;
     if(!recommended.size&&range.value==="results"){
       status.append(button("改为查找全部资料",()=>{range.value="all";changeScope();}));
     }
@@ -375,14 +512,14 @@ export function reports(parent,r,topic,visit,save,semantic,{live,restore,initial
       preview.scrollIntoView({block:"nearest"});
       return;
     }
-    const task=prepareQuestion({title,mode,selection,rows:refs,prior:turns,experiments:snapshots,id:uid()});
+    const task=prepareQuestion({title,mode,selection,rows:refs,prior:historyFor(title,refs,turns),experiments:snapshots,id:uid()});
     launchQuestion(task,live,restore);
   }
   changeScope();
   if(initial?.planSources)restored=initial.planSources;
   if(initial?.turns?.length){
     turns=initial.turns;
-    follow.append(el("small","追问「"+turns.at(-1).title.slice(0,55)+"」 · 确认后会附带最近 "+turns.length+" 轮问答"),
+    follow.append(el("small","追问「"+turns.at(-1).title.slice(0,55)+"」 · 仅附上相关的最近问答"),
       button("开始新问题",()=>{clearTurns();preview.replaceChildren();setQuestion("");}));
   }
   if(initial?.claim){

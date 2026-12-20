@@ -99,9 +99,16 @@ export function progressView({visit,openTopic,notify,refresh,storage}){
       const block=section(host,"等待验证");
       for(const row of pending)line(block,place(row.r),row.h.text,()=>show(row));
     }
-    if(docs.length){
+    // 同一文件在本地和 NAS 只展示一次。手机摘录仍可从普通列表和搜索进入。
+    const phone=docs.filter(n=>n.app==="iPhone"&&!n.trash).slice(0,3);
+    if(phone.length){
+      const block=section(host,"来自 iPhone");
+      for(const n of phone)line(block,date(+n.date)||"摘录",n.title,()=>visit(n));
+    }
+    const recent=docs.filter(n=>!phone.includes(n)).slice(0,5);
+    if(recent.length){
       const block=section(host,"最近添加");
-      for(const n of docs.slice(0,5))line(block,date(+n.date)||"摘录",n.title,()=>visit(n));
+      for(const n of recent)line(block,date(+n.date)||"摘录",n.title,()=>visit(n));
     }
   }
   function overview(host,r,t){

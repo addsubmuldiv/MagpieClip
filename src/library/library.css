@@ -249,3 +249,7 @@ body:is([data-layout=cards],[data-layout=table]){--list-default:max(305px,39vw)}
 .related-docs { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:10px 0; }
 .related-docs button { font-size:13px; overflow-wrap:anywhere; height:auto; white-space:normal; text-align:left; }
 .related-docs img { vertical-align:middle; width:46px; height:36px; object-fit:contain; margin-right:8px; border-radius:4px; }
+
+#writeRecordings { max-height:24vh; overflow:auto; }
+.recording { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:12px 0; font-size:14px; }
+.recording audio { max-width:100%; flex:1 1 280px; height:42px; }

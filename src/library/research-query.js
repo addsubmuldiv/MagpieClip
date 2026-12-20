@@ -55,15 +55,23 @@ export function citationRows(docs,question,hits){
   });
 }
 export function defaultCitations(rows,previous=[]){
-  const result=new Set();
-  const add=row=>{if(row&&result.size<6)result.add(row);};
+  const result=new Set(),used=new Set(),seen=new Set();
+  const matches=rows.filter(row=>row.score>0);
+  const limit=Math.min(10,4+Math.ceil(Math.sqrt(matches.length)));
+  let remaining=3000;
+  function add(row){
+    if(!row||result.size>=limit||row.quote.length>remaining)return;
+    const text=row.quote.normalize("NFKC").toLowerCase().trim();
+    if(seen.has(text))return;
+    seen.add(text);used.add(row.note.id);result.add(row);remaining-=row.quote.length;
+  }
   // 追问先保留最近一次引用，留出名额让新资料和不同方向的原文进入候选。
   for(const ref of previous.slice(0,3)){
     add(rows.find(r=>r.note.id===ref.id&&r.note.version===ref.version&&r.quote===ref.quote));
   }
-  const matches=rows.filter(row=>row.score>0);
   add(matches[0]);
   for(const kind of ["反例或限制","观察结果"])add(matches.find(r=>r.kind===kind));
+  for(const row of matches)if(!used.has(row.note.id))add(row);
   for(const row of matches)add(row);
   return result;
 }
@@ -94,6 +102,13 @@ export function questionRows(question,refs,turns){
   const rows=[{title:"用户问题",text:question}];
   for(const {title,text} of turns.slice(-2)){
     rows.push({title:"此前提问",text:title},{title:"此前回答，仅供理解追问，不作为证据",text:text.replace(/\[\d+\]/g,"").slice(0,1200)});
+  }
+  // 想法只在这次回答里作为未核实的背景，不参与检索、编号、记忆或工具规划。
+  const included=new Set();
+  for(const {note,quote,includeThought} of refs){
+    if(includeThought!==true||!note.thought?.trim()||included.has(note.id)||!note.body.includes(quote))continue;
+    included.add(note.id);
+    rows.push({title:"我的想法，仅作背景，不作为证据 · "+note.title.slice(0,80),text:note.thought.slice(0,400)});
   }
   return rows.concat(refs.map(({note,quote},i)=>({title:"["+(i+1)+"] "+note.title.slice(0,160),text:quote})));
 }

@@ -1,5 +1,5 @@
 use super::library::{valid_name, valid_path};
-use super::local::{valid_attachment, MAX_ATTACHMENT};
+use super::{local::valid_attachment,media};
 use percent_encoding::percent_decode_str;
 use quick_xml::{events::Event, Reader};
 use reqwest::{Client, Method, RequestBuilder, Response, Url};
@@ -15,32 +15,7 @@ pub(super) struct Dav {
     password: String,
 }
 
-pub(super) fn endpoint(value: &str) -> Result<Url, String> {
-    let raw = value.trim();
-    let mut url = Url::parse(raw).map_err(|_| "请输入完整的 HTTPS 文件夹地址")?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || url.password().is_some()
-        || !url.username().is_empty()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() == "/"
-        || raw.contains('\\')
-        || raw.chars().any(char::is_control)
-        || raw.split('/').any(|s| {
-            let decoded = percent_decode_str(s).decode_utf8_lossy();
-            matches!(decoded.as_ref(), "." | "..")
-                || decoded.contains(['/', '\\'])
-                || decoded.chars().any(char::is_control)
-        })
-    {
-        return Err("请填写 NAS 上的 HTTPS 文件夹地址，账号与密码分开填写".into());
-    }
-    if !url.path().ends_with('/') {
-        url.path_segments_mut().unwrap().push("");
-    }
-    Ok(url)
-}
+pub(super) use super::nas_wire::endpoint;
 
 pub(super) const ACCESS_DENIED: &str = "NAS 拒绝访问，请检查账号、密码和文件夹权限";
 
@@ -321,14 +296,14 @@ impl Dav {
         if res.status().as_u16() != 200 {
             return Err("NAS 附件读取失败".into());
         }
-        response_bytes(res, MAX_ATTACHMENT).await
+        response_bytes(res, media::limit(path)).await
     }
 
     pub async fn create_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        if bytes.len() > MAX_ATTACHMENT {
-            return Err("附件超过 3 MiB".into());
+        if bytes.len() > media::limit(path) {
+            return Err("附件过大".into());
         }
-        let mime = if path.ends_with(".png") {
+        let mime = if media::is_audio(path) { "application/octet-stream" } else if path.ends_with(".png") {
             "image/png"
         } else {
             "image/jpeg"

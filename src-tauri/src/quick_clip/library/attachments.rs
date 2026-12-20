@@ -1,18 +1,10 @@
-//! 只解析摘录末尾的托管图片，存储层不接受任意 URL 或相对路径。
+//! 只解析摘录末尾的托管图片和录音，存储层不接受任意 URL 或相对路径。
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{borrow::Cow, collections::BTreeSet, path::Path};
 
 const DIR: &str = "attachments";
-const PREFIX: &str = "![MagpieClip](";
-
-fn reference(line: &str) -> Option<&str> {
-    let mut path = line.strip_prefix(PREFIX)?.strip_suffix(')')?;
-    while let Some(rest) = path.strip_prefix("../") {
-        path = rest;
-    }
-    local::valid_attachment(path).then_some(path)
-}
+use crate::quick_clip::media::{self, reference, PHOTO, RECORDING};
 pub(super) fn links(raw: &str) -> BTreeSet<&str> {
     raw.lines()
         .rev()
@@ -21,10 +13,15 @@ pub(super) fn links(raw: &str) -> BTreeSet<&str> {
         .collect()
 }
 fn link(note: &str, path: &str) -> String {
-    format!("{PREFIX}{}{path})", "../".repeat(note.matches('/').count()))
+    let prefix = if media::is_audio(path) {
+        RECORDING
+    } else {
+        PHOTO
+    };
+    format!("{prefix}{}{path})", "../".repeat(note.matches('/').count()))
 }
 pub(super) fn rebase(raw: &str, note: &str) -> String {
-    if !raw.contains(PREFIX) {
+    if !raw.contains(PHOTO) && !raw.contains(RECORDING) {
         return raw.to_owned();
     }
     let mut offset = raw.len();
@@ -51,7 +48,7 @@ pub(super) fn rebase(raw: &str, note: &str) -> String {
 }
 fn verify(path: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
     let digest = format!("{:x}", Sha256::digest(&data));
-    if !local::valid_attachment(path) || !split(path).1.starts_with(&digest) {
+    if data.is_empty() || !local::valid_attachment(path) || !split(path).1.starts_with(&digest) {
         return Err("附件内容与文件名不符，未覆盖已有文件".into());
     }
     Ok(data)
@@ -145,7 +142,13 @@ pub(in crate::quick_clip) async fn externalize<'a>(
     if !next.ends_with('\n') {
         next.push_str(nl)
     }
-    next.push_str(nl);
+    // 迁移旧图时保留尾部录音与图片的连续性，避免录音链接被误当作正文。
+    if links(&next).is_empty() {
+        next.push_str(nl);
+    } else {
+        next.truncate(next.trim_end_matches(['\r', '\n']).len());
+        next.push_str(nl);
+    }
     for value in values {
         let (kind, b64) = value.split_once(',').ok_or(invalid)?;
         if b64.len() > 4 * 1024 * 1024 {
@@ -258,10 +261,47 @@ pub async fn library_attachment(
     name: String,
     file: String,
 ) -> Result<String, String> {
+    if media::is_audio(&file) {
+        return Err("请选择图片".into());
+    }
+    let bytes = read_media(app, window, name, &file).await?;
+    let mime = if file.ends_with(".jpg") {
+        "jpeg"
+    } else {
+        "png"
+    };
+    Ok(format!(
+        "data:image/{mime};base64,{}",
+        STANDARD.encode(bytes)
+    ))
+}
+
+// 音频可能比图片大得多。通过二进制 IPC 按需读取，不进缩略图缓存。
+#[tauri::command]
+pub async fn library_audio(
+    app: AppHandle,
+    window: WebviewWindow,
+    name: String,
+    file: String,
+) -> Result<tauri::ipc::Response, String> {
+    if !media::is_audio(&file) {
+        return Err("请选择录音".into());
+    }
+    read_media(app, window, name, &file)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+async fn read_media(
+    app: AppHandle,
+    window: WebviewWindow,
+    name: String,
+    file: &str,
+) -> Result<Vec<u8>, String> {
     check(&window)?;
     let loc = current(&app)?;
     let (nas, note) = place(&loc, &name)?;
-    let path = join(DIR, &file);
+    let path = join(DIR, file);
     if !valid_name(split(note).1) || !local::valid_attachment(&path) {
         return Err("附件路径无效".into());
     }
@@ -274,13 +314,5 @@ pub async fn library_attachment(
     } else {
         get(&loc, nas, &path).await?
     };
-    let mime = if file.ends_with(".jpg") {
-        "jpeg"
-    } else {
-        "png"
-    };
-    Ok(format!(
-        "data:image/{mime};base64,{}",
-        STANDARD.encode(bytes)
-    ))
+    Ok(bytes)
 }

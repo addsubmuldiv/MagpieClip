@@ -63,15 +63,23 @@ function mentions(text,term){
 
 // 只索引原始叙述。代码示例、Markdown 图片、含凭据的链接不参与引用。
 export function* sentences(body){
+  for(const {text} of segments(body))yield text;
+}
+// 保留原文坐标。跨句命中只能合并同一行相邻的两段，不能跨过围栏或跳过的内容。
+export function* segments(body){
   let fence="";
-  for(const line of body.split("\n")){
+  for(const row of body.matchAll(/[^\n]+/g)){
+    const line=row[0];
     const mark=/^\s*(\x60{3,}|~{3,})/.exec(line)?.[1];
     if(fence){if(mark?.startsWith(fence))fence="";continue;}
     if(mark){fence=mark;continue;}
     if(/^(?: {4}|\t|\s*(?:#|!\[|<|https?:\/\/))/.test(line)||/data:image\/|:\/\/[^\s/]+@/i.test(line))continue;
     for(const part of line.matchAll(/[^\r\n。！？!?]{1,280}(?:[。！？!?]+|$)?/gu)){
       const text=part[0].trim();
-      if(text.length>=3&&/\p{L}/u.test(text))yield text;
+      if(text.length>=3&&/\p{L}/u.test(text)){
+        const start=row.index+part.index+part[0].indexOf(text);
+        yield {text,start,end:start+text.length};
+      }
     }
   }
 }

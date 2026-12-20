@@ -90,8 +90,16 @@ fn migrate_and_sync_binary_attachments_both_ways() {
     let old = "---\nimage: \"data:image/png;base64,iVBORw0KGgoA\"\n---\n## 摘录\n\nold\n";
     let png = b"\x89PNG\r\n\x1a\n\x00";
     let jpg = b"\xff\xd8\xff\x00";
+    // 录音可能超过图片的 3 MiB 和 Markdown 的 4 MiB 上限。
+    let from_phone = vec![0x42; 4 * 1024 * 1024 + 1];
+    let from_pc = b"RIFF...WAVE...PC";
+    let voice_down = format!("attachments/{:x}.m4a", Sha256::digest(&from_phone));
+    let voice_up = format!("attachments/{:x}.wav", Sha256::digest(from_pc));
     let down = format!("attachments/{:x}.png", Sha256::digest(png));
     let up = format!("attachments/{:x}.jpg", Sha256::digest(jpg));
+    fs::create_dir_all(nas.join("attachments")).unwrap();
+    fs::write(nas.join(&voice_down), &from_phone).unwrap();
+    let old = format!("{old}\n[原始录音]({voice_down})\n\n");
     fs::write(nas.join("old.md"), old).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -121,14 +129,18 @@ fn migrate_and_sync_binary_attachments_both_ways() {
         assert!(raw.contains(&format!("![MagpieClip]({down})")));
         assert_eq!(listing.rows[0].raw, raw);
         assert_eq!(fs::read(nas.join(&down)).unwrap(), png);
+        assert!(raw.contains(&format!("[原始录音]({voice_down})\n![MagpieClip]")));
         fs::create_dir_all(loc.local.join("attachments")).unwrap();
         fs::write(loc.local.join(&up), jpg).unwrap();
-        let upload = format!("new\n\n![MagpieClip]({up})\n");
+        fs::write(loc.local.join(&voice_up), from_pc).unwrap();
+        let upload = format!("new\n\n[原始录音]({voice_up})\n![MagpieClip]({up})\n");
         fs::write(loc.local.join("new.md"), &upload).unwrap();
         for n in [1, 0] {
             if n == 0 {
                 fs::remove_file(loc.local.join(&down)).unwrap();
                 fs::remove_file(nas.join(&up)).unwrap();
+                fs::remove_file(loc.local.join(&voice_down)).unwrap();
+                fs::remove_file(nas.join(&voice_up)).unwrap();
             }
             let report = sync::synchronize(&loc, |_, _| {}).await.unwrap();
             assert!(report.skipped.is_empty(), "{:?}", report.skipped);
@@ -138,8 +150,54 @@ fn migrate_and_sync_binary_attachments_both_ways() {
             assert_eq!(fs::read_to_string(nas.join("new.md")).unwrap(), upload);
             assert_eq!(fs::read(loc.local.join(&down)).unwrap(), png);
             assert_eq!(fs::read(nas.join(&up)).unwrap(), jpg);
+            assert_eq!(fs::read(loc.local.join(&voice_down)).unwrap(), from_phone);
+            assert_eq!(fs::read(nas.join(&voice_up)).unwrap(), from_pc);
         }
+        let export = tempfile::tempdir().unwrap();
+        let note = Note {
+            nas: false,
+            path: "old.md".into(),
+            etag: String::new(),
+            raw: attachments::rebase(&raw, "interviews/old.md"),
+        };
+        assert!(note.raw.contains("[原始录音](../attachments/"));
+        attachments::export(&loc, &note, export.path(), "interview.md")
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(export.path().join("interview.md")).unwrap(),
+            raw
+        );
+        assert_eq!(
+            fs::read(export.path().join(voice_down)).unwrap(),
+            from_phone
+        );
+        assert_eq!(fs::read(export.path().join(down)).unwrap(), png);
     });
     drop(TcpStream::connect(addr).unwrap());
     peer.join().unwrap();
+}
+
+#[test]
+fn audio_links_only_rebase_valid_trailing_recordings() {
+    let hash = "a".repeat(64);
+    let voice = format!("attachments/{hash}.m4a");
+    let picture = format!("attachments/{hash}.jpg");
+    let data = format!(
+        "[原始录音](attachments/{hash}.wav)\r\n正文\r\n[原始录音]({voice})\r\n![MagpieClip]({picture})\r\n"
+    );
+    let moved = attachments::rebase(&data, "one/two/n.md");
+    assert!(moved.starts_with(&format!("[原始录音](attachments/{hash}.wav)")));
+    assert!(moved.contains(&format!("[原始录音](../../{voice})\r\n")));
+    assert_eq!(attachments::rebase(&moved, "n.md"), data);
+    assert_eq!(attachments::links(&moved).len(), 2);
+    for bad in [
+        format!("![MagpieClip]({voice})"),
+        format!("[原始录音]({picture})"),
+        format!("[原始录音](https://example.org/{voice})"),
+        format!("[原始录音](attachments/../{voice})"),
+        format!("[原始录音]({voice}.exe)"),
+    ] {
+        assert!(attachments::links(&bad).is_empty());
+    }
 }

@@ -1,0 +1,104 @@
+name: MagpieClip
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    PRODUCT_NAME: "$(TARGET_NAME)"
+    TARGETED_DEVICE_FAMILY: "1"
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    ALWAYS_SEARCH_USER_PATHS: NO
+    CODE_SIGN_STYLE: Automatic
+    ARCHS: arm64
+targets:
+  MagpieClip:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Generated/Assets.xcassets
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: MagpieClip
+        CFBundleLocalizations: [zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: 连接你选择的局域网 NAS，在手机和电脑间同步个人知识库。
+        NSMicrophoneUsageDescription: 录制语音并保留原音，方便回听和校对。保存后录音随记录一起同步。
+        NSSpeechRecognitionUsageDescription: 在本机将口述或选中的录音转成可编辑的文字。
+        NSCameraUsageDescription: 拍照保存到记录，或扫描电脑上的 AI 配置码。
+        NSPhotoLibraryUsageDescription: 选择要保存到摘录的图片。
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Xcode 27 要求声明场景，当前 Tao 根据此开关注册自己的场景代理。
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations: {}
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Shared.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: app.magpieclip.mobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: "$(inherited) -lc++ -lmagpieclip_mobile"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(BUILT_PRODUCTS_DIR)"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SWIFT_OBJC_BRIDGING_HEADER: App/MagpieBridge.h
+    preBuildScripts:
+      - name: Build MagpieClip
+        script: bash "$SRCROOT/build.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles: ["$(BUILT_PRODUCTS_DIR)/libmagpieclip_mobile.a"]
+    dependencies:
+      - target: MagpieShare
+        embed: true
+      - sdk: WebKit.framework
+      - sdk: Security.framework
+      - sdk: UIKit.framework
+    scheme:
+      gatherCoverageData: false
+      testTargets: [CaptureUITests]
+  MagpieShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Shared.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: app.magpieclip.mobile.share
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/ShareInfo.plist
+      properties:
+        CFBundleDisplayName: MagpieClip
+        CFBundleLocalizations: [zh-Hans]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 8
+  CaptureUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.magpieclip.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MagpieClip
+    dependencies:
+      - target: MagpieClip

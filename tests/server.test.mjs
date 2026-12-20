@@ -10,7 +10,8 @@ import {createService} from "../server/http.mjs";
 import {connect,mcp} from "../server/client.mjs";
 import {decode,digest,md,research,history} from "../server/store.mjs";
 import {loadResearch} from "../src/library/research-store.js";
-import {parse} from "../src/library/notes.js";
+import {parse,patchNote} from "../src/library/notes.js";
+import {formatMobileNote} from "../src/core/clip-format.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const admin=(dir,...args)=>execFileSync(process.execPath,["server/admin.mjs",...args],{cwd:root,env:{...process.env,MAGPIE_DATA:dir},encoding:"utf8",stdio:"pipe"}).trim();
@@ -406,6 +407,34 @@ async function adminServer(t){
   return {dir,owner,run,invite,endpoint:{address,ca:owner.ca}};
 }
 
+// 只验证文件兼容性和服务协议，手机格式由测试客户端代为上传。
+test("手机图文经 NAS 回读后可由桌面补记，旧副本不能覆盖新版本",{skip},async t=>{
+  const {owner:desktop,invite}=await adminServer(t);
+  const upload=await invite("owner","write","采集测试");
+  const capture={id:"c".repeat(32),created:"2026-12-01T04:05:06.000Z",title:"渡轮",
+    body:"首班船七点出发",note:"核对天气",source:"https://example.org/ferry",count:1};
+  const name=digest(png)+".png",file=capture.id+".md";
+  const raw=formatMobileNote({capture,files:[name]});
+  const before=await revision(desktop);
+  await upload.request("MKCOL","attachments/","",create);
+  await upload.request("PUT","attachments/"+name,png,create);
+  await upload.request("PUT",file,raw,create);
+  assert.notEqual(await revision(desktop),before);
+  const first=parse({name:"nas:"+file,...await desktop.read(file)});
+  assert.equal(first.thought,capture.note);
+  assert.deepEqual(first.images,[name]);
+  assert.deepEqual((await desktop.request("GET","attachments/"+first.images[0])).data,png);
+  const edited=patchNote(first,{thought:"已核对天气",later:true});
+  const condition={"If-Match":'"'+first.version+'"'};
+  await desktop.request("PUT",file,edited,condition);
+  await assert.rejects(upload.request("PUT",file,raw,condition),/412/);
+  const next=parse({name:"local:"+file,...await upload.read(file)});
+  assert.equal(next.thought,"已核对天气");
+  assert.equal(next.later,true);
+  assert.deepEqual(next.images,first.images);
+  for(const key of ["magpieId","source","body","created","app"])assert.equal(next[key],first[key]);
+});
+
 test("Admin access belongs only to explicitly approved full-access owner devices",{skip},async t=>{
   const {dir,owner,run,invite}=await adminServer(t);
   const add={action:"add-user",user:"alice",name:"小明"};
@@ -614,4 +643,40 @@ test("Login and password changes share a failure limit without blocking paired a
   await assert.rejects(password(owner,"Test-新密码-456",secret),/429/);
   assert.equal((await account(owner)).devices.length,1);
   assert.equal((await libraries(owner)).canAdmin,true);
+});
+
+test("原始录音随校对保留，独立限制大小、摘要、权限、版本和备份",{skip},async t=>{
+  const {dir,owner:pc,invite}=await adminServer(t);
+  const mobile=await invite("owner","write","录音上传");
+  const bytes=Buffer.alloc(9*1024*1024,82);
+  const name=digest(bytes)+".m4a",pathName="attachments/"+name;
+  const file="clip-"+"6".repeat(32)+".md";
+  const raw=formatMobileNote({capture:{id:"6".repeat(32),title:"",created:"2026-12-01T00:00:00Z",
+    body:"清晨出发",count:0,audio:[name],source:"",note:""},files:[]});
+  await mobile.request("MKCOL","attachments/","",create);
+  await assert.rejects(mobile.request("PUT",pathName,"tampered",create),/422/);
+  await assert.rejects(mobile.request("PUT",pathName+".exe","bad",create),/403/);
+  await assert.rejects(mobile.request("PUT","attachments/"+digest(bytes)+".png",bytes.subarray(0,3500000),create),/422/);
+  const before=await revision(pc);
+  await mobile.request("PUT",pathName,bytes,create);
+  assert.notEqual(before,await revision(pc));
+  assert.equal((await pc.request("HEAD",pathName)).tag,'"'+digest(bytes)+'"');
+  await assert.rejects(mobile.request("PUT",pathName,bytes,create),/412/);
+  await mobile.request("PUT",file,raw,create);
+  const n=parse({name:"nas:"+file,...await pc.read(file)});
+  assert.deepEqual(n.audio,[name]);
+  assert.equal(digest((await pc.request("GET",pathName)).data),digest(bytes));
+  await pc.request("PUT",file,patchNote(n,{body:"清晨七点出发"}),{"If-Match":'"'+n.version+'"'});
+  const edited=parse({name:"nas:"+file,...await mobile.read(file)});
+  assert.deepEqual(edited.audio,[name]);
+  assert.equal(edited.body.trim(),"清晨七点出发");
+  await assert.rejects(mobile.request("DELETE",pathName,"",{"If-Match":'"'+digest(bytes)+'"'}),/403/);
+  const backup=dir+"-audio-backup";
+  t.after(()=>fs.rmSync(backup,{recursive:true,force:true}));
+  const check=JSON.parse(admin(dir,"export",backup,"--apply"));
+  assert.ok(check.attachments.includes(pathName));
+  assert.deepEqual(check.conflicts,[]);
+  assert.equal(digest(fs.readFileSync(path.join(backup,pathName))),digest(bytes));
+  fs.unlinkSync(path.join(backup,pathName));
+  assert.deepEqual(JSON.parse(admin(dir,"import",backup)).missing,[pathName]);
 });

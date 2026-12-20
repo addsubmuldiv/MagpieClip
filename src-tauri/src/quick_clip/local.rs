@@ -8,22 +8,10 @@ use std::{
 };
 
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
-pub(super) const MAX_ATTACHMENT: usize = 3 * 1024 * 1024;
-
 pub(super) fn valid_attachment(path: &str) -> bool {
-    let Some((digest, ext)) = path
-        .strip_prefix("attachments/")
-        .and_then(|name| name.split_once('.'))
-    else {
-        return false;
-    };
-    matches!(ext, "png" | "jpg")
-        && digest.len() == 64
-        && digest
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    path.strip_prefix("attachments/")
+        .is_some_and(super::media::valid_name)
 }
-
 const CONFLICT: &str = "摘录已变化，请刷新后重试";
 // 同一应用内不同窗口的校验和提交串行执行，外部修改在提交前再次检查。
 static MUTATION: Mutex<()> = Mutex::new(());
@@ -103,10 +91,10 @@ pub(super) fn entries(root: &Path, dir: &str) -> Result<Vec<(String, bool)>, Str
     Ok(rows)
 }
 
-fn regular(path: &Path) -> Result<Metadata, String> {
+fn regular(path: &Path, limit: u64) -> Result<Metadata, String> {
     let m = fs::symlink_metadata(path).map_err(err)?;
-    if linked(&m) || !m.is_file() || m.len() > MAX_SIZE {
-        return Err("请选择不超过 4 MB 的普通 Markdown 文件".into());
+    if linked(&m) || !m.is_file() || m.len() > limit {
+        return Err("文件无效或超过大小限制".into());
     }
     Ok(m)
 }
@@ -123,11 +111,11 @@ pub(super) fn read_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     if !valid_attachment(path) {
         return Err("附件路径无效".into());
     }
-    Ok(read_file(target(root, path, false)?, MAX_ATTACHMENT)?.0)
+    Ok(read_file(target(root, path, false)?, super::media::limit(path))?.0)
 }
 
 fn read_file(p: PathBuf, limit: usize) -> Result<(Vec<u8>, Metadata), String> {
-    regular(&p)?;
+    regular(&p, limit as u64)?;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -156,8 +144,8 @@ fn read_file(p: PathBuf, limit: usize) -> Result<(Vec<u8>, Metadata), String> {
 }
 
 pub(super) fn create_bytes(root: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
-    if !valid_attachment(path) || bytes.len() > MAX_ATTACHMENT {
-        return Err("附件路径无效或超过 3 MiB".into());
+    if !valid_attachment(path) || bytes.is_empty() || bytes.len() > super::media::limit(path) {
+        return Err("附件路径无效或文件过大".into());
     }
     write_file(root, path, bytes, None, false)
 }
@@ -192,7 +180,7 @@ fn write_file(
     let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(err)?;
     tmp.write_all(body).map_err(err)?;
     if expected.is_some() {
-        let perms = regular(&dest)?.permissions();
+        let perms = regular(&dest, MAX_SIZE)?.permissions();
         if perms.readonly() {
             return Err("摘录为只读文件".into());
         }
@@ -302,10 +290,17 @@ mod tests {
             assert!(read_bytes(root, bad).is_err());
         }
         let jpg = path.replace(".png", ".jpg");
-        let big = vec![0; MAX_ATTACHMENT + 1];
+        let big = vec![0; crate::quick_clip::media::MAX_IMAGE + 1];
         assert!(create_bytes(root, &jpg, &big).is_err());
         fs::write(root.join(&jpg), big).unwrap();
         assert!(read_bytes(root, &jpg).is_err());
+        let audio = path.replace(".png", ".m4a");
+        assert!(create_bytes(root, &audio, &[]).is_err());
+        let large = fs::File::create(root.join(&audio)).unwrap();
+        large
+            .set_len(crate::quick_clip::media::MAX_AUDIO as u64 + 1)
+            .unwrap();
+        assert!(read_bytes(root, &audio).is_err());
     }
 
     #[test]

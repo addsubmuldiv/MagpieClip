@@ -51,6 +51,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
   workspace.hidden=true;workspace.setAttribute("role","main");
   document.body.append(workspace);
   const repository=createResearchStorage(storage,refresh);
+  let offline=false;
   let roots=new Map(),targetName="",feedback=null,hub=null,libraryId="";
   const progress=progressView({visit,notify,storage:deviceStore,
     openTopic:(r,t,tab)=>center(r,topicFile(t),tab),
@@ -164,7 +165,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       list.append(row);
     }
     const firstError=[...roots.values()].find(r=>r.error&&(!r.shared||preferred()?.error));
-    const all=action(firstError?"课题读取异常 · 查看":items.length?"查看全部课题 →":"管理课题 →",()=>center(firstError||hub?.root),"topicAll");
+    const all=action(firstError?(offline&&firstError.key==="nas"?"联网后更新课题":"课题读取异常 · 查看"):items.length?"查看全部课题 →":"管理课题 →",()=>center(firstError||hub?.root),"topicAll");
     list.append(all);
     $("today").classList.toggle("active",hub?.page==="today");
     button.classList.toggle("active",!!hub&&hub.page!=="today"&&!list.querySelector(".active"));
@@ -185,6 +186,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
     const last=libraryId===result.status?.identity?hub:null;
     if(!last&&(!currentPage||libraryId!==result.status?.identity))close();
     document.querySelectorAll("dialog.researchDialog,dialog.researchClassify").forEach(d=>d.close());
+    offline=result.status?.nas==="offline";
     roots=repository.replace(result,notes,repair);
     const identity=result.status?.identity;
     progress.context(identity);
@@ -333,7 +335,7 @@ export function mountResearch({semantic,storage,notify,openNote,markdown,reload,
       if(t&&!root.data.rules.topics.some(x=>x.id===t.id))return notify("原课题已移出，请重新选择。");
       center(root,page,tab,false,state);
     };
-    hub.refreshQuestion=reports(hub.content,r,t,visit,write,semantic,{live,restore,initial:hub.question});
+    hub.refreshQuestion=reports(hub.content,r,t,visit,write,semantic,{live,restore,initial:hub.question,identity});
   }
   function center(r=preferred(),page="home",tab="概览",preserve=false,question=null){
     if(!r)return notify("请先读取知识库。");

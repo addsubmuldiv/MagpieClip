@@ -1,0 +1,13 @@
+{
+  "productName": "MagpieClip",
+  "version": "0.1.0",
+  "identifier": "app.magpieclip.mobile",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [{ "label": "main", "title": "MagpieClip" }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; img-src 'self' data: blob:"
+    }
+  },
+  "bundle": { "icon": ["../../src-tauri/icons/icon.png"], "iOS": { "minimumSystemVersion": "17.0" } }
+}

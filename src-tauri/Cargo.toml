@@ -10,6 +10,8 @@ default-run = "magpieclip"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ring = "0.17"
+qrcode = { version = "0.14.1", default-features = false, features = ["image"] }
 # 摘录文件名、知识库时间戳和本地日期运算。
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 quick-xml = "0.41"
@@ -136,6 +138,3 @@ wry = { path = "../vendor/wry" }
 strip = true
 lto = true
 codegen-units = 1
-
-[dev-dependencies]
-qrcode = { version = "0.14.1", features = ["image"] }

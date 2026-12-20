@@ -3,7 +3,7 @@ import https from "node:https";
 import {createHash,randomUUID} from "node:crypto";
 import {createInterface} from "node:readline";
 import {createInterface as prompt} from "node:readline/promises";
-import {valid,note} from "./store.mjs";
+import {valid,note,audio,maxAudio} from "./store.mjs";
 import {parseArgs} from "node:util";
 
 const commands=[
@@ -25,11 +25,12 @@ export function connect({address,ca,id,token,libraryId="personal"}){
       const options={method,ca:"-----BEGIN CERTIFICATE-----\n"+ca.match(/.{1,64}/g).join("\n")+"\n-----END CERTIFICATE-----\n",
         headers:{...auth,...headers,"Content-Length":Buffer.byteLength(body)}};
       const req=https.request(url,options,res=>{
+        const limit=url.pathname.startsWith(root.pathname)&&audio(url.pathname.slice(root.pathname.length))?maxAudio:8388608;
         const chunks=[];let total=0;
         res.on("error",reject);
         res.on("data",data=>{
           total+=data.length;
-          if(total>8388608)res.destroy(Error("结果过大"));else chunks.push(data);
+          if(total>limit)res.destroy(Error("结果过大"));else chunks.push(data);
         });
         res.on("end",()=>{
           if(res.statusCode<200||res.statusCode>=300)return reject(Error("未完成请求 "+res.statusCode));

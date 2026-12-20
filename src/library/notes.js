@@ -1,3 +1,4 @@
+import {audioType} from "../core/recordings.js";
 import {withSummary,withoutSummary} from "../shared/summary.js";
 export const key = s => s.normalize("NFKC").toLowerCase();
 export const split = s => [...new Map(s.split(/[,，、\n]/).map(x => x.trim().replace(/^#+/, "")).filter(Boolean).map(x => [key(x), x])).values()];
@@ -20,22 +21,24 @@ function parts(raw) {
   const lines = textBody.split("\n");
   let end = lines.length;
   while (end && !lines[end-1].trim()) end--;
-  const files = [];
+  const files = [], audio = [];
   while (end) {
     const match = /^!\[MagpieClip\]\((?:\.\.\/)*attachments\/([0-9a-f]{64}\.(?:png|jpg))\)\r?$/.exec(lines[end-1]);
-    if (!match) break;
-    files.push(match[1]);
+    const recording = /^\[原始录音\]\((?:\.\.\/)*attachments\/([a-f0-9]{64}\.[a-z0-9]+)\)\r?$/.exec(lines[end-1]);
+    if (match) files.push(match[1]);
+    else if (recording && audioType(recording[1])) audio.push(recording[1]);
+    else break;
     end--;
   }
   let body = textBody;
-  if (files.length) body = lines.slice(0,end).join("\n").replace(/\r$/, "");
+  if (files.length || audio.length) body = lines.slice(0,end).join("\n").replace(/\r$/, "");
   const suffix=textBody.slice(body.length);
   const clean=position==="bottom"?withoutSummary(body,summary,position,nl):body;
-  return {bom,nl,header,rest,sections,body:clean,files:files.reverse(),suffix,position,managed:rest!==original||body!==clean};
+  return {bom,nl,header,rest,sections,body:clean,files:files.reverse(),audio:audio.reverse(),suffix,position,managed:rest!==original||body!==clean};
 }
 const normalize = text => text.replace(/\r\n/g, "\n");
 export function parse(row) {
-  const {header, body, sections, files,position} = parts(row.raw);
+  const {header, body, sections, files,audio,position} = parts(row.raw);
   const meta = {};
   for (const line of header.split(/\r?\n/)) {
     const m = /^(title|tags|created|app|source|summary|folder|favorite|pinned|later|read|image|magpieId|magpieOriginal|magpieDocument):\s*(.*)$/.exec(line);
@@ -53,7 +56,7 @@ export function parse(row) {
   if(typeof meta.image==="string" && /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(meta.image)) images.unshift(meta.image);
   return {...row, magpieId:typeof meta.magpieId==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/.test(meta.magpieId)?meta.magpieId:"",
     magpieOriginal:typeof meta.magpieOriginal==="string"?meta.magpieOriginal:"", created:String(meta.created || ""), magpieDocument:meta.magpieDocument, title, body:normalize(body), thought, source, app, tags, date, search, summary, folder,
-    summaryPosition:position, images, image:images[0] || "",
+    summaryPosition:position, audio, images, image:images[0] || "",
     later:meta.later === true, read:meta.read === true,
     favorite:meta.favorite === true, pinned:meta.pinned === true};
 }
@@ -87,7 +90,7 @@ export function patchNote(note, changes) {
   const content=bom+head+prefix+next;
   const marked=managed||"summary" in changes||"summaryPosition" in changes
     ?withSummary(content,changes.summary??note.summary,changes.summaryPosition??note.summaryPosition):content;
-  return marked+(next && suffix.startsWith("!") ? nl + nl : "")+suffix;
+  return marked+(next && (suffix.startsWith("!") || suffix.startsWith("[原始录音](")) ? nl + nl : "")+suffix;
 }
 
 // 仅折叠两个位置中路径和版本均一致的副本。文件夹视图仍可访问每一份文件。

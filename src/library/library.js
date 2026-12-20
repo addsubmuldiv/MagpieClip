@@ -3,7 +3,7 @@ import {resolveEdit} from "../core/draft-library.js";
 import {chooseDocument,resolveDocument,validLink} from "../shared/documentLinks";
 import "./pane-widths.js";
 import "../shared/documentLinks.css";
-import {attachmentImage,clearAttachments} from "./attachments.js";
+import {attachmentImage,clearAttachments,recordingPlayers} from "./attachments.js";
 import {createLibrary} from "../core/library.js";
 import {mountSync} from "./sync.js";
 import {backgroundRefresh} from "./background-refresh.js";
@@ -295,6 +295,7 @@ function list(){
       card.title=n.title+" · "+place(n.folder);
     }
     highlight(card);
+    if(n.audio?.length)card.querySelector("b").prepend(el("span",n.audio.length===1?"录音":n.audio.length+" 段录音","semantic-match"));
     if(hit){
       card.querySelector("b").prepend(el("span","语义相近","semantic-match"));
       card.title=(card.title||n.title)+"\n"+summary;
@@ -384,7 +385,8 @@ function read(){
   const title=el("h1",n.title);
   if(!n.trash&&!sync.readOnly){
     title.title="双击编辑标题";title.ondblclick=()=>write(n,"title");
-    const editButton=button("编辑",()=>write(n)),favorite=button(n.favorite?"已收藏":"收藏",()=>toggle(n,"favorite"));
+    const editLabel=n.audio?.length?(n.body.trim()?"校对转写":"补充转写"):"编辑";
+    const editButton=button(editLabel,()=>write(n,n.audio?.length?"body":"title")),favorite=button(n.favorite?"已收藏":"收藏",()=>toggle(n,"favorite"));
     editButton.prepend(icon("edit"));favorite.prepend(icon("favorites"));
     if(n.favorite)favorite.className="starred";
     toolbar.append(editButton,favorite);
@@ -395,6 +397,14 @@ function read(){
   toolbar.append(more);
   const where=el("small",place(n.folder)+(n.replica?" · 两处相同，修改后需同步":"")+(n.trash?" · 删除于 "+new Date(n.trash.deletedAt).toLocaleString():""));
   root.append(toolbar,meta,where,title);
+  if(n.audio?.length){
+    const playback=el("div");
+    playback.id="readerRecordings";
+    playback.dataset.name=n.name;
+    playback.dataset.version=n.version||"";
+    playback.append(...recordingPlayers(n));
+    root.append(playback);
+  }
   const summary=el("p",n.summary,"summary");
   const showSummary=n.summary.trim()&&![n.title.trim(),n.body.trim()].includes(n.summary.trim());
   if(showSummary&&n.summaryPosition!=="bottom")root.append(summary);
@@ -824,7 +834,19 @@ function write(n,focus="title",ai=false,entry=null){
   const originalIdentity=identity;
   const d=$("write"),form=d.querySelector("form"),fields=["title","source","summary","tags","thought","body"];
   for(const name of fields)$(name+"Input").value=name==="tags"?n.tags.join("，"):n[name];
-  $("bodyInput").required=!n.image;
+  $("bodyInput").required=!n.image&&!n.audio?.length;
+  $("bodyLabelText").textContent=n.audio?.length?"转写文字 · 可边听边改":"正文 · Markdown";
+  // 复用阅读页的播放器，进入校对时保留进度，也避免再次从 NAS 读取整段录音。
+  const recordings=$("writeRecordings"),reader=$("readerRecordings");
+  const reuse=n.audio?.length&&reader?.dataset.name===n.name&&reader.dataset.version===(n.version||"");
+  recordings.hidden=!n.audio?.length;
+  document.querySelectorAll("audio").forEach(player=>player.pause());
+  recordings.replaceChildren(...(reuse?reader.children:recordingPlayers(n)));
+  d.onclose=()=>{
+    recordings.querySelectorAll("audio").forEach(player=>player.pause());
+    if(reuse&&reader.isConnected)reader.replaceChildren(...recordings.children);
+    else recordings.replaceChildren();
+  };
   let summaryPosition=n.summaryPosition;
   const values=()=>({...Object.fromEntries(fields.map(name=>[name,$(name+"Input").value])),summaryPosition});
   const before=values(),initial=JSON.stringify(before),dir=directory();
@@ -834,7 +856,7 @@ function write(n,focus="title",ai=false,entry=null){
   const preview=$("preview");
   preview.hidden=true;$("bodyLabel").hidden=false;$("previewToggle").textContent="预览 Markdown";
   $("previewToggle").onclick=()=>{
-    if(preview.hidden&&!n.image&&!$("bodyInput").value.trim())return $("bodyInput").focus();
+    if(preview.hidden&&!n.image&&!n.audio?.length&&!$("bodyInput").value.trim())return $("bodyInput").focus();
     preview.hidden=!preview.hidden;$("bodyLabel").hidden=!preview.hidden;
     $("previewToggle").textContent=preview.hidden?"预览 Markdown":"继续编辑";
     preview.replaceChildren();
@@ -867,7 +889,7 @@ function write(n,focus="title",ai=false,entry=null){
     e.preventDefault();
     if($("writeSave").disabled)return;
     const data=values();
-    if(!data.title.trim()||(!data.body.trim()&&!n.image)){$("writeError").textContent="请填写标题和正文。";return;}
+    if(!data.title.trim()||(!data.body.trim()&&!n.image&&!n.audio?.length)){$("writeError").textContent="请填写标题和正文。";return;}
     form.inert=$("writeSave").disabled=$("writeBack").disabled=$("organize").disabled=true;
     try{
       if(directory()!==dir||identity!==originalIdentity||sync.readOnly)throw Error("存储位置已变化，请先复制修改后的内容。");
@@ -884,7 +906,12 @@ function write(n,focus="title",ai=false,entry=null){
       e.preventDefault();if(!$("command").open&&!$("suggestion").open)form.requestSubmit();
     }
   };
-  d.showModal();$(focus+"Input").select();
+  d.showModal();
+  const input=$(focus+"Input");
+  if(focus==="body"&&n.audio?.length){
+    input.focus();
+    input.setSelectionRange(0,0);
+  }else input.select();
   if(ai)$("organize").click();
 }
 function resumeEdit(entry){

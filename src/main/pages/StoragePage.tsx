@@ -316,6 +316,14 @@ export default function StoragePage() {
               <option value="nasFirst">NAS 优先，失败时保存到本地</option>
             </select>
           </label>
+          {prefs.mode==="local"&&!saved.prefs.address&&<div className="row-between sep">
+            <div><div className="row-title">和 iPhone 同步</div>
+              <div className="row-sub">两端登录同一 NAS 个人库。电脑优先存本地，保存设置后自动同步此文件夹里的摘录和图片。</div></div>
+            <button type="button" className="btn sm" onClick={()=>{
+              trust();setByCode(false);setService(true);
+              patch({mode:"localFirst",sync_minutes:5,scheduled_only:false,sync_research:false});
+            }}>设置同步</button>
+          </div>}
           {prefs.mode !== "nas" && <div className="row-between sep">
             <div><div className="row-title">本地文件夹</div><div className="row-sub">{folderLabel}</div></div>
             {!managed&&!changingLibrary&&<button type="button" className="btn sm" onClick={pick}>选择文件夹</button>}

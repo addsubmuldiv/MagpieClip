@@ -28,3 +28,7 @@ export {createLibraryPreferences} from "./library-preferences.js";
 export {recordExperiment,addEvidence,reviseEvidence,acceptSignal} from "./study.js";
 export {saveDecision,relationDraft} from "../library/feed-hypotheses.js";
 export {inspectLibrary,repairRules,recordDecision,rediscover} from "../library/study-log.js";
+export {retrieve,sameEvidence} from "./retrieval.js";
+export {createEvidenceMemory} from "./evidence-memory.js";
+export {createResearchMemory,recallThreads} from "./research-memory.js";
+export {runHarness,toolRequest,parseCalls,stepText,maxRounds} from "./knowledge-harness.js";

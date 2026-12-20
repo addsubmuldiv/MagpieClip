@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod phone_transfer;
 mod model_list;
 mod app_picker;
 mod anki;
@@ -817,6 +818,7 @@ fn main() {
             translate::volcano_translate,
             translate::caiyun_translate,
             ai::ai_chat,
+            phone_transfer::phone_ai_transfer,
             ai::ai_cancel,
             model_list::list_ai_models,
             entities::detect_dates,
@@ -827,6 +829,7 @@ fn main() {
             quick_clip::library::research::research_write,
             quick_clip::library::research::research_snapshot,
             quick_clip::library::attachments::library_attachment,
+            quick_clip::library::attachments::library_audio,
             quick_clip::library::clip_documents,
             quick_clip::library::update_tags,
             quick_clip::library::manage_library,

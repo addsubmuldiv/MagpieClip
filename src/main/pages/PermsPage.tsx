@@ -1,6 +1,5 @@
 // 授权页（仅 macOS）：辅助功能/输入监控/屏幕录制三项状态展示与授权入口 + 取词健康自检。
-// 授权后自动刷新：挂载开始轮询 capture_status，三项全就绪即停
-//（常驻 IPC 会放大 wry 上游 nil-URL 崩溃（#1752）的触发面；屏幕录制不参与停止判定）。
+// 挂载开始轮询 capture_status，三项权限和取词检查全就绪即停。
 // 曾并入通用页底部，2026-11-17 恢复为独立子菜单（无页级标题，卡片直接开场）
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -40,6 +39,15 @@ export default function PermsPage() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
+
+  // 未授权时后端跳过检查，不能把兼容字段 axServiceOk=false 当成服务异常。
+  const check = granted === false
+    ? { label: t("perms.pending"), hint: t("perms.selfCheckPending"), tone: "" }
+    : granted === null || axServiceOk === null
+      ? { label: t("perms.checking"), hint: t("perms.selfCheckSub"), tone: "" }
+      : axServiceOk
+        ? { label: t("perms.ok"), hint: t("perms.selfCheckSub"), tone: "ok" }
+        : { label: t("perms.bad"), hint: t("perms.selfCheckFailed"), tone: "bad" };
 
   return (
           <>
@@ -127,13 +135,9 @@ export default function PermsPage() {
               <div className="row-between sep">
                 <div>
                   <div className="row-title">{t("perms.selfCheck")}</div>
-                  <div className="row-sub">
-                    {t("perms.selfCheckSub")}
-                  </div>
+                  <div className="row-sub">{check.hint}</div>
                 </div>
-                <span className={`pill ${axServiceOk ? "ok" : axServiceOk === false ? "bad" : ""}`}>
-                  {axServiceOk === null ? t("perms.checking") : axServiceOk ? t("perms.ok") : t("perms.bad")}
-                </span>
+                <span className={`pill ${check.tone}`}>{check.label}</span>
               </div>
             </div>
     </>

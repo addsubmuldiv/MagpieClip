@@ -11,6 +11,7 @@ export const desktop={
   openUrl:url=>invoke("open_url",{url}),
   settings:page=>invoke("open_settings",{page}),
   model:task=>invoke("library_model",{task}),
+  readAudio:(name,file)=>invoke("library_audio",{name,file}),
   readAttachment:(name,file)=>invoke("library_attachment",{name,file}),
   fetchResults:args=>invoke("search_work",args),
   cancelSearch:request=>invoke("cancel_search",{request}),

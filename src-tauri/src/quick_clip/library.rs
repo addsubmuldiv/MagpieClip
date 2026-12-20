@@ -525,7 +525,7 @@ pub async fn load_library(app: AppHandle, window: WebviewWindow) -> Result<Listi
     }
     if nas_state == "online" && loc.order() == [true] && loc.prefs.offline_cache {
         if let Err(e) = attachments::cache(&app, &loc, &store, &out).await {
-            out.errors.push(format!("未更新离线图片：{e}"));
+            out.errors.push(format!("未更新离线附件：{e}"));
         }
     }
     for &nas in loc.order() {
@@ -637,7 +637,7 @@ async fn change_folder(
     let (nas, path) = folder(loc, target)?;
     let (parent, name) = split(path);
     if path.eq_ignore_ascii_case("attachments") {
-        return Err("attachments 是图片附件目录".into());
+        return Err("attachments 是图片和录音的存放目录".into());
     }
     if name.is_empty() {
         return Err("请输入文件夹名".into());
@@ -662,7 +662,7 @@ async fn change_folder(
     if action == "renameFolder" && items.len() == 1 {
         let (src, old) = folder(loc, &items[0].name)?;
         if old.eq_ignore_ascii_case("attachments") {
-            return Err("不能重命名图片附件目录".into());
+            return Err("不能重命名附件目录".into());
         }
         if nas == src && !old.is_empty() && split(old).0 == parent {
             return if nas {

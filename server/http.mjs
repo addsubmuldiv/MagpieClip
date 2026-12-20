@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import https from "node:https";
-import {init,valid,fail,digest,atomic,attachment,research,history,note,validatePage} from "./store.mjs";
+import {init,valid,fail,digest,atomic,attachment,audio,maxAudio,research,history,note,validatePage} from "./store.mjs";
 import {AccessError,authorize,libraries,manage,openSpace,pair} from "./access.mjs";
 import {accounts} from "./accounts.mjs";
 import {queue} from "./jobs.mjs";
@@ -40,7 +40,8 @@ function put(store,jobs,p,data,headers){
   if(!p||(!/\.md$/i.test(p)&&!attachment.test(p)))fail(403);
   const match=p.match(attachment);
   if(match){
-    if(data.length>3145728||digest(data)!==match[1])fail(422);
+    const limit=audio(p)?maxAudio:3145728;
+    if(!data.length||data.length>limit||digest(data)!==match[1])fail(422);
   }else{
     try{validatePage(p,new TextDecoder("utf8",{fatal:true,ignoreBOM:true}).decode(data),store.storageOnly);}catch{fail(422);}
   }
@@ -118,7 +119,9 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
         if(method==="GET"&&data.length)fail(400);
         return send(200,manage(admin,req,method==="POST"?json(data):null));
       }
-      const data=await body(req,method==="PUT"?4194304:8192);
+      // 仅放宽合法音频路径的上限。正文、图片及其他接口沿用原限制。
+      const upload=method==="PUT"&&audio(rel(url));
+      const data=await body(req,upload?maxAudio:method==="PUT"?4194304:8192);
       // 接收正文可能很慢，使用最新的设备和成员授权。只缓存每库独立的队列和文件实例。
       const {id:device,device:policy,key,user,access}=authorize(admin,req,write);
       if(url==="/v1/libraries"&&method==="GET")return send(200,libraries(access,user,policy));
@@ -158,7 +161,10 @@ export function createService(dir,{storageOnly=process.env.MAGPIE_STORAGE_ONLY!=
         }else if(method!=="GET")fail(405);
         return send(200,jobs.report());
       }
-      if(method==="GET"&&/^\/v1\/changes\?after=-?\d+$/.test(url))return send(200,jobs.changes(Number(url.split("=")[1])));
+      if(method==="GET"&&/^\/v1\/changes\?after=-?\d+$/.test(url)){
+        res.setHeader("X-Magpie-Audio","1");
+        return send(200,jobs.changes(Number(url.split("=")[1])));
+      }
       if(method==="GET"&&url.startsWith("/v1/operations/")){
         const id=url.slice(15);
         if(!opId.test(id))fail(400);

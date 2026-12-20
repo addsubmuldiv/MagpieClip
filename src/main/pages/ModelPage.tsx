@@ -1,5 +1,6 @@
 // 模型服务页：服务卡（名称/地址/密钥/模型/接口形态）+ 预设 chips 添加 + 默认项/删除。
 import { useState } from "react";
+import { PhoneTransfer } from "./PhoneTransfer";
 import { ModelChoice, catalogSlot } from "./ModelChoice";
 import { taskProvider } from "../../shared/aiTasks.js";
 import {
@@ -202,6 +203,7 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                         </div>
                       </details>
                       <div className="card-foot">
+                        <PhoneTransfer provider={p} />
                         <label className="radio">
                           <input
                             type="radio"

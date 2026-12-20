@@ -151,7 +151,7 @@ pub(crate) fn debug_log(msg: impl std::fmt::Display) {
 #[serde(rename_all = "camelCase")]
 pub struct CaptureStatus {
     pub granted: bool,
-    /// AX 服务实测可用（TCC 信任 ≠ AX 放行，缓存异常时割裂）
+    /// 仅在 granted 为 true 时实测 AX 服务，未授权时保留 false 兼容现有接口。
     pub ax_service_ok: bool,
     /// 输入监控权限（缺失时事件 tap 收不到其他应用的事件，浮动条不弹）
     pub listen_event_access: bool,
@@ -168,7 +168,7 @@ pub fn capture_status(app: AppHandle) -> CaptureStatus {
     let granted = is_accessibility_granted();
     let status = CaptureStatus {
         granted,
-        ax_service_ok: platform_ax_service_probe(),
+        ax_service_ok: granted && platform_ax_service_probe(),
         listen_event_access: platform_listen_event_access(),
         screen_capture_access: platform_screen_capture_access(),
         capture_available: platform_capture_available(),

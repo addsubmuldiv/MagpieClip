@@ -9,3 +9,7 @@ export function splitTags(raw:string):string[];
 export function formatNote(data:ClipData):string;
 export function selectTemplate(templates:ClipTemplate[],source:string):ClipTemplate|undefined;
 export function applyTemplate(t:ClipTemplate|undefined,data:ClipData):ClipData;
+export function formatMobileNote(input:{
+  capture: Pick<ClipData, "title"|"body"|"source"|"note"> & {id:string;created:string;count:number;audio?:string[]};
+  files:string[];
+}):string;
