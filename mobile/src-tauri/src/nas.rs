@@ -726,6 +726,64 @@ mod tests {
         io::{BufRead, BufReader},
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn batch_delete_preflights_all_records_and_allows_retrying_only_remaining_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Mutex::new(Store::open(tmp.path().to_owned(), None).unwrap());
+        let mut selected = vec![];
+        let ids = ["1".repeat(32), "2".repeat(32), "3".repeat(32)];
+        for (n, id) in ids.iter().enumerate() {
+            let text = format!("---\ncreated: \"2026-12-19T00:00:00Z\"\n---\n\n正文 {n}");
+            local(&db, |s| insert(s, id, &text, &[])).unwrap();
+            selected.push(serde_json::json!({
+                "name": format!("local:{id}.md"), "version": digest(&text)
+            }));
+        }
+        let request = serde_json::json!({
+            "action": "deleteRecords", "expectedScope": "", "records": &selected[..2]
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let delete = |data| rt.block_on(projects::run(&db, None, "iphone-local", data));
+        let snapshot = || local(&db, |s| s.page(0)).unwrap();
+        let before = snapshot();
+        let mut stale = request.clone();
+        stale["records"][1]["version"] = digest("旧版").into();
+        let mut duplicate = request.clone();
+        duplicate["records"][1] = selected[0].clone();
+        let mut switched = request.clone();
+        switched["expectedScope"] = digest("原来的个人库").into();
+        for invalid in [stale, duplicate, switched] {
+            assert!(delete(invalid).is_err());
+            assert_eq!(snapshot(), before);
+        }
+
+        // 模拟完成第一条后本机写入中断。重试只提交重新读取到的剩余项。
+        local(&db, |s| {
+            s.db.execute_batch(&format!(
+                "CREATE TEMP TRIGGER fail_second BEFORE DELETE ON records
+                 WHEN old.id='{}' BEGIN SELECT RAISE(ABORT, 'test'); END;",
+                ids[1]
+            ))?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(delete(request).unwrap_err().contains("删除未完成"));
+        let remaining = snapshot();
+        assert_eq!(remaining, before[..2]);
+        assert!(!tmp.path().join(format!("library/{}.md", ids[0])).exists());
+        local(&db, |s| {
+            s.db.execute_batch("DROP TRIGGER fail_second")?;
+            Ok(())
+        })
+        .unwrap();
+        let retry = serde_json::json!({
+            "action": "deleteRecords", "expectedScope": "", "records": [selected[1]]
+        });
+        delete(retry).unwrap();
+        assert_eq!(snapshot(), before[..1]);
+    }
+
     #[test]
     fn relink_only_identical_clean_copies() {
         let tmp = tempfile::tempdir().unwrap();
@@ -968,6 +1026,10 @@ mod tests {
             assert_eq!(peer.fetch(legacy_path, &digest(&edit)).await.unwrap(), edit.as_bytes());
             let pc_edit = edit.replace("手机编辑", "电脑编辑");
             peer.put(legacy_path, pc_edit.clone().into_bytes(), Some(&digest(&edit))).await.unwrap();
+            let companion = "20261218-101107-304-companion.md";
+            let second_text = pc_edit.replace("电脑编辑", "同批另一条");
+            let second_id = document_id(companion, &second_text).unwrap();
+            peer.put(companion, second_text.clone().into_bytes(), None).await.unwrap();
             synchronize(&offline, &p, None).await.unwrap();
             assert_eq!(local(&offline, |s| raw(s, &legacy_id)).unwrap(), pc_edit);
             // 一个设备明确删除，其他已同步设备跟随。另一台离线编辑过的设备保留冲突。
@@ -977,21 +1039,43 @@ mod tests {
             synchronize(&concurrent, &p, None).await.unwrap();
             let my_edit = pc_edit.replace("电脑编辑", "另存补记");
             local(&concurrent, |s| s.update(&legacy_id, &digest(&pc_edit), &my_edit)).unwrap();
-            let request = serde_json::json!({"action":"deleteRecords","expectedScope":p.scope(),
-                "records":[{"name":format!("local:{legacy_id}.md"),"version":digest(&pc_edit)}]});
+            let mut request = serde_json::json!({"action":"deleteRecords","expectedScope":p.scope(),
+                "records":[{"name":format!("local:{legacy_id}.md"),"version":digest(&pc_edit)},
+                           {"name":format!("local:{second_id}.md"),"version":digest(&second_text)}]});
+            // 第二条只在 NAS 改过，第一条也不能先被移入回收站。
+            let revised = second_text.replace("同批另一条", "电脑刚修改");
+            peer.put(companion, revised.clone().into_bytes(), Some(&digest(&second_text))).await.unwrap();
+            let revision = peer.revision().await.unwrap();
+            assert!(projects::run(&offline,Some(&p),"iphone-local",request.clone()).await.is_err());
+            assert_eq!(peer.revision().await.unwrap(), revision);
+            assert_eq!(local(&offline, |s| raw(s, &legacy_id)).unwrap(), pc_edit);
+            synchronize(&offline, &p, None).await.unwrap();
+            synchronize(&db, &p, None).await.unwrap();
+            request["records"][1]["version"] = digest(&revised).into();
             projects::run(&offline,Some(&p),"iphone-local",request).await.unwrap();
+            assert!(!local(&offline, |s| s.submitted(&second_id)).unwrap());
             synchronize(&db, &p, None).await.unwrap();
             assert!(!local(&db, |s| s.submitted(&legacy_id)).unwrap());
+            assert!(!local(&db, |s| s.submitted(&second_id)).unwrap());
             assert_eq!(local(&db, |s| s.attachment(&pic)).unwrap(), image);
             synchronize(&concurrent, &p, None).await.unwrap();
             assert_eq!(local(&concurrent, |s| raw(s, &legacy_id)).unwrap(), my_edit);
             assert!(status(&concurrent, Some(&p)).unwrap().conflicts.iter().any(|c| c.0 == legacy_id));
             // 凭据被撤销后暂停上传，本机版本和待同步状态仍应保留。
             p.remote().unwrap().logout().await.unwrap();
+            // 本机新增的条目排在前面，仍须等待后面已同步记录的远端检查。
+            let fresh_id = "f".repeat(32);
+            let fresh_text = format!("---\ncreated: \"{created}\"\n---\n\n只在手机");
+            local(&second, |s| insert(s, &fresh_id, &fresh_text, &[])).unwrap();
+            let mixed = serde_json::json!({"action":"deleteRecords","expectedScope":p.scope(),
+                "records":[{"name":format!("local:{fresh_id}.md"),"version":digest(&fresh_text)},
+                           {"name":format!("local:{id}.md"),"version":digest(&note)}]});
+            assert_eq!(projects::run(&second,Some(&p),"iphone-local",mixed).await.unwrap_err(),DENIED);
+            assert_eq!(local(&second, |s| raw(s, &fresh_id)).unwrap(), fresh_text);
             let updated = note.replace("手机口述", "离线补记");
             local(&second, |s| s.update(id, &digest(&note), &updated)).unwrap();
             assert_eq!(synchronize(&second, &p, None).await.unwrap_err(), DENIED);
-            assert_eq!(status(&second, Some(&p)).unwrap().pending, 1);
+            assert_eq!(status(&second, Some(&p)).unwrap().pending, 2);
             assert_eq!(local(&second, |s| raw(s, id)).unwrap(), updated);
             bind(&db, None, false).unwrap();
             peer.logout().await.unwrap();

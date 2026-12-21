@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bookmark, Star, Trash2 } from "lucide-react";
 import { feedback } from "./haptics";
 import { update, type Entry } from "./inbox";
@@ -15,6 +15,7 @@ export function SwipeRow({
   reveal,
   save,
   remove,
+  onHold,
   disabled,
   children,
 }: {
@@ -23,11 +24,25 @@ export function SwipeRow({
   reveal: (value: Revealed) => void;
   save: (next: Entry) => void;
   remove: () => void;
+  onHold: (target: Element) => void;
   disabled: boolean;
   children: ReactNode;
 }) {
   const start = useRef<{ x: number; y: number; offset: number; locked: boolean }>();
   const blockClick = useRef(false);
+  const timer = useRef<number>();
+  function stopHold() {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }
+  useEffect(() => {
+    const cancel = () => { stopHold(); start.current = undefined; };
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      cancel();
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [disabled, note.id]);
   const [interacted, setInteracted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState(false);
@@ -68,12 +83,20 @@ export function SwipeRow({
         className="swipe-row"
         data-open={open}
         onPointerDown={(e) => {
+          stopHold();
           blockClick.current = false;
           if (disabled || busy || !e.isPrimary || e.button !== 0) return;
           const target = (e.target as Element).closest(".row");
           if (!target) return;
           target.setPointerCapture(e.pointerId);
           start.current = { x: e.clientX, y: e.clientY, offset, locked: false };
+          // 横滑和滚动优先。长按后吞掉松手合成的点击，避免取消刚刚选中的一行。
+          if (!open) timer.current = window.setTimeout(() => {
+            if (!start.current || document.hidden) return;
+            start.current = undefined;
+            blockClick.current = true;
+            onHold(target);
+          }, 460);
         }}
         onPointerMove={(e) => {
           const point = start.current;
@@ -82,6 +105,7 @@ export function SwipeRow({
             dy = e.clientY - point.y;
           if (!point.locked) {
             if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
+            stopHold();
             if (Math.abs(dx) < Math.abs(dy) * 1.35) {
               start.current = undefined;
               return;
@@ -99,6 +123,7 @@ export function SwipeRow({
         }}
         onPointerUp={(e) => {
           if (!e.isPrimary) return;
+          stopHold();
           const point = start.current;
           start.current = undefined;
           move(null);
@@ -110,7 +135,10 @@ export function SwipeRow({
           if (next && next !== open) void feedback("selection");
           reveal(next ? { id: note.id, side: next } : null);
         }}
+        onContextMenu={e => e.preventDefault()}
+        onLostPointerCapture={stopHold}
         onPointerCancel={() => {
+          stopHold();
           start.current = undefined;
           move(null);
         }}

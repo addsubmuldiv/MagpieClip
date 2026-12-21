@@ -145,6 +145,94 @@ import XCTest
         XCTAssertFalse(note.exists)
     }
 
+    #if targetEnvironment(simulator)
+    func testBatchSelection() throws {
+        try start()
+        func localCount() throws -> String {
+            tap("设置")
+            guard app.buttons["连接 NAS 同步"].waitForExistence(timeout: 5) else {
+                throw XCTSkip("批量删除只在未连接个人库的模拟器中运行")
+            }
+            let count = app.staticTexts.matching(NSPredicate(format:
+                "label MATCHES %@ OR value MATCHES %@", #".*[0-9]+ 条.*"#, #".*[0-9]+ 条.*"#)).firstMatch
+            XCTAssertTrue(count.waitForExistence(timeout: 5))
+            let result = count.label.isEmpty ? (count.value as? String ?? "") : count.label
+            tap("返回知识库")
+            XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 6))
+            return result
+        }
+        let baseline = try localCount()
+        let markers = (0..<2).map { _ in "Batch" + UUID().uuidString.prefix(8) }
+        for text in markers {
+            enter(text)
+            tap("保存")
+            if app.buttons["仅保存"].waitForExistence(timeout: 2) { tap("仅保存") }
+            XCTAssertTrue(row(text).waitForExistence(timeout: 8))
+        }
+        // WKWebView 中带 aria-pressed 的行可能以开关而非普通按钮暴露。
+        func choice(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "选择 " + text)).firstMatch
+        }
+        func verifyPair() {
+            XCTAssertTrue(app.staticTexts["已选 2 条"].waitForExistence(timeout: 5))
+            for text in markers { XCTAssertTrue(choice(text).exists) }
+        }
+        func verifyConfirmation() {
+            XCTAssertTrue(app.buttons["确认删除"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["删除这 2 条记录？"].exists)
+            for text in markers { XCTAssertTrue(app.staticTexts[text].exists, text) }
+        }
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func selectPair() {
+            row(markers[1]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
+            XCTAssertTrue(app.staticTexts["已选 1 条"].waitForExistence(timeout: 5))
+            choice(markers[0]).tap()
+            verifyPair()
+        }
+        selectPair()
+        capture("selection")
+        tap("更多操作")
+        capture("batchMenu")
+        for label in ["收藏", "稍后读", "问已选"] {
+            XCTAssertTrue(row(label).waitForExistence(timeout: 5), label)
+        }
+        tap("问已选 2")
+        tap("返回")
+        verifyPair()
+        tap("更多操作")
+        tap("收藏")
+        XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 8))
+        selectPair()
+        tap("更多操作")
+        XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 5))
+        tap("稍后读")
+        XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 8))
+        selectPair()
+        tap("更多操作")
+        XCTAssertTrue(app.buttons["移出稍后读"].waitForExistence(timeout: 5))
+        tap("删除")
+        verifyConfirmation()
+        capture("deleting")
+        tap("取消")
+        verifyPair()
+        tap("更多操作")
+        tap("删除")
+        verifyConfirmation()
+        tap("确认删除")
+        XCTAssertTrue(app.buttons["记录"].waitForExistence(timeout: 8))
+        for text in markers { XCTAssertFalse(row(text).exists) }
+        app.terminate()
+        try start()
+        for text in markers { XCTAssertFalse(row(text).exists) }
+        XCTAssertEqual(try localCount(), baseline)
+    }
+    #endif
+
     func testSearchFilters() throws {
         try start()
         let input = app.textFields["搜索知识库"]

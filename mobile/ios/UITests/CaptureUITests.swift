@@ -23,6 +23,7 @@ final class CaptureUITests: XCTestCase {
             let choice = app.descendants(matching: .any)["选择 " + String(text)].firstMatch
             XCTAssertTrue(choice.waitForExistence(timeout: 6))
             choice.tap()
+            app.buttons["更多操作"].tap()
             let ask = app.buttons["问已选 1"]
             XCTAssertTrue(ask.waitForExistence(timeout: 6))
             ask.tap()

@@ -10,7 +10,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.inbox.searching {
+.inbox.searching,.inbox.selecting {
   --controls: env(safe-area-inset-bottom);
 }
 .keyboard .inbox.searching {
@@ -986,3 +986,35 @@ aside.notice {
   .pull-sync[data-phase=running] svg { animation: pull-turn .85s linear infinite; }
 }
 @keyframes pull-turn { to { transform: rotate(360deg); } }
+
+.group-label {display:flex;align-items:center;justify-content:space-between;margin:12px 0 0;min-height:44px}
+.group-label h3 {margin:0}
+.group-label button,.batch-bar button {font-size:15px;color:var(--blue);min-width:44px}
+.batch-bar {
+  position:sticky;top:0;z-index:4;background:var(--paper);
+  display:flex;align-items:center;gap:14px;min-height:52px;
+  box-shadow:0 -10px var(--paper);border-bottom:1px solid var(--line)
+}
+.batch-bar strong {font-weight:600;flex:1;font-size:17px}
+.batch-bar .batch-more {border-radius:50%;background:var(--hint)}
+aside.batch-status {max-width:90vw;white-space:normal;width:max-content}
+.batch-info {font-size:14px;color:var(--quiet);padding:10px 0}
+.selecting .row {padding-inline:8px}
+.selecting .row[aria-pressed="true"] {background:var(--hint);border-radius:10px;border-color:transparent}
+.selecting .row[aria-pressed="true"] > svg {color:var(--blue)}
+.modal-mask.deep-panel.batch-menu {
+  place-items:start end; padding:calc(env(safe-area-inset-top) + 64px) max(18px, (100vw - 644px)/2) max(12px,env(safe-area-inset-bottom));
+  background:#07152738
+}
+.batch-menu.deep-panel .modal {width:min(224px,100%);max-height:100%;padding:0;border-radius:18px;box-shadow:0 10px 40px #07152726}
+.batch-menu.deep-panel .modal-head {padding:6px 10px 4px 18px}
+.batch-menu.deep-panel h2 {color:var(--quiet);font-size:14px;font-weight:500}
+.batch-menu.deep-panel .modal-body {padding:0 16px 6px}
+.batch-menu.deep-panel .modal-body button {
+  display:flex;align-items:center;justify-content:start;gap:12px;
+  min-height:48px;width:100%;font-size:16px;border-top:1px solid var(--line);
+  background:none;border-radius:0;padding:0 3px;color:var(--ink)
+}
+.batch-menu.deep-panel .modal-body .danger {color:#df4238}
+.delete-list {max-height:25dvh;overflow-y:auto;overscroll-behavior:contain}
+.leave-menu:has(.delete-list) {max-height:80dvh;overflow:auto}

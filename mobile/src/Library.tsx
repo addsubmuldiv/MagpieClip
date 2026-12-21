@@ -6,6 +6,7 @@ import { PersonalReader, usePersonalFeed } from "./PersonalReader";
 import { readableLine } from "./personalFeed.js";
 import { onReportLink, reports } from "./research";
 import { feedback, tap } from "./haptics";
+import { BatchBar } from "./BatchBar";
 import { SwipeRow, type Revealed } from "./SwipeRow";
 import { usePushPage } from "./navigation";
 import { useNas } from "./Nas";
@@ -53,7 +54,7 @@ import { Photo } from "./Photo";
 import { Settings, loadPreferences, useAppearance } from "./Settings";
 import { Recovery } from "./Recovery";
 import { webSource } from "./SourceActions";
-import type { FailedCapture, Entry } from "./inbox";
+import { update, type FailedCapture, type Entry } from "./inbox";
 
 function group(date: Date) {
   if (!Number.isFinite(+date)) return "未标日期";
@@ -144,10 +145,17 @@ export function Library({
   const [saved, setSaved] = useState(readSaved);
   const [warning, setWarning] = useState("");
   const [revealed, reveal] = useState<Revealed>(null);
-  const [removal, confirmRemoval] = useState<{note: Entry; scope: string}>();
+  const [removal, confirmRemoval] = useState<{notes: Entry[]; scope: string}>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [selection, select] = useState<string[] | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [batchMessage, batchStatus] = useState("");
+  useEffect(() => {
+    if (!batchMessage) return;
+    const timer = setTimeout(() => batchStatus(""), 4500);
+    return () => clearTimeout(timer);
+  }, [batchMessage]);
   const [detail, open] = useState<Reference>();
   useEffect(() => onReportLink((note, quote) => {
     showSettings(null);
@@ -192,7 +200,10 @@ export function Library({
   const count = useMemo(() => (panel ? find(index, panel, hits).visible.length : 0), [panel, index, hits]);
   const savedIndex = saved.findIndex((f) => JSON.stringify(f) === JSON.stringify(filters));
   // 在线浏览不改变本机问答的资料范围，避免自动把未下载的文章发给模型。
-  const selected: Entry[] = visible.filter((n:Entry)=>!n.remoteScope&&(!selection||selection.includes(n.id)));
+  // 全选只作用于已经展示的记录，避免把尚未展开的下一页也删除。
+  const available = list.filter(n => !n.remoteScope);
+  const picked = new Set(selection);
+  const selected: Entry[] = selection ? available.filter(n => picked.has(n.id)) : visible.filter((n:Entry) => !n.remoteScope);
   const noBody =
     !!selected.length &&
     selected.every((n) => !n.body.trim() || n.body.trim() === n.source.trim()) &&
@@ -232,12 +243,13 @@ export function Library({
     inbox.current?.scrollTo(0, 0);
   }
   async function askAll() {
+    if (selection) { ask({ docs: selected, label: "已选资料" }); return; }
     if (!expanded) {
       const docs = await reload(true);
       if (docs) ask({ docs, label: "本机知识库" });
       return;
     }
-    ask({ docs: selected, label: selection ? "已选资料" : label ? "本次结果" : "本机知识库" });
+    ask({ docs: selected, label: label ? "本次结果" : "本机知识库" });
   }
   async function askProject(project?:QuestionProject,page?:Page,draft="",useModel=true) {
     const notes=await reload(true);
@@ -262,22 +274,73 @@ export function Library({
   }
   const searching = search && !expanded;
   const filterPage = usePushPage(() => (fromHome.current ? close() : setPanel(null)), undefined, !!panel);
-  async function deleteRecord() {
-    if (!removal || deleting) return;
-    const {note, scope: expectedScope} = removal;
-    setDeleting(true);
+  // 收起搜索栏时补偿列表的高度变化，让长按的记录留在手指附近。
+  const held = useRef<{ target: Element; top: number }>();
+  useLayoutEffect(() => {
+    const anchor = held.current;
+    held.current = undefined;
+    if (!anchor || !inbox.current || !anchor.target.isConnected) return;
+    inbox.current.scrollTop += anchor.target.getBoundingClientRect().top - anchor.top;
+  }, [!!selection]);
+  function beginSelection(row?: Entry, target?: Element) {
+    if (target && inbox.current) {
+      held.current = {target, top: Math.max(target.getBoundingClientRect().top, inbox.current.getBoundingClientRect().top + 52)};
+    }
+    input.current?.blur();
+    reveal(null);
+    batchStatus("");
+    select(row ? [row.id] : []);
+    void feedback("selection");
+  }
+  async function markSelected(key: "favorite" | "later", value: boolean) {
+    if (marking || !selected.length) return;
+    setMarking(true);
+    const failed: string[] = [];
+    for (const note of selected) {
+      if (note[key] === value) continue;
+      try {
+        await update(note, { [key]: value });
+      } catch {
+        failed.push(note.id);
+      }
+    }
+    await reload();
+    setMarking(false);
+    select(failed.length ? failed : null);
+    const action = key === "favorite" ? (value ? "已收藏" : "已取消收藏") : (value ? "已加入稍后读" : "已移出稍后读");
+    batchStatus(failed.length ? failed.length + " 条未能保存，请核对后重试。" : action + " · " + selected.length + " 条");
+    if (!failed.length) void feedback("success");
+  }
+  function confirmDelete(notes: Entry[]) {
+    if (!notes.length || deleting) return;
     setDeleteError("");
+    confirmRemoval({ notes, scope: nas.status?.scope ?? "" });
+  }
+  async function deleteRecord() {
+    if (!removal || deleting || deleteError) return;
+    const { notes, scope: expectedScope } = removal;
+    setDeleting(true);
     try {
       await invoke("project_records", { scope: "iphone-local", data: {
         action: "deleteRecords", expectedScope,
-        records: [{ name: "local:" + note.id + ".md", version: note.version }],
+        records: notes.map(({ name, version }) => ({ name, version })),
       } });
       await reload();
       feed.retry();
       confirmRemoval(undefined);
+      select(null);
+      if (notes.length > 1) batchStatus("已删除 " + notes.length + " 条记录");
       void feedback("success");
     } catch (error) {
-      setDeleteError(String(error));
+      // NAS 可能已处理前几条。重新读取后再选择，不能重放旧的删除请求。
+      const next = await reload();
+      feed.retry();
+      const ids = new Set(next?.map(n => n.id));
+      const left = notes.filter(n => ids.has(n.id));
+      if (selection && next) select(left.length ? left.map(n => n.id) : null);
+      const changed = next && left.length !== notes.length;
+      const message = String(error).replace("项目已变化", "记录已变化");
+      setDeleteError(changed ? "删除中断，本机还剩 " + left.length + " 条所选记录，请核对同步状态。" : message);
     } finally {
       setDeleting(false);
     }
@@ -326,7 +389,7 @@ export function Library({
       )}
       <main
         ref={inbox}
-        className={"inbox" + (search ? " searching" : "")}
+        className={"inbox" + (search ? " searching" : "") + (selection ? " selecting" : "")}
         aria-hidden={covered}
         onScroll={(event) => {
           setAtTop(event.currentTarget.scrollTop <= 1);
@@ -343,6 +406,9 @@ export function Library({
             result={issue ? "本机记录未完全刷新" : feed.error ? "个人库列表未更新" : nas.error ? "同步未完成，请检查连接" :
               nas.status?.address ? nas.label : "已刷新本机记录"}/>
         )}
+        {selection && <BatchBar selected={selected} available={available} busy={marking}
+          select={select} mark={markSelected} ask={askAll} remove={() => confirmDelete(selected)} />}
+        {!selection && <>
         {!search && (
           <header>
             <span className="brand">
@@ -374,7 +440,7 @@ export function Library({
           {!search&&<button className="project-entry" onClick={tap(()=>showProjects(true))}><FolderOpen size={18}/>项目</button>}
           <button className="ask-btn" disabled={onlyOnline || searching || !selected.length || noBody} onClick={tap(askAll)}>
             <Sparkles size={17} />
-            {selection ? "问已选 " + selected.length : search && label ? "问结果" : "问 AI"}
+            {search && label ? "问结果" : "问 AI"}
           </button>
         </div>
         <div className="querybar">
@@ -463,7 +529,7 @@ export function Library({
                         ? " · 智能索引准备中"
                         : "")}
               </small>
-              {!!label && !selection && (
+              {!!label && (
                 <button
                   aria-label={savedIndex >= 0 ? "取消保存搜索" : "保存搜索"}
                   aria-pressed={savedIndex >= 0}
@@ -472,12 +538,7 @@ export function Library({
                   {savedIndex >= 0 ? <Bookmark size={18} fill="currentColor" /> : <BookmarkPlus size={18} />}
                 </button>
               )}
-              <button
-                disabled={!selection && !visible.length}
-                onClick={tap(() => select(selection ? null : []))}
-              >
-                {selection ? "取消选择" : "多选"}
-              </button>
+              <button disabled={!available.length} onClick={() => beginSelection()}>多选</button>
             </div>
           </>
         )}
@@ -491,6 +552,8 @@ export function Library({
             有一条未完成的记录 <b>继续草稿</b>
           </button>
         )}
+        </>}
+        {selection && online.length > 0 && <small className="batch-info">未下载的个人库记录暂不能勾选。</small>}
         {!!failures.length && <Recovery failures={failures} reload={reload} preview={preferences.preview} />}
         {issue && !failures.length && (
           <p role="alert">
@@ -529,24 +592,27 @@ export function Library({
           const link = webSource(row.source);
           const urlTitle = link && row.title === row.source;
           const excerpt = search ? snippet(row, words, match) : row.thought;
-          const checked = selection?.includes(row.id);
+          const checked = picked.has(row.id);
           return (
             <div key={row.id}>
-              {!search && (!i || group(row.date) !== group(list[i - 1].date)) && <h3>{group(row.date)}</h3>}
+              {!search && (!i || group(row.date) !== group(list[i - 1].date)) && (
+                <div className="group-label">
+                  <h3>{group(row.date)}</h3>
+                  {!i && !selection && !!available.length && <button onClick={() => beginSelection()}>多选</button>}
+                </div>
+              )}
               <SwipeRow
                 note={row}
+                onHold={target => beginSelection(row, target)}
                 disabled={!!selection||!!row.remoteScope}
                 side={revealed?.id === row.id ? revealed.side : undefined}
                 reveal={reveal}
                 save={onUpdate}
-                remove={() => {
-                  setDeleteError("");
-                  confirmRemoval({note: row, scope: nas.status?.scope ?? ""});
-                }}
+                remove={() => confirmDelete([row])}
               >
                 <button
                   className="row"
-                  disabled={!!selection&&!!row.remoteScope}
+                  disabled={marking || (!!selection && !!row.remoteScope)}
                   aria-label={selection ? "选择 " + row.title : undefined}
                   aria-pressed={selection ? checked : undefined}
                   onClick={() => {
@@ -744,19 +810,24 @@ export function Library({
       )}
       {removal && <div className="backdrop">
         <section role="alertdialog" aria-modal="true" aria-label="删除记录" className="leave-menu">
-          <h3>删除这条记录？</h3>
-          <p className="delete-title">{removal.note.title || readableLine(removal.note.body).slice(0, 48) || "无标题记录"}</p>
+          <h3>{removal.notes.length === 1 ? "删除这条记录？" : "删除这 " + removal.notes.length + " 条记录？"}</h3>
+          <div className="delete-list">
+            {removal.notes.map(note => <p className="delete-title" key={note.id}>
+              {note.title || readableLine(note.body).slice(0, 48) || "无标题记录"}
+            </p>)}
+          </div>
           <p className="delete-help">{removal.scope ? "已同步的记录也会从其他设备移除，可从电脑回收站恢复。仅存本机的记录删除后无法恢复。" : "将从本机删除，无法恢复。"}</p>
           {deleteError && <p role="alert">{deleteError}</p>}
-          <button className="danger" disabled={deleting} onClick={() => void deleteRecord()}>{deleting ? "正在删除…" : "确认删除"}</button>
-          <button disabled={deleting} onClick={() => confirmRemoval(undefined)}>取消</button>
+          {!deleteError && <button className="danger" disabled={deleting} onClick={() => void deleteRecord()}>{deleting ? "正在删除…" : "确认删除"}</button>}
+          <button disabled={deleting} onClick={() => confirmRemoval(undefined)}>{deleteError ? "返回列表" : "取消"}</button>
         </section>
       </div>}
       {projects&&<Projects askProject={askProject} removed={id=>{projectRemoved(id);feed.retry();}} covered={!!(detail||scope)} back={()=>showProjects(false)} read={note=>open({note,quote:""})}
         sync={()=>{showProjects(false);showSettings("sync");}}/>}
-      {!search && !covered && (
+      {batchMessage && !covered && <aside className="notice batch-status" role="status">{batchMessage}</aside>}
+      {!search && !covered && !selection && (
         <>
-          {notice && (
+          {notice && !batchMessage && (
             <aside className="notice" role="status">
               <Check size={17} />
               {notice}
