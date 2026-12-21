@@ -39,6 +39,7 @@ export function useCaptureSession(opts: {
   ocrPinnedRef: MutableRefObject<boolean>;
   capturedAtRef: MutableRefObject<number>;
   sourceAppRef: MutableRefObject<string>;
+  sourceKeyRef: MutableRefObject<string>;
   sourcePidRef: MutableRefObject<number>;
   setText: (t: string) => void;
   setPending: (p: { x: number; y: number; rect?: [number, number, number, number] } | null) => void;
@@ -63,7 +64,7 @@ export function useCaptureSession(opts: {
     const unlisteners: Array<() => void> = [];
     let listenCancelled = false;
 
-    listen<{ text: string; x: number; y: number; app?: string; pid?: number }>("selection://captured", (e) => {
+    listen<{ text: string; x: number; y: number; app?: string; appKey?: string; pid?: number }>("selection://captured", (e) => {
       // 钉图窗口与划词流无关：忽略广播（防止误触发浮动条弹出/窗口移动）
       if (IS_PIN || (IS_OCR && e.payload.app !== "ocr")) return;
       // app=ocr 是 OCR/结果流的内部合成事件（len=0、坐标 -1），由下方 OCR 分支消费；
@@ -156,6 +157,7 @@ export function useCaptureSession(opts: {
       // 表现为"没碰到任何动作却有个动作是 hover 态"）
       o.synHoverRef.current?.classList.remove("syn-hover");
       o.synHoverRef.current = null;
+      o.sourceKeyRef.current = e.payload.appKey ?? "";
       o.sourceAppRef.current = e.payload.app ?? "";
       o.sourcePidRef.current = e.payload.pid ?? 0;
       o.setPending({ x: e.payload.x, y: e.payload.y });

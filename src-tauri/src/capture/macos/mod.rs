@@ -607,6 +607,11 @@ fn query_loop(app: &AppHandle, rx: Receiver<SelectionJob>, tx: Sender<CaptureEve
         ));
         // 防抖：等应用完成选区更新
         std::thread::sleep(Duration::from_millis(job.wait_ms));
+        let pid = focused_pid().or_else(frontmost_pid).unwrap_or(0);
+        if crate::settings::selection_disabled(app, &proc_path(pid).unwrap_or_default(),
+            &running_bundle_id(pid).unwrap_or_default()) {
+            continue;
+        }
         let fresh = || gen_fresh(job.gen);
         // 发事件统一走这里：慢链路跑完的几秒里用户可能已经点了别处/切了手势，
         // 发之前最后核一次代际号——陈旧结果不弹（点空白后冒出新胶囊比不弹更伤）

@@ -473,6 +473,11 @@ fn query_selection(
             return None;
         }
 
+        let app_path = process_path(up_pid).unwrap_or_default();
+        if crate::settings::selection_disabled(app, &app_path, "") {
+            return None;
+        }
+
         // 第二道：应答证据（唯一放行条件）——沿终点父链找 TextPattern 非空选区；
         // 选区为空 = 手势未发生
         let (hit, point_walk) = walk_text_selection(aut, &up_el);
@@ -494,8 +499,6 @@ fn query_selection(
             }
         }
 
-        let app_path = process_path(up_pid).unwrap_or_default();
-
         // 兼容模式（ADR-05 的 Windows 对位，按应用授权）：只在两条父链都没有任何
         // TextPattern 层时才借用一次复制——那是「应用根本不暴露文本接口」，走链
         // 无解；「有接口但这次没选区」是手势未发生，发按键就是把误报换成对他人
@@ -505,7 +508,7 @@ fn query_selection(
             // 用户明确禁用的应用同样不发按键：黑名单的原意是「别在我这儿划词」，
             // 借用复制也算打扰
             let permitted = crate::settings::compat_allows(&s, &app_path)
-                && !crate::settings::is_blacklisted(app, &app_path, None);
+                && !crate::settings::selection_disabled(app, &app_path, "");
             if permitted {
                 if let Some(text) = compat_fetch(
                     &app_path,
@@ -1102,7 +1105,7 @@ fn to_logical(px: i32, py: i32) -> (f64, f64) {
     }
 }
 
-/// 进程可执行文件全路径（黑名单按路径子串匹配）；失败返回 None（app 留空）
+/// 进程可执行文件全路径；失败返回 None（app 留空）
 fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

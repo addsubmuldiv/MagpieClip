@@ -95,16 +95,8 @@ use tauri::WebviewWindow;
 pub const DEFAULT_W: f64 = 328.0;
 pub const DEFAULT_H: f64 = 54.0;
 
-/// 分离卡四周透明留白（窗口边缘到卡片边缘）。卡片圆角/描边/投影必须落在
-/// 窗口内部（CSS 圆角压窗口边界会出毛刺）。
-/// 双平台统一 8px（2026-10-26 Windows 恢复出血）：macOS 由 NSWindow 按
-/// 内容 alpha 轮廓画影，留白区被投影衬住；Windows 留白区画 CSS 轻投影承担
-/// 悬浮感（floating.css html.win 块）——此前零出血的「透明圈」教训出在
-/// toast 的影太淡（0.16/0.1 读不出深度只余一圈晕），不是出血本身：钉图
-/// 12px 出血 + 双层投影同期在 Windows 真机实证成立。
-/// 与 src/floating/App.tsx 的 FLOAT_PAD、floating.css html.win 的 margin
-/// 三处保持一致。
-pub const FLOAT_PAD: f64 = 8.0;
+/// 与 App.tsx 和 floating.css 同步，两端划词窗口均不预留外边距。
+pub const FLOAT_PAD: f64 = 0.0;
 
 /// 卡间缝：胶囊卡与二级卡片之间的空隙（逻辑坐标）。
 /// 与 src/floating/App.tsx 的 CARD_GAP 保持一致

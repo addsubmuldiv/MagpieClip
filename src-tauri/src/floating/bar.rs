@@ -245,7 +245,7 @@ pub fn show_floating_bar(
     let win = window(&app)?;
     // 新选区 = 新胶囊：展开中的二级浮层一并收起（Windows 分离卡；macOS 单窗自然重置）
     hide_pops(&app);
-    let w = width.unwrap_or(DEFAULT_W).max(120.0);
+    let w = width.unwrap_or(DEFAULT_W).max(24.0);
     // 下限只需兜底极小值：窗口高度必须贴合表面，否则表面下缘落在窗口
     // 内部、原生圆角裁不到，胶囊下角会变直角
     let h = height.unwrap_or(DEFAULT_H).max(24.0);
@@ -303,7 +303,7 @@ pub fn resize_floating(
     let state = app.state::<FloatingState>();
     let mut r = state.lock().unwrap();
     let (ax, ay) = (r.anchor_x, r.anchor_y);
-    let w = width.max(120.0);
+    let w = width.max(24.0);
     let h = height.max(24.0);
     let (nx, ny) = match (x, y) {
         (Some(wx), Some(wy)) => {

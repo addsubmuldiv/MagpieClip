@@ -122,7 +122,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let quit_item = MenuItem::with_id(app, "quit", i18n::t("tray.quit"), true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(app, &[
+    let menu = Menu::with_items(app, &[
         &capture_toggle,
         &sep1,
         &library_item,
@@ -139,7 +139,12 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &feedback_item,
         &sep2,
         &quit_item,
-    ])
+    ])?;
+    if settings::has_pause() {
+        let resume = MenuItem::with_id(app, "resume_capture", i18n::t("tray.resumeCapture"), true, None::<&str>)?;
+        menu.insert(&resume, 1)?;
+    }
+    Ok(menu)
 }
 
 /// 识图类快捷键槽位表：(settings 字段, 触发后的流程)。
@@ -670,9 +675,7 @@ fn main() {
                 }
             }
 
-            // Windows：方案甲「一卡一窗 + 出血投影」——每张卡一扇窗口，
-            // 窗口 = 卡片 + 四周 FLOAT_PAD(8px) 出血，CSS 轻投影画在出血区
-            // （floating.css html.win 块，2026-10-26 恢复出血）。
+            // Windows 划词条和菜单各占一窗，窗口贴合卡片。
             // tao 的无边框阴影仍必须关：它以 WM_NCCALCSIZE 内缩客户区一圈换
             // 阴影（窗口矩形 ≠ 卡片矩形，带子透出桌面成毛边）。DWM 方形阴影
             // （apply_frame_shadow）也已弃用：投影跟窗口矩形走，而卡片是
@@ -722,6 +725,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     // 划词功能总开关
+                    "resume_capture" => settings::resume_capture(app),
                     "capture_toggle" => {
                         settings::toggle_capture_enabled(app.clone());
                     }
@@ -899,6 +903,7 @@ fn main() {
             settings::save_settings,
             settings::set_appearance,
             settings::set_capture_mode,
+            settings::suppress_selection,
             settings::toggle_capture_enabled,
             settings::set_ui_locale,
             speech::tts_status,

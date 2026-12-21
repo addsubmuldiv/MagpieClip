@@ -300,8 +300,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
 
   // Blocklist page
   "blocklist.title": "Blocked apps",
-  "blocklist.hint":
-    "Apps on this list won't show the floating bar when you select text. Use “Choose app…” to add and the icon on the right to remove. Save to apply.",
+  "blocklist.hint": "The selection menu stays hidden in these apps. Remove an app to show it again. Changes take effect immediately.",
   "blocklist.emptyTitle": "No blocked apps yet",
   "blocklist.removeTitle": "Remove from the blocklist",
   "blocklist.pickApp": "Choose app…",

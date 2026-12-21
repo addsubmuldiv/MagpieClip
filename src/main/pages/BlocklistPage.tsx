@@ -29,11 +29,10 @@ export default function BlocklistPage({ settings, patch, saveNow }: PageProps) {
                 className="row-del"
                 title={t("blocklist.removeTitle")}
                 aria-label={t("blocklist.removeTitle")}
-                onClick={() =>
-                  patch({
-                    appBlacklist: settings.appBlacklist.filter((_, idx) => idx !== i),
-                  })
-                }
+                onClick={() => {
+                  patch((s) => ({ appBlacklist: s.appBlacklist.filter((item) => item !== name) }));
+                  saveNow?.();
+                }}
               >
                 <Trash2 size={13} strokeWidth={1.75} />
               </button>
@@ -47,7 +46,7 @@ export default function BlocklistPage({ settings, patch, saveNow }: PageProps) {
               invoke<string | null>("pick_app_bundle")
                 .then((app) => {
                   if (app && !settings.appBlacklist.includes(app)) {
-                    patch({ appBlacklist: [...settings.appBlacklist, app] });
+                    patch((s) => s.appBlacklist.includes(app) ? {} : { appBlacklist: [...s.appBlacklist, app] });
                     saveNow?.();
                   }
                 })

@@ -240,9 +240,9 @@ pub fn spawn_worker(app: AppHandle, rx: Receiver<CaptureEvent>) {
                         debug_log("selection 跳过：空选区");
                         continue;
                     }
-                    if settings::is_blacklisted(&app, &app_path, Some(&bid)) {
+                    if settings::selection_disabled(&app, &app_path, &bid) {
                         debug_log(format!(
-                            "selection 跳过：黑名单命中 app={app_path} bid={bid}"
+                            "selection 跳过：应用已禁用或暂停 app={app_path} bid={bid}"
                         ));
                         continue;
                     }
@@ -267,7 +267,7 @@ pub fn spawn_worker(app: AppHandle, rx: Receiver<CaptureEvent>) {
                         "selection://captured",
                         // pid 供智能提取/日历路径反查来源页面 URL（AXFocusedApplication
                         // 在点击瞬间不稳定，按 pid 直连可靠，见 pageurl.rs）
-                        json!({ "text": text, "x": x, "y": y, "app": app_path, "pid": pid }),
+                        json!({ "text": text, "x": x, "y": y, "app": app_path, "appKey": settings::app_key(&app_path, &bid), "pid": pid }),
                     );
                     // 新选区：未钉住的 OCR 独立窗口随收起（钉住则保留）
                     floating::dismiss_ocr_if_unpinned(&app);

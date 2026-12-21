@@ -288,7 +288,7 @@ export const zhMain = {
 
   // 黑名单页
   "blocklist.title": "禁用应用",
-  "blocklist.hint": "列表内的应用在划词时不显示浮动条。「选择应用…」添加，条目右侧图标移除。需保存生效。",
+  "blocklist.hint": "在这些应用中划词时不显示菜单。移除应用即可恢复，修改立即生效。",
   "blocklist.emptyTitle": "暂无禁用应用",
   "blocklist.removeTitle": "移出禁用列表",
   "blocklist.pickApp": "选择应用…",

@@ -260,14 +260,8 @@ const resultCache = new Map<string, { output: string; at: number }>();
 const CACHE_TTL = 5 * 60_000;
 const CACHE_CAP = 50;
 
-// 分离卡几何常量（与 floating/mod.rs 的 FLOAT_PAD / floating.css html.win 的
-// margin 一致）：FLOAT_PAD = 卡片四周透明留白，双平台统一 8px。macOS：原生
-// NSWindow shadow 按内容 alpha 轮廓画影，需要透明出血作渲染空间；Windows：
-// 出血区画 CSS 轻投影承担悬浮感（2026-10-26 恢复出血——零出血时胶囊在
-// Windows 没有任何深度信号；历史「透明圈」根因是 toast 的影太淡而非出血
-// 本身，见 floating.css html.win 块注释与 docs/03 §B.1.1）。
-// CARD_GAP = 胶囊与二级卡片的缝。
-const FLOAT_PAD = 8;
+// 两端窗口都贴合内容，macOS 展开菜单时按卡片并集扩窗。
+const FLOAT_PAD = 0;
 const CARD_GAP = 3;
 
 // HOVER_OPEN_MS / HOVER_CLOSE_MS / MENU_FADE_MS 拆至 ./useSynHover.ts
@@ -604,6 +598,7 @@ export default function App() {
   // 识别原文 DOM：EditableSource 的 contentEditable 回写（保光标）经此引用
   const sourceRef = useRef<HTMLDivElement | null>(null);
   // 选中发生时来源应用的进程路径（captured 事件带上），供摘录模板 {source} 使用
+  const sourceKeyRef = useRef("");
   const sourceAppRef = useRef("");
   // 选区来源进程 pid（captured 事件携带）：pageurl 反查页面 URL 用，
   // 比 AXFocusedApplication 可靠（点击瞬间系统焦点处于不定状态）
@@ -954,6 +949,28 @@ export default function App() {
   }
   const topEntries = snipMode ? snipEntries : barEntries.slice(0, CAPSULE_MAX);
   const restEntries = snipMode ? [] : barEntries.slice(CAPSULE_MAX);
+  if (!snipMode && !IS_OCR && !IS_PIN) {
+    const key = sourceKeyRef.current;
+    const suppress = async (mode: "blockApp" | "pauseApp" | "pauseAll") => {
+      try {
+        await invoke("suppress_selection", { mode, key });
+        await invoke("hide_floating_bar");
+        const paused = POPS_EXTERNAL ? "floating.paused" : "floating.pausedMac";
+        toast(t(mode === "blockApp" ? "floating.blocked" : paused));
+      } catch {
+        toast(t("floating.suppressFailed"), "err");
+      }
+    };
+    if (key) {
+      const name = sourceAppRef.current.match(/([^/]+)\.app\//i)?.[1] ?? key.replace(/\.exe$/i, "");
+      const app = name.length > 14 ? name.slice(0, 13) + "…" : name;
+      restEntries.push(
+        { id: "blockApp", label: t("floating.blockApp", { app }), onClick: () => suppress("blockApp") },
+        { id: "pauseApp", label: t("floating.pauseApp", { app }), onClick: () => suppress("pauseApp") },
+      );
+    }
+    restEntries.push({ id: "pauseAll", label: t("floating.pauseAll"), onClick: () => suppress("pauseAll") });
+  }
 
   // OCR 子菜单渲染值：活动菜单优先；纯收起的退场窗口（menu=null）用 fading
   // 续挂旧内容淡出（.m-out + .mflow.still）。切换（menu 已是新值）不续挂
@@ -1315,7 +1332,8 @@ export default function App() {
     const measure = (el: HTMLElement) => {
       el.style.width = "max-content";
       const r = el.getBoundingClientRect();
-      return { w: Math.ceil(r.width), h: Math.ceil(r.height) };
+      // 菜单起点可能落在小数像素上，合并卡片边界后再取整，避免右侧多出 1px。
+      return { w: r.width, h: r.height };
     };
 
     // bar 当前屏幕坐标 = 上次窗口落位 + 上次 bar 窗口内偏移；
@@ -2527,6 +2545,7 @@ export default function App() {
     ocrPinnedRef,
     capturedAtRef,
     sourceAppRef,
+    sourceKeyRef,
     sourcePidRef,
     setText,
     setPending,
@@ -2737,7 +2756,7 @@ export default function App() {
           {restEntries.map((e) => {
             const hasMenu = entryHasMenu(e.id);
             return (
-              <span key={e.id} className="pitem">
+              <span key={e.id} className="pitem" data-id={e.id}>
                 <button
                   className="action"
                   onClick={guarded(() => {

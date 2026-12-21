@@ -2,6 +2,9 @@
 // 从 App.tsx 拆出：pops.tsx（分离卡的弹层窗口是哑渲染端）与 App 共用同一套图标语言
 import {
   AlignLeft,
+  Ban,
+  Pause,
+  CirclePause,
   BookOpen,
   CalendarDays,
   Check,
@@ -27,6 +30,9 @@ import type { ReactNode } from "react";
 import { customIconNode } from "../shared/icons";
 
 export const ICONS: Record<string, ReactNode> = {
+  blockApp: <Ban size={14} strokeWidth={1.75} />,
+  pauseApp: <Pause size={14} strokeWidth={1.75} />,
+  pauseAll: <CirclePause size={14} strokeWidth={1.75} />,
   copy: <Copy size={14} strokeWidth={1.75} />,
   search: <Search size={14} strokeWidth={1.75} />,
   speak: <Volume2 size={14} strokeWidth={1.75} />,

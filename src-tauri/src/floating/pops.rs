@@ -10,8 +10,7 @@ use super::{snap_pos, show_without_activation, FloatingState, monitor_rect, CARD
 // ---- Windows 分离卡二级浮层（方案甲：一卡一窗 + 出血投影）----
 // macOS 的分离卡靠「同窗多卡 + NSWindow 按 alpha 轮廓画影」成立；Windows 的
 // DWM 阴影跟窗口矩形走。对等结构：每张卡一扇窗口（floating = 胶囊、
-// floating-panel = 收纳面板、floating-menu = 窄单列菜单），窗口 = 卡片 +
-// 四周 FLOAT_PAD 出血，投影由 CSS 画在出血区（floating.css html.win 块），
+// floating-panel = 收纳面板、floating-menu = 窄单列菜单），窗口与卡片等大。
 // 卡间缝是真实桌面——点击穿透到下层应用，钩子按缝外点击正常 dismiss，
 // 无死区。弹层窗口是哑渲染端：内容数据与锚点由胶囊窗口经 set_floating_pops
 // 推来，量得卡片尺寸后经 pop_ready 回传，Rust 负责定位/翻转/钳制/显隐
@@ -63,7 +62,7 @@ pub fn init_pop_windows(app: &AppHandle) {
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
-            .shadow(true)
+            .shadow(false)
             .focused(false)
             .inner_size(220.0, 120.0)
             .build();

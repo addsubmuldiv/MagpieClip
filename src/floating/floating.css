@@ -164,8 +164,7 @@ body,
   display: flex;
   flex-direction: column;
   /* 分离卡构造：stage 自身透明，不画表面——胶囊与二级浮层各自成卡
-     （圆角 + inset 描边画在卡上），卡片间缝隙与四周 PAD 留白透出桌面。
-     卡片边缘必须落在窗口内部（四周留白），CSS 圆角压窗口边界会出毛刺 */
+     （圆角 + inset 描边画在卡上），只有卡片间的缝隙透出桌面。 */
   user-select: none;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
   font-size: 13px;
@@ -174,12 +173,11 @@ body,
 }
 
 /* ---- 动作条（胶囊卡片）----
-   margin = FLOAT_PAD（与 App.tsx 常量一致）：卡片四周的透明留白，
-   卡片圆角/描边全部收在窗口内部，避开 CSS 圆角压窗口边界的毛刺。
+   窗口贴合胶囊，macOS 的 contentView 同时按 8px 圆角裁切。
    margin-left 由布局 effect 动态改写（二级贴右缘翻转时胶囊右移保持像素不动） */
 .bar {
   align-self: flex-start;
-  margin: 8px;
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -191,7 +189,7 @@ body,
   border-radius: 8px;
   /* macOS 沿用零阴影定稿（2026-10-25：条窗原生 shadow 关，白胶囊贴深色
      壁纸时阴影读作黑环；边缘信号 = --surface-edge 主题 token，见文件头）。
-     Windows 的悬浮感由 html.win 块承担（出血 + 双层轻投影），覆盖本值 */
+     Windows 的内描边由 html.win 块覆盖。 */
   box-shadow: var(--surface-edge);
   user-select: none; /* 胶囊条是纯操作面：禁止选中文本（防点击/拖拽时出现选中高亮） */
   -webkit-user-select: none;
@@ -305,6 +303,16 @@ body,
   align-items: center;
   width: 100%;
   position: relative; /* 项内二级菜单的定位基准 */
+}
+
+.pop.overflow:not(.rail):has([data-id="pauseAll"]) {
+  max-width: 320px;
+}
+.pitem + .pitem[data-id="blockApp"],
+.pitem:not([data-id="pauseApp"]) + .pitem[data-id="pauseAll"] {
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  margin-top: 3px;
+  padding-top: 3px;
 }
 
 .pop.overflow .action {
@@ -1736,13 +1744,7 @@ html.win .hchips .chip {
 }
 
 /* ---- Windows 悬浮层（html.win 根类，见 main.tsx）----
-   方案甲「一卡一窗 + 出血投影」（2026-10-26 定稿）：胶囊 / 收纳面板 / 窄单列
-   菜单 / 结果面板各是一扇窗口，窗口 = 卡片 + 四周 8px 透明出血（FLOAT_PAD，
-   与 floating/mod.rs、App.tsx 三处一致），CSS 轻投影画在出血区——卡片从
-   「贴纸」变悬浮。历史归因更正：零出血时代「任何留白透出桌面成透明圈」
-   的根因是 toast 的影太淡（0.16/0.1 读不出深度只余一圈晕），不是出血本身
-   ——钉图 12px 出血 + 双层投影同期在 Windows 真机实证后翻案。卡间缝仍是
-   真实桌面，点击穿透、由钩子按缝外点击 dismiss。
+   Windows 划词条和两级菜单贴合窗口，只有结果面板保留投影留白。
    圆角对齐 DWM 物理半径（系统约 8 物理像素）：CSS 弧若大于 DWM 弧，角部
    会出现「CSS 半透明弧 vs 系统裁切弧」的双层抗锯齿毛刺，收到 ≤DWM 后可见
    角恒由系统合成器裁出；发丝描边取 1 物理像素——0.5px 在分数缩放（1.25/1.5）
@@ -1759,46 +1761,32 @@ html.win .pop {
   border-radius: calc(8px / var(--dpr, 1));
 }
 
-/* 出血 = FLOAT_PAD = 8px（三处同步，见 mod.rs）：.bar/.panel 的基础规则
-   本就是 8px margin，这里统一显式写出并为弹层卡补上（.pop 基类无 margin）。
-   **正面列举**有卡面的元素（.bar/.panel/.pop.menu/.pop.overflow 弹层卡）；
-   透明容器（.pop.overflow.rail / .pop.hchips）不吃出血、不描边、不加投影
-   （2026-10-25 用户定稿：描边画上去就是「透明的边框」bug）——也不要用
-   html.win .pop 通配 + 豁免重置：豁免会被 :not() 链的特异性压过（同日
-   事故根因）。胶囊堆容器（.pop.overflow.rail）的 class 含 overflow——
-   必须 :not(.rail) 排除，否则出血 margin 会把透明容器推离定位锚点 */
 html.win .bar,
-html.win .panel,
 html.win .pop.menu,
 html.win .pop.overflow:not(.rail) {
-  margin: 8px;
+  margin: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
 }
 
-/* 悬浮感 = 双层轻投影（近距定形 + 远距环境）画在出血区 + 1px 发丝内描边。
-   影的下坠范围（y 偏移 + blur）必须收在 8px 出血内且尽量贴卡：1+4=5——
-   曾用 3+10=13px，越出出血 5px 被窗口边界硬切，白底上是一条下坠黑带
-   （2026-11-18 用户反馈「阴影太高」，两级收紧后的定稿值）。影强不得落回
-   toast 的 0.16/0.1 淡影区间——那是「透明圈」的成因 */
-html.win .bar,
-html.win .panel,
-html.win .pop.menu,
-html.win .pop.overflow:not(.rail) {
+html.win.theme-dark :is(.bar, .pop.menu, .pop.overflow:not(.rail)) {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  html.win:not(.theme-light) :is(.bar, .pop.menu, .pop.overflow:not(.rail)) {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+}
+
+/* 结果面板仍有 8px 留白，保留原有双层投影。 */
+html.win .panel {
   box-shadow:
     0 1px 4px rgba(0, 0, 0, 0.22),
     0 1px 1px rgba(0, 0, 0, 0.14),
     inset 0 0 0 1px rgba(0, 0, 0, 0.14);
 }
 
-/* 暗色主题：白 14% 细边 + 加重的投影（比亮色 0.22/0.14 略重，暗壁纸靠发丝边
-   + 影读层次）。2026-11-18 从 0.45/0.3 降回 0.3/0.2——加重值按「暗卡贴暗壁纸」
-   调的，胶囊实际经常浮在白色内容页上，0.45 在白底是一团黑；几何随基类收短
-   （1+4=5 收在出血内，详见上方悬浮感注释）。收纳面板（.pop.overflow:not(.rail)）
-   与胶囊同待遇——此前漏列，暗色下面板回落亮色值、发丝边是黑 14%（暗卡上
-   不成立） */
-html.win.theme-dark .bar,
-html.win.theme-dark .panel,
-html.win.theme-dark .pop.menu,
-html.win.theme-dark .pop.overflow:not(.rail) {
+html.win.theme-dark .panel {
   box-shadow:
     0 1px 4px rgba(0, 0, 0, 0.3),
     0 1px 1px rgba(0, 0, 0, 0.18),
@@ -1806,10 +1794,7 @@ html.win.theme-dark .pop.overflow:not(.rail) {
 }
 
 @media (prefers-color-scheme: dark) {
-  html.win:not(.theme-light):not(.theme-dark) .bar,
-  html.win:not(.theme-light):not(.theme-dark) .panel,
-  html.win:not(.theme-light):not(.theme-dark) .pop.menu,
-  html.win:not(.theme-light):not(.theme-dark) .pop.overflow:not(.rail) {
+  html.win:not(.theme-light):not(.theme-dark) .panel {
     box-shadow:
       0 1px 4px rgba(0, 0, 0, 0.3),
       0 1px 1px rgba(0, 0, 0, 0.18),

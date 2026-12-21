@@ -250,6 +250,20 @@ export default function App() {
     };
   }, []);
 
+  // 浮动条直接禁用应用时，只合并该项，保留设置页尚未保存的编辑。
+  useEffect(() => {
+    const un = listen<string>("capture://blocked", ({ payload: key }) => {
+      const add = (s: Settings) => s.appBlacklist.includes(key)
+        ? s : { ...s, appBlacklist: [...s.appBlacklist, key] };
+      if (persisted.current) persisted.current = add(persisted.current);
+      if (settingsRef.current) {
+        settingsRef.current = add(settingsRef.current);
+        setSettings(settingsRef.current);
+      }
+    });
+    return () => { void un.then((off) => off()); };
+  }, []);
+
   // 上下文入口只定位到对应页面，托盘和侧栏「设置」保留上次查看的页面。
   useEffect(() => {
     const un = listen<string>("nav://page", (e) => {
@@ -280,7 +294,7 @@ export default function App() {
   const persist = useCallback(async (s: Settings) => {
     const paused = pauseDelivery(changedRecipients(persisted.current,s));
     if (paused) toast("已暂停相关自动发送，可在「摘录与草稿」重新开启。");
-    await invoke("save_settings", { settings: s });
+    await invoke("save_settings", { settings: s, previousBlacklist: persisted.current?.appBlacklist });
     persisted.current = s;
   }, []);
   const saveNow = useCallback(() => {

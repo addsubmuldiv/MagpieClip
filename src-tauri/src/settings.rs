@@ -643,12 +643,96 @@ pub fn current(app: &AppHandle) -> Settings {
     app.state::<Mutex<Settings>>().lock().unwrap().clone()
 }
 
-/// 黑名单命中：bundle id 精确匹配（大小写不敏感）或进程路径 contains（兼容手动进程名/旧 .app 条目）
+// 仅在进程内保留临时暂停。独立于持久化总开关和手动摘录。
+#[derive(Default)]
+struct CapturePause {
+    all: bool,
+    apps: Vec<String>,
+}
+
+impl CapturePause {
+    fn suppresses(&self, key: &str) -> bool {
+        self.all || self.apps.iter().any(|a| a.eq_ignore_ascii_case(key))
+    }
+}
+
+static PAUSE: Mutex<CapturePause> = Mutex::new(CapturePause { all: false, apps: Vec::new() });
+
+pub fn has_pause() -> bool {
+    let pause = PAUSE.lock().unwrap();
+    pause.all || !pause.apps.is_empty()
+}
+
+pub fn resume_capture(app: &AppHandle) {
+    *PAUSE.lock().unwrap() = CapturePause::default();
+    crate::rebuild_tray_menu(app);
+}
+
+pub fn app_key(path: &str, bid: &str) -> String {
+    if !bid.is_empty() {
+        return bid.to_owned();
+    }
+    // 与设置页选择 .app 的回退规则一致，避免把通用进程名当成禁用项。
+    if let Some(bundle) = path.split('/').find(|part| part.to_ascii_lowercase().ends_with(".app")) {
+        return bundle.to_owned();
+    }
+    path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
+}
+
+pub fn selection_disabled(app: &AppHandle, path: &str, bid: &str) -> bool {
+    if PAUSE.lock().unwrap().suppresses(&app_key(path, bid)) {
+        return true;
+    }
+    let state = app.state::<Mutex<Settings>>();
+    let s = state.lock().unwrap();
+    !s.capture_enabled || blocked(&s.app_blacklist, path, Some(bid))
+}
+
+#[tauri::command]
+pub fn suppress_selection(app: AppHandle, mode: String, key: String) -> Result<(), String> {
+    if mode != "pauseAll" && key.trim().is_empty() {
+        return Err("missing app".into());
+    }
+    match mode.as_str() {
+        "blockApp" => {
+            let state = app.state::<Mutex<Settings>>();
+            let mut settings = state.lock().unwrap();
+            if !settings.app_blacklist.contains(&key) {
+                let mut next = settings.clone();
+                next.app_blacklist.push(key.clone());
+                let json = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
+                fs::write(&app.state::<SettingsPath>().0, json).map_err(|e| e.to_string())?;
+                *settings = next;
+            }
+            drop(settings);
+            let _ = app.emit("capture://blocked", key);
+        }
+        "pauseApp" | "pauseAll" => {
+            let mut pause = PAUSE.lock().unwrap();
+            if mode == "pauseAll" {
+                pause.all = true;
+            } else if !pause.apps.contains(&key) {
+                pause.apps.push(key);
+            }
+            drop(pause);
+            crate::rebuild_tray_menu(&app);
+        }
+        _ => return Err("unknown mode".into()),
+    }
+    Ok(())
+}
+
 pub fn is_blacklisted(app: &AppHandle, proc_path: &str, bundle_id: Option<&str>) -> bool {
-    let s = current(app);
+    let state = app.state::<Mutex<Settings>>();
+    let s = state.lock().unwrap();
+    blocked(&s.app_blacklist, proc_path, bundle_id)
+}
+
+// 完整 exe 名按文件名匹配，避免 code.exe 同时禁掉其他以 code.exe 结尾的软件。
+fn blocked(list: &[String], proc_path: &str, bundle_id: Option<&str>) -> bool {
     let p = proc_path.to_lowercase();
     let bid = bundle_id.map(|b| b.to_lowercase());
-    s.app_blacklist.iter().any(|b| {
+    list.iter().any(|b| {
         let b = b.trim().to_lowercase();
         if b.is_empty() {
             return false;
@@ -657,6 +741,12 @@ pub fn is_blacklisted(app: &AppHandle, proc_path: &str, bundle_id: Option<&str>)
             if *bid == b {
                 return true;
             }
+        }
+        if b.ends_with(".app") && !b.contains('/') {
+            return p.split('/').any(|part| part == b);
+        }
+        if b.ends_with(".exe") && !b.contains(['/', '\\']) {
+            return p.rsplit(['/', '\\']).next() == Some(b.as_str());
         }
         p.contains(&b)
     })
@@ -698,14 +788,24 @@ pub fn save_settings(
     app: AppHandle,
     state: tauri::State<'_, Mutex<Settings>>,
     mut settings: Settings,
+    previous_blacklist: Option<Vec<String>>,
 ) -> Result<(), String> {
     // 「钉住」偏好只由结果面板的钉按钮写入（见 floating::set_ocr_pinned）：
     // 设置页持有的快照可能早于用户最后一次点钉，直接落盘会把选择冲掉
-    settings.result_window_pinned = state.lock().unwrap().result_window_pinned;
+    let mut prev = state.lock().unwrap();
+    settings.result_window_pinned = prev.result_window_pinned;
+    settings.capture_enabled = prev.capture_enabled;
+    // 用户在设置页编辑期间，浮动条可能新增禁用项。仅合并快照之后的新增项。
+    if let Some(previous) = previous_blacklist {
+        for key in &prev.app_blacklist {
+            if !previous.contains(key) && !settings.app_blacklist.contains(key) {
+                settings.app_blacklist.push(key.clone());
+            }
+        }
+    }
     // 快捷键注册有副作用（全局占用 + 重建托盘菜单 + 逐条日志），只有快捷键
     // 字段真的变了才重注册——改音色/主题这类保存不该刷一遍「快捷键已注册」
     let shortcuts_changed = {
-        let prev = state.lock().unwrap();
         prev.ocr_shortcut != settings.ocr_shortcut
             || prev.ocr_translate_shortcut != settings.ocr_translate_shortcut
             || prev.ocr_explain_shortcut != settings.ocr_explain_shortcut
@@ -716,7 +816,8 @@ pub fn save_settings(
     let path = app.state::<SettingsPath>().0.clone();
     let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())?;
-    *state.lock().unwrap() = settings;
+    *prev = settings;
+    drop(prev);
     // Dock 图标显隐即时生效（完整闭环：改 → 存 → 所有消费端联动）
     #[cfg(target_os = "macos")]
     {
@@ -878,6 +979,47 @@ mod tests {
         });
         let from_legacy: Settings = serde_json::from_value(legacy).unwrap();
         assert_eq!(from_legacy.ocr_translate_shortcut, "Alt+T");
+    }
+
+    #[test]
+    fn pausing_one_app_does_not_suspend_others() {
+        let mut pause = CapturePause::default();
+        pause.apps.push("Code.exe".into());
+        assert!(pause.suppresses("CODE.exe"));
+        assert!(!pause.suppresses("OtherCode.exe"));
+        assert!(!pause.suppresses(""));
+        pause.all = true;
+        assert!(pause.suppresses(""));
+        assert!(pause.suppresses("OtherCode.exe"));
+        assert!(!CapturePause::default().suppresses("Code.exe"));
+    }
+
+    #[test]
+    fn mac_selection_prefers_bundle_id_then_app_name() {
+        let path = "/Applications/Reader.app/Contents/MacOS/Runner";
+        let key = app_key(path, "org.example.Reader");
+        assert_eq!(key, "org.example.Reader");
+        let pause = CapturePause { all: false, apps: vec![key.clone()] };
+        assert!(pause.suppresses("org.example.Reader"));
+        assert!(!pause.suppresses("org.example.OtherReader"));
+        assert!(blocked(&[key], "/bin/Runner", Some("org.example.reader")));
+        let fallback = app_key(path, "");
+        assert_eq!(fallback, "Reader.app");
+        assert!(blocked(&[fallback.clone()], path, None));
+        assert!(!blocked(&[fallback], "/Applications/OtherReader.app/Contents/MacOS/Runner", None));
+    }
+
+    #[test]
+    fn selection_key_targets_only_the_source_app() {
+        let key = app_key(r"C:\Apps\Code.exe", "");
+        assert_eq!(key, "Code.exe");
+        let list = vec![key];
+        assert!(blocked(&list, r"D:\New\CODE.EXE", None));
+        assert!(!blocked(&list, r"D:\OtherCode.exe", None));
+        assert!(!blocked(&list, r"D:\Code.exe\another.exe", None));
+        let key = app_key("/Applications/App.app/Contents/MacOS/App", "org.test.app");
+        assert!(blocked(&[key], "/bin/App", Some("org.test.app")));
+        assert!(app_key("", "").is_empty());
     }
 
     /// 出厂默认：不启用辅助键 = 选中即弹，与旧 "always" 行为一致

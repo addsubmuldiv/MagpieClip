@@ -22,7 +22,7 @@ export function usePopsSync(opts: {
   setMenu: (m: HoverMenuId | null) => void;
   menuStateRef: MutableRefObject<HoverMenuId | null>;
   dwellRef: MutableRefObject<{ trig: HoverMenuId; since: number } | null>;
-  restEntries: Array<{ id: string; label: string; icon?: string; hasMenu?: boolean }>;
+  restEntries: Array<{ onClick: () => void; id: string; label: string; icon?: string; hasMenu?: boolean }>;
   enabledTranslates: Array<{ id: string; label: string }>;
   enabledEngines: SearchEngine[];
   usedTranslate: string | null;
@@ -191,7 +191,7 @@ export function usePopsSync(opts: {
     (p: { kind: string; key: string; rowY: number | null }) => {
       if (p.kind === "action") {
         setMenu(null);
-        runAction(p.key);
+        restEntries.find((entry) => entry.id === p.key)?.onClick();
         return;
       }
       if (p.kind === "row-hover") {
