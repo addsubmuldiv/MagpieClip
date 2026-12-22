@@ -22,7 +22,7 @@
       <button type="button" id="more" aria-expanded="false">更多</button></header>
     <div id="ai">
       <div class="actions">
-        <button type="button" id="suggest" title="将摘录正文发送至设置中的整理模型">✦ AI 整理</button>
+        <button type="button" id="suggest" title="自动生成标题、标签、摘要和重点标记">✦ 一键整理</button>
         <button type="button" id="stopAI" hidden>停止生成</button>
         <button type="button" class="disclose" aria-expanded="false" aria-controls="aiTools" aria-label="更多整理方式" title="更多整理方式">▾</button>
         <div id="aiTools" class="choices" hidden>
@@ -30,7 +30,7 @@
           <button type="button" id="organizeOptions">整理选项</button>
         </div>
       </div>
-      <button type="button" id="mediaTools">整理工具</button>
+      <button type="button" id="mediaTools" title="按需提取标题标签、整理转写、生成图片说明、提炼待办或中英互译">单项工具</button>
       <small id="selectionStatus" hidden>选区整理已开启</small>
       <small id="feedback" role="status"></small>
       <details id="failedAI" hidden>
@@ -39,8 +39,8 @@
         <button type="button">复制内容</button>
       </details>
     </div>
-    <label>标题<input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
-    <label id="summaryRow" hidden>AI 摘要<textarea id="summary" rows="2" placeholder="可编辑，清空后不保存摘要"></textarea></label>
+    <label><span data-i18n="clip.titleLabel">标题</span><input id="title" maxlength="200" placeholder="留空时使用原文首行"></label>
+    <label id="summaryRow" hidden><span data-i18n="clip.summaryLabel">AI 摘要</span><textarea id="summary" rows="2" placeholder="可编辑，清空后不保存摘要"></textarea></label>
     <section>
       <div><span id="bodyLabel">摘录内容</span><input hidden type="file" multiple id="image" accept="image/png,image/jpeg,image/webp,image/heic,image/heif">
         <button type="button" id="choose">添加图片</button>
@@ -82,7 +82,7 @@
     <small id="folder"></small>
     <div id="afterSave" hidden>
       <button type="button" id="reviewPolicy" aria-expanded="false" aria-controls="sendScope"></button>
-      <label><input type="checkbox" id="skipAI">本次跳过</label>
+      <label><input type="checkbox" id="skipAI"><span data-i18n="clip.skipAI">本次跳过</span></label>
       <small id="sendScope" hidden></small>
     </div>
     <small role="alert" id="error"></small>
@@ -90,7 +90,7 @@
       <small id="draftState" role="status"></small>
       <button type="button" id="cancel">关闭</button>
       <div class="actions">
-        <button type="submit" disabled>保存　Ctrl + Enter</button>
+        <button type="submit" id="saveClip" disabled>保存　Ctrl + Enter</button>
         <button type="button" class="disclose" aria-expanded="false" aria-controls="saveTools" aria-label="更多保存方式" title="更多保存方式">▴</button>
         <div id="saveTools" class="choices" hidden>
           <button type="submit" id="saveResearch" title="保存并查看归属课题、原文证据和跨课题启发">保存并研究</button>
@@ -101,8 +101,8 @@
   <dialog id="polishPreview" aria-label="润色预览">
     <form method="dialog">
       <strong>润色预览</strong>
-      <label>当前正文<textarea id="polishBefore" readonly rows="6"></textarea></label>
-      <label>润色建议<textarea id="polishAfter" readonly rows="6"></textarea></label>
+      <label><span data-i18n="clip.polishBefore">当前正文</span><textarea id="polishBefore" readonly rows="6"></textarea></label>
+      <label><span data-i18n="clip.polishAfter">润色建议</span><textarea id="polishAfter" readonly rows="6"></textarea></label>
       <footer><button type="submit" value="cancel" autofocus>保留原文</button><button type="submit" value="apply">应用润色</button></footer>
     </form>
   </dialog>
@@ -110,10 +110,10 @@
     <form method="dialog">
       <strong>采集模板</strong>
       <select id="editing" aria-label="选择要修改的模板"></select>
-      <label>模板名称<input id="templateName" maxlength="40" required></label>
-      <label>匹配网站（选填）<input id="domain" placeholder="例如 github.com"></label>
-      <label>默认标签<input id="defaults" placeholder="用逗号分隔，保留已有标签"></label>
-      <label>正文格式<textarea id="pattern" rows="5" required>{{正文}}</textarea></label>
+      <label><span data-i18n="clip.tplName">模板名称</span><input id="templateName" maxlength="40" required></label>
+      <label><span data-i18n="clip.tplDomain">匹配网站（选填）</span><input id="domain" placeholder="例如 github.com"></label>
+      <label><span data-i18n="clip.tplDefaults">默认标签</span><input id="defaults" placeholder="用逗号分隔，保留已有标签"></label>
+      <label><span data-i18n="clip.tplPattern">正文格式</span><textarea id="pattern" rows="5" required>{{正文}}</textarea></label>
       <small>保存时替换 {{正文}}、{{标题}}、{{来源}}、{{日期}}，须保留 {{正文}}。</small>
       <small id="templateError" role="alert"></small>
       <footer>

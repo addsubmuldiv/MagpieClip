@@ -118,6 +118,19 @@ body {
   font-size: 14px;
   font-weight: 600;
 }
+.topbar-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sec);
+  white-space: nowrap;
+}
+.topbar-status.dirty {
+  color: var(--accent);
+  font-weight: 550;
+}
+.page-tabs {
+  margin-bottom: 14px;
+}
 .side::-webkit-scrollbar { display:block; width:5px; }
 .side::-webkit-scrollbar-thumb { background:var(--line); border-radius:4px; }
 .nav-label {
@@ -193,6 +206,8 @@ body {
 .content {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
   /* 滚动条已隐藏（见顶部规则），auto/scroll 均不占布局 */
   overflow-y: auto;
   /* 页底不留白：保存条吸在底部时它的静止位就等于贴底位，
@@ -1379,10 +1394,19 @@ button:focus-visible {
   bottom: 0;
   z-index: 2;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
   margin: 20px -44px 0;
-  padding: 0 44px 20px;
+  padding: 12px 44px 20px;
+}
+.save-bar.shell-save {
+  margin-top: auto;
+  background: var(--bg);
+  border-top: 0.5px solid var(--line);
+}
+.save-bar.shell-save .row-sub {
+  margin-right: auto;
 }
 
 /* ---- 步骤 / 关于 ---- */

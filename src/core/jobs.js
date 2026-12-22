@@ -1,7 +1,7 @@
 import {patchNote,parse} from "../library/notes.js";
 import {instructions,parseAnalysis} from "../shared/researchAnalysis.js";
 import {aiFailure} from "../shared/aiResult.js";
-import {jobKey,loadJobs,nextJob} from "./job-queue.js";
+import {jobKey,loadJobs,nextJob,jobRecipient} from "./job-queue.js";
 import {bindCitations,researchRows,validResearchRows} from "../library/ai-batch.js";
 import {describeProgress} from "../shared/aiRequest.js";
 
@@ -44,7 +44,7 @@ export function createJobs({roots,context,directory,reload,render,generate,progr
     }
     void run();
   }
-  function retry(job,writeOnly=false){
+  async function retry(job,writeOnly=false){
     const data=read(job);
     if(!data||active?.id===job.id||data.identity!==context().identity)return;
     const step=data.running||(data.organize?"organize":"research");
@@ -56,6 +56,15 @@ export function createJobs({roots,context,directory,reload,render,generate,progr
       const result=recovery.get(data.id),{r,n}=locate(data);
       if(active||!result?.prepared||!n||!r.feed||r.busy||r.error||data.requiresApproval)return;
       return process(data,r,n,step,result).then(run);
+    }
+    // 用户明确确认重新发送，仅允许本步骤重新选择接收方。
+    if(data.requiresApproval&&!(step==="research"&&context().service&&locate(data).r?.key==="nas")){
+      let recipient;
+      try{
+        recipient=await jobRecipient(await modelFor(step),textDigest);
+      }catch{return;}
+      if(data.identity!==context().identity||JSON.stringify(read(job))!==JSON.stringify(data))return;
+      data.recipients={...data.recipients,[step]:recipient};
     }
     recovery.delete(job.id);
     delete data.problem;delete data.action;delete data.running;delete data.requiresApproval;
@@ -101,7 +110,16 @@ export function createJobs({roots,context,directory,reload,render,generate,progr
       }
       if(!retryResult){
         const model=await modelFor(step);
+        const expected=job.recipients?.[step];
+        const actual=expected?await jobRecipient(model,textDigest):undefined;
         const live=check();
+        if(expected&&expected!==actual){
+          job.requiresApproval=true;
+          job.problem="使用的服务已变更。请重新确认权限和模型后再发送。";
+          job.action="settings";
+          save(job);
+          return;
+        }
         if(!model?.ready)throw Error("未配置模型");
         const opts=step==="organize"?{...optionsFor(),polish:false}:{};
         opts.title=opts.title&&job.title;

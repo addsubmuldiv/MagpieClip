@@ -189,7 +189,7 @@ export function analyze(doc,neighbors,topics){
         entry.exclude.some(term=>mentions(p.all,term)))continue;
       const term=entry.terms.find(t=>mentions(p.text,t));
       if(!term&&score<0.72)continue;
-      const reason=(term?"原文提到「"+term+"」，":"")+"与课题资料「"+(note.title||note.name).slice(0,60)+"」语义相近";
+      const reason=(term?"原文提到「"+term+"」，":"")+"与项目资料「"+(note.title||note.name).slice(0,60)+"」语义相近";
       if(!suggestions.has(id)||suggestions.get(id).score<score)suggestions.set(id,{id,score,reason});
     }
     if(!mech&&score<(cross?0.62:same?0.46:0.66))continue;

@@ -7,6 +7,7 @@ import type { PageProps } from "./types";
 const IS_MAC = /Mac/i.test(navigator.platform);
 
 interface GeneralProps extends Omit<PageProps, "save"> {
+  commitPersisted: (p: Partial<PageProps["settings"]>) => void;
   appearance: string;
   setAppearanceMode: (mode: string) => void;
   uiLocale: string;
@@ -26,12 +27,13 @@ interface GeneralProps extends Omit<PageProps, "save"> {
 
 
 
-export default function GeneralPage({ settings, patch, saveNow, appearance, setAppearanceMode, uiLocale, setUiLocale }: GeneralProps) {
+export default function GeneralPage({ settings, patch, saveNow, commitPersisted, appearance, setAppearanceMode, uiLocale, setUiLocale }: GeneralProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const applyResultPreset = (size: [number, number]) => {
     invoke("apply_result_preset", { width: size[0], height: size[1] }).catch(() => undefined);
     // save_settings 提交的是本地全量 settings——本地不同步的话，其他页面的保存会回退预设
     patch({ resultWindowSize: size });
+    saveNow?.("resultWindowSize");
   };
   return (
           <>
@@ -103,7 +105,7 @@ export default function GeneralPage({ settings, patch, saveNow, appearance, setA
                     onChange={(e) => {
                       const enabled = e.target.checked;
                       invoke("set_launch_at_login", { enabled })
-                        .then(() => patch({ launchAtLogin: enabled }))
+                        .then(() => commitPersisted({ launchAtLogin: enabled }))
                         .catch((err) =>
                           toast(t("general.setFailed", { error: String(err) }), "err"),
                         );
@@ -130,7 +132,7 @@ export default function GeneralPage({ settings, patch, saveNow, appearance, setA
                     checked={settings.autoUpdateCheck}
                     onChange={(e) => {
                       patch({ autoUpdateCheck: e.target.checked });
-                      saveNow?.();
+                      saveNow?.("autoUpdateCheck");
                     }}
                   />
                   <span className="knob" />
@@ -155,7 +157,7 @@ export default function GeneralPage({ settings, patch, saveNow, appearance, setA
                     checked={settings.showDockIcon}
                     onChange={(e) => {
                       patch({ showDockIcon: e.target.checked });
-                      saveNow?.();
+                      saveNow?.("showDockIcon");
                     }}
                   />
                   <span className="knob" />

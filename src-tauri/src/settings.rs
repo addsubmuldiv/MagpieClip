@@ -795,6 +795,10 @@ pub fn save_settings(
     let mut prev = state.lock().unwrap();
     settings.result_window_pinned = prev.result_window_pinned;
     settings.capture_enabled = prev.capture_enabled;
+    // 这些字段由独立命令立即写入，不能让稍后提交的旧页面快照覆盖它们。
+    settings.appearance.clone_from(&prev.appearance);
+    settings.ui_locale.clone_from(&prev.ui_locale);
+    settings.launch_at_login = prev.launch_at_login;
     // 用户在设置页编辑期间，浮动条可能新增禁用项。仅合并快照之后的新增项。
     if let Some(previous) = previous_blacklist {
         for key in &prev.app_blacklist {

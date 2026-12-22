@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- 本文件仅在发版时依据 docs/release/release-vX.Y.Z.md 的已勾选条目生成版本节，开发阶段勿改 -->
 
+## [0.3.1] - 2026-12-22
+
+### Added
+
+- Pause text selection actions for one app or all apps until restart, or disable them permanently for selected apps.
+- Search your library offline by meaning, ask questions across projects, and follow citations back to the original passages.
+- Track hypotheses and evidence, export progress reports, and schedule research on a computer, iPhone, or compatible NAS.
+- Keep personal libraries separate on a shared NAS, manage access to shared libraries, and sync edits with conflict review.
+- Insert images directly into notes, organize clips in batches, and choose different AI models for different tasks.
+- On iPhone, search offline, organize records into projects, ask about a project, and review summaries against the original text.
+
+### Changed
+
+- Desktop settings retain unsaved edits across pages. Switch between English and Chinese without losing your place, and save with Ctrl+S or Command+S.
+- Quick Clip saves the original before asking about research. Changing AI providers or models pauses automatic processing until you confirm.
+- Edit formatted notes in place while keeping Markdown files. Open research, drafts, tags, and sync details beside the library navigation.
+- Select multiple iPhone records to organize, ask about, or delete them together. Pull down to refresh the library.
+
+### Fixed
+
+- Fixed garbled Chinese text and missing responses during streamed AI replies.
+- Browser clips retain the source address, including query parameters and page anchors, for plain-text selections.
+- Automatic titles and tags apply to the current new clip as soon as the option is enabled.
+- Missing translation credentials no longer prevent saving unrelated settings. Adding the first model keeps its settings open.
+- macOS now reports missing Accessibility permission correctly during selection diagnostics.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

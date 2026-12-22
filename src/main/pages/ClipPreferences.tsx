@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t, useLocale } from "../../shared/i18n";
 import {draftHost} from "../../desktop/clip";
 import { automatic, setAutomatic, getOptions, organizeFields, saveOptions, type OrganizeOptions } from "../../shared/organizeOptions.js";
 import { readPermissions, savePermissions, type ClipPermissions } from "../../clip/permissions.js";
@@ -21,6 +22,7 @@ function Toggle({title, detail, checked, change, disabled}: {
 type DraftOptions = {enabled:boolean; identity:string};
 
 export function ClipPreferences() {
+  useLocale();
   const [auto, setAuto] = useState(automatic);
   const [policy,setPolicy]=useState(readPermissions);
   const [drafts, setDrafts] = useState<DraftOptions>();
@@ -39,7 +41,7 @@ export function ClipPreferences() {
       setAutomatic(enabled);
       setAuto(enabled);
       setError("");
-    } catch { setError("未能保存，请检查本机存储空间。"); }
+    } catch { setError(t("clips.saveStorageError")); }
   }
   function update(changes:Partial<ClipPermissions>){
     const next={...policy,...changes};
@@ -47,7 +49,7 @@ export function ClipPreferences() {
       savePermissions(next);
       setPolicy(next);
       setError("");
-    } catch { setError("未能保存，请检查本机存储空间。"); }
+    } catch { setError(t("clips.saveStorageError")); }
   }
   async function changeDrafts(enabled:boolean){
     if(!drafts || pending)return;
@@ -60,35 +62,40 @@ export function ClipPreferences() {
   }
   return <div className="clip-prefs">
     <div className="card">
-      <Toggle title="在本机自动暂存草稿" checked={!!drafts?.enabled} change={changeDrafts} disabled={!drafts || pending}
-        detail="仅对当前知识库生效。编辑时会在本机保存正文和附图，关闭后已有草稿仍保留。" />
+      <Toggle title={t("clips.localDrafts")} checked={!!drafts?.enabled} change={changeDrafts} disabled={!drafts || pending}
+        detail={t("clips.localDraftsSub")} />
     </div>
-    <p className="page-hint">自动整理与研究适用于本机新摘录。AI 处理可能产生费用，不会发送图片。恢复草稿时默认跳过。</p>
+    <p className="page-hint">{t("clips.pageHint")}</p>
     <div className="card">
-      <Toggle title="仅用本地规则自动处理" checked={policy.localOnly} change={localOnly=>update({localOnly})}
-        detail="暂停本机自动发送。仍可手动使用 AI，不影响保存位置和 NAS 同步。" />
-      <Toggle title="保存后自动整理" checked={policy.organize} disabled={policy.localOnly}
+      <Toggle title={t("clips.localOnly")} checked={policy.localOnly} change={localOnly=>update({localOnly})}
+        detail={t("clips.localOnlySub")} />
+      <Toggle title={t("clips.afterSaveOrganize")} checked={policy.organize} disabled={policy.localOnly}
         change={organize=>update({organize})}
-        detail="保存后发送正文前 16,000 字，包括手写内容，整理项目在「AI 整理」中选择。开启后暂停打开时的选区整理，避免重复发送。" />
-      <Toggle title="打开时自动整理选区" checked={auto && !policy.organize} disabled={policy.localOnly||policy.organize}
-        change={changeAuto} detail="打开快捷摘录时，立即发送选中文字的前 16,000 字，方便保存前查看结果。" />
+        detail={t("clips.afterSaveOrganizeSub")} />
+      <Toggle title={t("clips.openOrganize")} checked={auto && !policy.organize} disabled={policy.localOnly||policy.organize}
+        change={changeAuto} detail={t("clips.openOrganizeSub")} />
     </div>
     <div className="card">
-      <Toggle title="保存后自动研究" checked={policy.research} disabled={policy.localOnly}
+      <Toggle title={t("clips.afterSaveResearch")} checked={policy.research} disabled={policy.localOnly}
         change={research=>update({research,cross:research&&policy.cross})}
-        detail="研究模型接收本篇标题和正文前 6,000 字，另附同库同项目的最多两篇标题和原文片段，每段不超过 800 字。共享服务开启研究时由 NAS 分析，同库最多 5 段正文，每段最多 1,500 字。" />
-      <Toggle title="允许自动研究参考其他项目" checked={policy.cross} disabled={policy.localOnly||!policy.research}
-        change={cross=>update({cross})} detail="把以上候选范围扩大到同一知识库中允许跨项目联想的资料。" />
-      <Toggle title="允许联网检索" checked={policy.network} disabled={policy.localOnly}
-        change={network=>update({network})} detail="仅向选定来源发送检索词。深度研究可在确认保存时自动提词检索。关闭后停止后续检索和订阅，不影响手动使用 AI。" />
+        detail={t("clips.afterSaveResearchSub")} />
+      <Toggle title={t("clips.allowCross")} checked={policy.cross} disabled={policy.localOnly||!policy.research}
+        change={cross=>update({cross})} detail={t("clips.allowCrossSub")} />
+      <Toggle title={t("clips.allowNetwork")} checked={policy.network} disabled={policy.localOnly}
+        change={network=>update({network})} detail={t("clips.allowNetworkSub")} />
     </div>
-    {error && <div role="alert" className="row-sub bad">{error} <button className="btn sm" onClick={load}>重新读取</button></div>}
+    <details className="model-advanced">
+      <summary>{t("clips.sendDetails")}</summary>
+      <p className="row-sub">{t("clips.sendDetailsSub")}</p>
+    </details>
+    {error && <div role="alert" className="row-sub bad">{error} <button className="btn sm" onClick={load}>{t("clips.reload")}</button></div>}
   </div>;
 }
 
-const options = Object.entries(organizeFields) as [keyof typeof organizeFields, string][];
+const options = Object.keys(organizeFields) as (keyof typeof organizeFields)[];
 
 export function OrganizePreferences() {
+  useLocale();
   const [value, setValue] = useState(getOptions);
   const [error, setError] = useState("");
   function update(changes:Partial<OrganizeOptions>){
@@ -100,22 +107,22 @@ export function OrganizePreferences() {
     } catch(e){ setError(e instanceof Error ? e.message : String(e)); }
   }
   return <div className="clip-prefs">
-    <p className="page-hint">这里设置快捷摘录和知识库整理的默认选项。批量整理会保留原有标题，润色需每次手动开启。</p>
+    <p className="page-hint">{t("org.pageHint")}</p>
     <div className="card">
-      {options.map(([key,title])=><Toggle key={key} title={title} checked={value[key]} change={on=>update({[key]:on})} />)}
+      {options.map((key)=><Toggle key={key} title={t(`org.field.${key}`)} checked={value[key]} change={on=>update({[key]:on})} />)}
     </div>
     {error && <p className="row-sub bad" role="alert">{error}</p>}
     <div className="card">
       <label className="row-between">
-        <span className="row-title">摘要位置</span>
+        <span className="row-title">{t("org.summaryPos")}</span>
         <select className="model-choice" disabled={!value.summary} value={value.position} onChange={e=>update({position:e.target.value as OrganizeOptions["position"]})}>
-          <option value="top">顶部</option><option value="bottom">底部</option>
+          <option value="top">{t("org.posTop")}</option><option value="bottom">{t("org.posBottom")}</option>
         </select>
       </label>
       <label className="row-between sep">
-        <span className="row-title">标注密度</span>
+        <span className="row-title">{t("org.density")}</span>
         <select className="model-choice" disabled={!value.bold&&!value.highlight} value={value.density} onChange={e=>update({density:e.target.value as OrganizeOptions["density"]})}>
-          <option value="low">精简</option><option value="medium">适中</option><option value="high">详细</option>
+          <option value="low">{t("org.densityLow")}</option><option value="medium">{t("org.densityMed")}</option><option value="high">{t("org.densityHigh")}</option>
         </select>
       </label>
     </div>

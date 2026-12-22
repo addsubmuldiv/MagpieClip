@@ -102,7 +102,7 @@ export default function DictPage({ settings, patch, saveNow }: PageProps) {
         ? { ...settings.dict, dbPath: value }
         : { ...settings.dict, zhEnPath: value };
     patch({ dict });
-    const done = saveNow ? saveNow() : Promise.resolve();
+    const done = saveNow ? saveNow("dict") : Promise.resolve();
     done.then(refresh).catch(() => undefined);
   };
 

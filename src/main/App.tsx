@@ -45,8 +45,10 @@ import ShortcutsPage from "./pages/ShortcutsPage";
 
 import StoragePage from "./pages/StoragePage";
 import { ClipPreferences, OrganizePreferences } from "./pages/ClipPreferences";
-import { changedRecipients } from "../shared/aiTasks.js";
+import { changedRecipients, taskProvider } from "../shared/aiTasks.js";
+import { instantSettings, reconcileSettings, type InstantField } from "./settingsSave";
 import { pauseDelivery } from "../clip/permissions.js";
+import { translateMissingReason } from "../shared/translate";
 
 type Page =
   | "storage"
@@ -104,7 +106,7 @@ const IS_MAC = /Mac/i.test(navigator.platform);
 export default function App() {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [page, setPage] = useState<Page>("model");
+  const [page, setPage] = useState<Page>("general");
   const [loginRequested,setLoginRequested]=useState(false);
   // 应用版本：运行时读取 tauri.conf.json 的权威值（不再手写，避免与配置漂移）
   const [appVersion, setAppVersion] = useState("");
@@ -113,14 +115,57 @@ export default function App() {
   // 本地朗读能力位：仅 macOS（音色包按需下载，与平台能力门控同一约定）
   const [speechReady, setSpeechReady] = useState(false);
 
-  // 入口来自知识库、托盘和摘录。常用页始终可见，能力相关的页面按平台显示。
-  const groups: Array<{label: string; items: Array<[Page, boolean?]>}> = [
-    {label:"nav.group.library", items:[["general"],["storage"],["clips"],["shortcuts"]]},
-    {label:"nav.group.ai", items:[["model"],["organize"],["prompts"],["vision"],["speech",speechReady]]},
-    {label:"nav.group.tools", items:[["capture",captureReady],["translate"],["search"],["blocklist",captureReady]]},
-    {label:"nav.group.dest", items:[["obsidian"],["anki"],["dict"]]},
-    {label:"nav.group.system", items:[["perms",IS_MAC],["about"]]},
+  // 入口来自知识库、托盘和摘录。将 18 个页面收拢为 3 组、8 个（macOS 9 个）主导航项，
+  // 关联页在顶部以标签页切换，保留所有原有 Page id 与 nav://page 路由兼容。
+  const sections: Array<{
+    group: string;
+    items: Array<{ id: Page; label: string; tabs?: Page[]; visible?: boolean }>;
+  }> = [
+    {
+      group: "nav.group.basics",
+      items: [
+        { id: "general", label: "nav.general" },
+        { id: "storage", label: "nav.storage" },
+        { id: "clips", label: "nav.section.clips", tabs: ["clips", "organize"] },
+        { id: "shortcuts", label: "nav.shortcuts" },
+      ],
+    },
+    {
+      group: "nav.group.tools",
+      items: [
+        { id: "model", label: "nav.section.ai", tabs: ["model", "prompts", "vision"] },
+        {
+          id: captureReady ? "capture" : "translate",
+          label: "nav.section.capture",
+          tabs: [
+            ...(captureReady ? (["capture", "blocklist"] as Page[]) : []),
+            "translate",
+            "search",
+          ],
+        },
+        {
+          id: "obsidian",
+          label: "nav.section.integrations",
+          tabs: ["obsidian", "anki", "dict", ...(speechReady ? (["speech"] as Page[]) : [])],
+        },
+      ],
+    },
+    {
+      group: "nav.group.system",
+      items: [
+        { id: "perms", label: "nav.perms", visible: IS_MAC },
+        { id: "about", label: "nav.about" },
+      ],
+    },
   ];
+  const activeSection = sections
+    .flatMap((g) => g.items)
+    .find((item) => item.id === page || item.tabs?.includes(page));
+  const activeTabs = activeSection?.tabs;
+  const pageTitleKey = activeSection ? activeSection.label : "nav." + page;
+  const isStoragePage = page === "storage";
+  const isLocalInstantPage = page === "clips" || page === "organize";
+  const isReadOnlyPage = page === "about" || page === "perms";
   useEffect(() => {
     document.querySelector<HTMLElement>(".content")?.scrollTo(0,0);
     document.querySelector(".nav-item.active")?.scrollIntoView({block:"nearest"});
@@ -192,7 +237,9 @@ export default function App() {
   const setAppearanceMode = (mode: string) => {
     setAppearance(mode); // 主窗口即时反馈（Rust 广播回来值相同，幂等）
     applyAppearance(mode);
-    invoke("set_appearance", { theme: mode }).catch(() => undefined);
+    invoke("set_appearance", { theme: mode })
+      .then(() => commitPersisted({ appearance: mode }))
+      .catch((err) => toast(t("general.setFailed", { error: String(err) }), "err"));
   };
 
   // 界面语言（auto=跟随系统 | zh | en）：偏好存 settings.uiLocale，切换走
@@ -215,7 +262,9 @@ export default function App() {
 
   const setUiLocalePref = (pref: string) => {
     setUiLocale(pref); // 主窗口即时反馈（Rust 广播回来值相同，幂等）
-    invoke("set_ui_locale", { locale: pref }).catch(() => undefined);
+    invoke("set_ui_locale", { locale: pref })
+      .then(() => commitPersisted({ uiLocale: pref }))
+      .catch((err) => toast(t("general.setFailed", { error: String(err) }), "err"));
   };
 
   // settings 的同步镜像：同一 tick 内连发的多个 patch 依次叠加在 ref 上，紧随其后
@@ -224,6 +273,9 @@ export default function App() {
   const settingsRef = useRef<Settings | null>(null);
   const persisted = useRef<Settings | null>(null);
   const [saved, setSaved] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const writes = useRef(Promise.resolve());
+  const showShellSaveBar = !saved && !isStoragePage && !isLocalInstantPage && !isReadOnlyPage;
   // 截图/识别失败等全局提示改由独立 toast 窗口展示（主窗口隐藏时也可见）
 
   useEffect(() => {
@@ -270,12 +322,12 @@ export default function App() {
       const login=e.payload==="nas-login";
       setLoginRequested(login);
       const p = login?"storage":e.payload as Page;
-      if (["model","organize","storage","clips","about","capture"].includes(p)) setPage(p);
+      if (["model","organize","storage","clips","about"].includes(p) || (p === "capture" && captureReady)) setPage(p);
     });
     return () => {
       un.then((f) => f());
     };
-  }, []);
+  }, [captureReady]);
 
   const patch = useCallback((p: Partial<Settings> | ((s: Settings) => Partial<Settings>)) => {
     const s = settingsRef.current;
@@ -289,20 +341,35 @@ export default function App() {
     setSaved(false);
   }, []);
 
-  // 即时落盘：读镜像 ref（恒为最新），供「改完即存」的路径调用。返回落盘 promise，
-  // 让调用方能「存完再探」（词典页存完路径才重查词库，否则会读到旧配置的探测结果）
-  const persist = useCallback(async (s: Settings) => {
-    const paused = pauseDelivery(changedRecipients(persisted.current,s));
-    if (paused) toast("已暂停相关自动发送，可在「摘录与草稿」重新开启。");
-    await invoke("save_settings", { settings: s, previousBlacklist: persisted.current?.appBlacklist });
-    persisted.current = s;
+  const commitPersisted = useCallback((p: Partial<Settings>) => {
+    if (persisted.current) persisted.current = { ...persisted.current, ...p };
+    if (settingsRef.current) {
+      settingsRef.current = { ...settingsRef.current, ...p };
+      setSettings(settingsRef.current);
+    }
   }, []);
-  const saveNow = useCallback(() => {
+
+  // 串行写入。排到本次操作时再合并已保存值，连续切换不同开关不会互相覆盖。
+  const persist = useCallback((draft: Settings, fields?: InstantField[]) => {
+    setSaving(true);
+    const pending = writes.current.then(async () => {
+      const prev = persisted.current!;
+      const next = fields ? instantSettings(prev, draft, fields) : draft;
+      // 暂停失败必须阻止切换服务。落盘失败时也不能回滚用户在其他窗口撤销的授权。
+      if (pauseDelivery(changedRecipients(prev, next))) toast(t("main.autoSendPaused"));
+      await invoke("save_settings", { settings: next, previousBlacklist: prev.appBlacklist });
+      persisted.current = reconcileSettings(prev, next, persisted.current!);
+      setSaved(JSON.stringify(settingsRef.current) === JSON.stringify(persisted.current));
+    }).catch((e) => toast(t("main.saveFailed", { error: String(e) }), "err"))
+      .finally(() => {
+        if (writes.current === pending) setSaving(false);
+      });
+    writes.current = pending;
+    return pending;
+  }, []);
+  const saveNow = useCallback((field: InstantField, ...rest: InstantField[]) => {
     const s = settingsRef.current;
-    if (!s) return Promise.resolve();
-    return persist(s)
-      .then(() => setSaved(true))
-      .catch((e) => toast(t("main.saveFailed", { error: String(e) }), "err"));
+    return s ? persist(s, [field, ...rest]) : Promise.resolve();
   }, [persist]);
 
   // 动作开关/顺序/搜索引擎变更实时推送到浮动条（无需等保存）
@@ -330,15 +397,65 @@ export default function App() {
   // 保留切换页面前展开的翻译服务。
   const [svcOpen, setSvcOpen] = useState<Record<string, boolean>>({});
 
-  const save = () => {
-    if (!settings) return;
-    persist(settings)
-      .then(() => {
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-      })
-      .catch((e) => toast(t("main.saveFailed", { error: String(e) }), "err"));
-  };
+  const save = useCallback(() => {
+    const s = settingsRef.current;
+    if (!s) return;
+    // 仅在翻译页或修改过翻译配置时校验凭据，避免百度等未填完时阻断其他页面保存。
+    const translateChanged = JSON.stringify(s.translate) !== JSON.stringify(persisted.current?.translate);
+    if (page === "translate" || translateChanged) {
+      for (const id of s.translate.enabled) {
+        const missing = translateMissingReason(
+          s.translate,
+          s.providers,
+          taskProvider(s, "floating")?.id ?? "",
+          id,
+        );
+        if (missing) {
+          toast(missing, "err");
+          setPage("translate");
+          setSvcOpen((m) => ({ ...m, [id]: true }));
+          return;
+        }
+      }
+    }
+    void persist(s);
+  }, [page, persist]);
+
+  const discard = useCallback(() => {
+    if (!persisted.current) return;
+    settingsRef.current = persisted.current;
+    setSettings(persisted.current);
+    setSaved(true);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        if (e.isComposing || saving || document.querySelector(".modal-mask")) return;
+        if (!saved && !isStoragePage && !isLocalInstantPage && !isReadOnlyPage) {
+          e.preventDefault();
+          save();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [saved, saving, isStoragePage, isLocalInstantPage, isReadOnlyPage, save]);
+
+  const hasHiddenDirty = !saved && (isStoragePage || isLocalInstantPage || isReadOnlyPage);
+  const statusText = hasHiddenDirty
+    ? t("settings.unsavedElsewhere")
+    : isStoragePage
+      ? t("settings.stateStorage")
+      : isLocalInstantPage
+        ? t("settings.stateLocalInstant")
+        : isReadOnlyPage
+          ? ""
+          : saving
+            ? t("settings.stateSaving")
+            : saved
+              ? t("settings.stateSaved")
+              : t("settings.stateUnsaved");
 
 
   if (!settings) return <div className="loading">{t("main.loading")}</div>;
@@ -350,31 +467,55 @@ export default function App() {
           <img className="mark" src={markIcon} alt="" />
           <div className="brand-name">{t("main.appName")} · {t("nav.group.app")}</div>
         </div>
-        <h1>{t("nav."+page)}</h1>
+        <h1>{t(pageTitleKey)}</h1>
+        {statusText && (
+          <span className={`topbar-status ${!saved ? "dirty" : ""}`} role="status">
+            {statusText}
+          </span>
+        )}
       </header>
       <div className="shell-body">
         <aside className="side">
           <nav className="nav" aria-label={t("nav.group.app")}>
-            {groups.map(group => (
-              <div key={group.label} role="group" aria-label={t(group.label)}>
-                <div className="nav-label">{t(group.label)}</div>
-                {group.items.filter(([,visible])=>visible!==false).map(([id]) => (
-                  <button key={id} data-nav={id} aria-current={page===id?"page":undefined}
-                    className={page===id?"nav-item active":"nav-item"} onClick={()=>setPage(id)}>
-                    <span className="nav-ic">{NAV_ICONS[id]}</span>
-                    {t("nav."+id)}
-                  </button>
-                ))}
+            {sections.map(group => (
+              <div key={group.group} role="group" aria-label={t(group.group)}>
+                <div className="nav-label">{t(group.group)}</div>
+                {group.items.filter(item => item.visible !== false).map(item => {
+                  const active = activeSection?.id === item.id;
+                  return (
+                    <button key={item.id} data-nav={item.id} aria-current={active ? "page" : undefined}
+                      className={active ? "nav-item active" : "nav-item"} onClick={() => setPage(item.id)}>
+                      <span className="nav-ic">{NAV_ICONS[item.id]}</span>
+                      {t(item.label)}
+                    </button>
+                  );
+                })}
               </div>
             ))}
           </nav>
         </aside>
 
         <main className="content">
+          {activeTabs && activeTabs.length > 1 && (
+            <div className="page-tabs seg" role="tablist" aria-label={t(pageTitleKey)}>
+              {activeTabs.map(tabId => (
+                <button
+                  key={tabId}
+                  type="button"
+                  role="tab"
+                  aria-selected={page === tabId}
+                  className={page === tabId ? "on" : ""}
+                  onClick={() => setPage(tabId)}
+                >
+                  {t("nav." + tabId)}
+                </button>
+              ))}
+            </div>
+          )}
           {page === "storage" && <StoragePage loginRequested={loginRequested} onHandled={()=>setLoginRequested(false)}/>}
           {page === "clips" && <ClipPreferences />}
           {page === "organize" && <OrganizePreferences />}
-          {page === "capture" && (
+          {page === "capture" && captureReady && (
             <CapturePage settings={settings} patch={patch} saveNow={saveNow} />
         )}
         {page === "shortcuts" && (
@@ -428,6 +569,7 @@ export default function App() {
             patch={patch}
             saved={saved}
             saveNow={saveNow}
+            commitPersisted={commitPersisted}
             appearance={appearance}
             setAppearanceMode={setAppearanceMode}
             uiLocale={uiLocale}
@@ -442,6 +584,17 @@ export default function App() {
             runUpdateCheck={runUpdateCheck}
             openUpdate={() => setShowUpdateModal(true)}
           />
+        )}
+        {showShellSaveBar && (
+          <footer className="save-bar shell-save" role="region" aria-label={t("settings.stateUnsaved")}>
+            <span className="row-sub">{t("settings.unsavedHint")}</span>
+            <button type="button" className="btn" disabled={saving} onClick={discard}>
+              {t("settings.discard")}
+            </button>
+            <button type="button" className="btn primary" disabled={saving} onClick={save}>
+              {saving ? t("settings.stateSaving") : t("common.saveChanges")}
+            </button>
+          </footer>
         )}
       </main>
       <UpdateModal

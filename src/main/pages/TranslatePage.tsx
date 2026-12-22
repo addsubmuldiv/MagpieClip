@@ -5,17 +5,14 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, GripVertical, Plus, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "../../shared/toast";
-import { taskProvider } from "../../shared/aiTasks.js";
 import { Confirm } from "../../shared/Modal";
-import { TRANSLATE_SERVICES, translateMissingReason, translateService, type TranslateService } from "../../shared/translate";
+import { TRANSLATE_SERVICES, translateService, type TranslateService } from "../../shared/translate";
 import type { PageProps } from "./types";
 import { t, useLocale } from "../../shared/i18n";
 
 export default function TranslatePage({
   settings,
   patch,
-  save,
-  saved,
   setPage,
   svcOpen,
   setSvcOpen,
@@ -25,23 +22,6 @@ export default function TranslatePage({
   setSvcOpen: (f: (m: Record<string, boolean>) => Record<string, boolean>) => void;
 }) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
-  // 仅在翻译页提交时检查凭据，其他设置不依赖翻译账号。
-  const saveTranslation = () => {
-    for (const id of settings.translate.enabled) {
-      const missing = translateMissingReason(
-        settings.translate,
-        settings.providers,
-        taskProvider(settings, "floating")?.id ?? "",
-        id,
-      );
-      if (missing) {
-        toast(missing, "err");
-        setSvcOpen((m) => ({ ...m, [id]: true }));
-        return;
-      }
-    }
-    save?.();
-  };
 
   // ---- 翻译服务排序（拖拽，同引擎列表） ----
   const svcRowEls = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -363,12 +343,6 @@ export default function TranslatePage({
                   })}
                 </div>
               )}
-            </div>
-
-            <div className="save-bar">
-              <button className="btn primary" onClick={saveTranslation}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
             </div>
 
             {confirmDelSvc &&

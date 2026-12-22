@@ -27,20 +27,23 @@ function contextBudget(){
 function ContextChoice({model,onChange}:{model?:string;onChange?:(n:number)=>void}){
   const [budget,setBudget]=useState(contextBudget);
   return <>
-    <label>上下文<select aria-label="上下文" value={budget} onChange={e=>{
+    <label>阅读范围<select aria-label="阅读范围" value={budget} onChange={e=>{
       const value=Number(e.target.value);
       setBudget(value);onChange?.(value);
       localStorage.setItem("magpie.deep.context",String(value));
     }}>
-      <option value={normalContext}>512K tokens</option>
-      <option value={largeContext}>1M tokens</option>
+      <option value={normalContext}>标准范围（推荐）</option>
+      <option value={largeContext}>更大范围</option>
     </select></label>
-    <small>共 {budget.toLocaleString("en-US")} tokens，预留 16,384 给回答。实际容量以模型为准。</small>
-    {model?.startsWith("gpt-6.3-astra")&&<small>Astra 输入超过 272,000 tokens 时，整次请求按长上下文计费。</small>}
+    <details className="deep-details">
+      <summary>查看明细</summary>
+      <small>单次上限约 {budget.toLocaleString("en-US")} tokens（预留 16,384 给回答），实际容量以所选模型为准。</small>
+      {model?.startsWith("gpt-6.3-astra")&&<small>Astra 输入超过 272,000 tokens 时，整次请求按长上下文计费。</small>}
+    </details>
   </>;
 }
 
-function Ask({model,body,finish,retry,inline,title}:{inline?:boolean;title?:string;model:Model;body:string;finish:(choice?:Choice)=>void|Promise<void>;retry:boolean}){
+function Ask({model,body,finish,retry,afterSave,inline,title}:{inline?:boolean;title?:string;model:Model;body:string;finish:(choice?:Choice)=>void|Promise<void>;retry:boolean;afterSave?:boolean}){
   const [budget,setBudget]=useState(contextBudget);
   const [suggestions]=useState(()=>searchTerms(body));
   const [terms,setTerms]=useState(()=>suggestions.slice(0,3).join(" "));
@@ -54,9 +57,9 @@ function Ask({model,body,finish,retry,inline,title}:{inline?:boolean;title?:stri
     finally{setBusy(false);}
   }
   const footer=<>
-      <button disabled={busy} onClick={()=>retry?finish():choose(false)}>{retry?"取消":"仅保存"}</button>
+      <button disabled={busy} onClick={()=>retry?finish():choose(false)}>{retry?"取消":afterSave?"完成":"仅保存"}</button>
       <button className="deep-primary" disabled={busy||web&&!terms.trim()} onClick={()=>choose(true)}>
-        <Sparkles size={16}/>{retry?"开始研究":"保存并深度研究"}
+        <Sparkles size={16}/>{retry||afterSave?"开始研究":"保存并深度研究"}
       </button>
     </>;
   const bodyContent=<>
@@ -76,37 +79,59 @@ function Ask({model,body,finish,retry,inline,title}:{inline?:boolean;title?:stri
             return <button key={word} aria-pressed={has} onClick={()=>setTerms(has?(" "+terms+" ").replace(" "+word+" "," ").trim():(terms+" "+word).trim().slice(0,120))}>{word}</button>;
           })}</div>
         </>:<button className="deep-terms" onClick={()=>edit(true)}><span>{terms}</span> 修改</button>}
-        <small>只向 Crossref、GitHub 和 Hacker News 发送以上检索词。</small>
+        <small>只向公开学术论文、代码仓库和社区讨论发送以上检索词。</small>
       </>}
     </div>
     <p>{model.scope?"电脑研究模型":"研究模型"} · <strong>{model.model}</strong></p>
     <ContextChoice model={model.model} onChange={setBudget}/>
-    <small>将发送本篇完整正文、本库相关记录的标题和命中段落{web?"，以及检索到的公开资料":""}。可能产生费用。</small>
+    <small>将发送本篇正文及本库相关记录片段{web?"，并附带公开检索结果":""}，可能产生费用。</small>
     {!retry&&<label className="deep-remember"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>记住选择{web?"，以后研究时自动提词并联网":""}</label>}
   </>;
   if(inline)return <div className="deep-panel deep-page">{bodyContent}{error&&<p role="alert">{error}</p>}<footer>{footer}</footer></div>;
-  return <Modal title={retry?"深度研究":"保存后要深入研究吗？"} onClose={()=>finish()} className="deep-panel" size="sm" footer={footer}>
+  return <Modal title={retry?"深度研究":afterSave?"已保存，要深入研究吗？":"保存后要深入研究吗？"} onClose={()=>finish()} className="deep-panel" size="sm" footer={footer}>
     {bodyContent}
   </Modal>;
 }
 
-// 记住的授权只对相同的服务和模型生效。自动查询只从新正文提词，不复用上一条记录的词。
-export async function chooseResearch(host:Source,id:string,body:string,force=false):Promise<Job|false|null|undefined>{
+export type ResearchPrompt =
+  | { kind: "none"; skipped: boolean }
+  | { kind: "auto"; job: Job }
+  | { kind: "ask"; model: Model };
+
+// 仅读取一次设置与模型，避免保存前后出现状态漂移（TOCTOU）。
+export async function resolveResearchPrompt(host:Source,id:string,body:string,force=false):Promise<ResearchPrompt>{
   const prefs=setting(),identity=host.identity();
-  if(!body.trim()||(!force&&prefs.mode==="never"))return false;
+  if(!body.trim()||(!force&&prefs.mode==="never"))return {kind:"none",skipped:true};
   const model=await host.model().catch(()=>null);
   if(!model){
     if(force)throw Error("请先在设置中开启在线 AI 并配置研究模型。");
-    return undefined;
+    return {kind:"none",skipped:false};
   }
-  const choice=!force&&prefs.mode==="always"&&model.recipient===prefs.recipient&&prefs.identity===identity&&prefs.scope===model.scope?
-    {deep:true,query:prefs.web&&model.network?queryFor(body,true):"",remember:false,budget:contextBudget()}:
-    await new Promise<Choice|undefined>(resolve=>overlay(close=>
-      <Ask body={body} model={model} retry={force} finish={answer=>{close();resolve(answer);}}/>));
+  if(!force&&prefs.mode==="always"&&model.recipient===prefs.recipient&&prefs.identity===identity&&prefs.scope===model.scope){
+    const job=await researchJob(host,id,body,identity,model,{
+      deep:true,query:prefs.web&&model.network?queryFor(body,true):"",remember:false,budget:contextBudget(),
+    });
+    return {kind:"auto",job};
+  }
+  return {kind:"ask",model};
+}
+
+export async function promptDeepResearch(host:Source,id:string,body:string,model:Model,afterSave=false,retry=false):Promise<Job|false|null>{
+  const identity=host.identity();
+  const choice=await new Promise<Choice|undefined>(resolve=>overlay(close=>
+    <Ask body={body} model={model} retry={retry} afterSave={afterSave} finish={answer=>{close();resolve(answer);}}/>));
   if(!choice)return null;
   if(choice.remember)localStorage.setItem(preference,JSON.stringify({mode:choice.deep?"always":"never",web:!!choice.query,recipient:model.recipient,identity,scope:model.scope}));
   if(!choice.deep)return false;
   return researchJob(host,id,body,identity,model,choice);
+}
+
+// 记住的授权只对相同的服务和模型生效。自动查询只从新正文提词，不复用上一条记录的词。
+export async function chooseResearch(host:Source,id:string,body:string,force=false,afterSave=false):Promise<Job|false|null|undefined>{
+  const prompt=await resolveResearchPrompt(host,id,body,force);
+  if(prompt.kind==="none")return prompt.skipped?false:undefined;
+  if(prompt.kind==="auto")return prompt.job;
+  return promptDeepResearch(host,id,body,prompt.model,afterSave,force);
 }
 
 async function researchJob(host:Source,id:string,body:string,identity:string,model:Model,choice:Choice):Promise<Job>{

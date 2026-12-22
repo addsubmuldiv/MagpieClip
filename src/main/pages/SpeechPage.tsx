@@ -145,7 +145,7 @@ export default function SpeechPage({ settings, patch, saveNow }: PageProps) {
   const setEnabled = (on: boolean) => {
     setConfirmOff(false);
     patch({ tts: { ...settings.tts, enabled: on } });
-    saveNow?.();
+    saveNow?.("tts");
     if (on) return;
     setPlaying(null);
     setBusy(true);
@@ -182,7 +182,7 @@ export default function SpeechPage({ settings, patch, saveNow }: PageProps) {
           ? { ...settings.tts, zhVoice: sid }
           : { ...settings.tts, enVoice: sid },
     });
-    saveNow?.();
+    saveNow?.("tts");
     setOpen(null);
   };
 
@@ -374,7 +374,7 @@ export default function SpeechPage({ settings, patch, saveNow }: PageProps) {
                     className={settings.tts.speed === v ? "on" : ""}
                     onClick={() => {
                       patch({ tts: { ...settings.tts, speed: v } });
-                      saveNow?.();
+                      saveNow?.("tts");
                     }}
                   >
                     {t(`speech.speed_${key}`)}

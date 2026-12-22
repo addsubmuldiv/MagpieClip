@@ -1,6 +1,7 @@
 import {attachmentImage,recordingPlayers} from "./attachments.js";
 import {parse} from "./notes.js";
 import {createSync} from "../core/sync.js";
+import {t} from "../shared/i18n";
 import "./sync.css";
 
 const timestamp=time=>new Date(time).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -34,8 +35,11 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
     const local=!state.mode||state.mode==="local";
     const login=local&&!state.hasNasConnection;
     account.dataset.page=login?"nas-login":"storage";
-    account.querySelector("span").textContent=login?"登录 NAS 账号":local?"恢复 NAS 同步":
-      state.nas==="login"?"重新连接 NAS":state.service?"我的 NAS 账号":"存储与同步";
+    const key=login?"lib.nav.nasLogin":local?"lib.nav.nasResume":
+      state.nas==="login"?"lib.nav.nasReconnect":state.service?"lib.nav.nasAccount":"lib.empty.storage";
+    const span=account.querySelector("span");
+    span.dataset.key=key;
+    span.textContent=t(key);
   }
   const report=page(details,"存储与同步"),rows=el("div");
   report.content.append(rows);
@@ -101,7 +105,7 @@ export function mountSync({$,storage,command,notify,el,page,openStorage,load,req
     if(message)tone="warn";
     button.hidden=!dual()||offline()||failed;
     button.disabled=!!progress;
-    button.textContent=progressText(progress)||"立即同步";
+    button.textContent=progressText(progress)||t("lib.nav.sync");
     details.hidden=!status;
     details.textContent=status;
     details.dataset.state=tone;

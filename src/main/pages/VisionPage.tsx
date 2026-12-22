@@ -18,7 +18,7 @@ export default function VisionPage({ settings, patch, saveNow }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const patchVision = (k: keyof Settings["vision"], v: boolean) => {
     patch({ vision: { ...settings.vision, [k]: v } });
-    saveNow?.();
+    saveNow?.("vision");
   };
 
   return (

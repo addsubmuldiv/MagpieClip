@@ -30,7 +30,9 @@ pub(super) fn background(app: &AppHandle) {
 
 #[tauri::command]
 pub fn resume_research(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    super::locations::check_settings(&window)?;
+    if !window.label().starts_with("quick-clip-") {
+        super::locations::check_settings(&window)?;
+    }
     if app.get_webview_window("library").is_none() {
         background(&app);
     }

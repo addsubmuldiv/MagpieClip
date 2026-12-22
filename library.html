@@ -3,44 +3,44 @@
 <title>MagpieClip · 知识库</title><link rel="stylesheet" href="/src/library/library.css"></head>
 <body>
 <nav>
-  <header><b><img class="logo" src="/src-tauri/icons/64x64.png" alt="">知识库</b><button id="reload" title="重新读取目录" aria-label="刷新">↻</button></header>
-  <button id="new">新建摘录</button>
+  <header><b><img class="logo" src="/src-tauri/icons/64x64.png" alt=""><span data-i18n="lib.header">知识库</span></b><button id="reload" title="重新读取目录" aria-label="刷新">↻</button></header>
+  <button id="new"><span data-i18n="lib.newClip">新建摘录</span></button>
   <div id="navScroll">
-    <button id="today">今天</button>
-    <button id="all">全部摘录 <small></small></button>
-    <button id="deepReports">深度研究 <small></small></button>
-    <button id="feed">研究动态 <small></small></button>
-    <button id="pictures">图片库 <small></small></button>
-    <button id="favorites">我的收藏 <small></small></button>
-    <button id="later">稍后阅读 <small></small></button>
-    <button id="drafts">草稿 <small></small></button>
+    <button id="today"><span data-i18n="lib.nav.today">今天</span></button>
+    <button id="all"><span data-i18n="lib.nav.all">全部摘录</span><small></small></button>
+    <button id="deepReports"><span data-i18n="lib.nav.deep">深度研究</span><small></small></button>
+    <button id="feed"><span data-i18n="lib.nav.feed">研究动态</span><small></small></button>
+    <button id="pictures"><span data-i18n="lib.nav.pictures">图片库</span><small></small></button>
+    <button id="favorites"><span data-i18n="lib.nav.favorites">我的收藏</span><small></small></button>
+    <button id="later"><span data-i18n="lib.nav.later">稍后阅读</span><small></small></button>
+    <button id="drafts"><span data-i18n="lib.nav.drafts">草稿</span><small></small></button>
     <section class="topicHeading">
       <button type="button" aria-controls="researchTopics" aria-expanded="true" aria-label="展开或收起项目"></button>
-      <button id="research">项目</button>
+      <button id="research"><span data-i18n="lib.nav.projects">项目</span></button>
       <button id="addTopic" aria-label="新建项目" title="新建项目">＋</button>
     </section>
     <div id="researchTopics"></div>
     <div id="smart"></div>
-    <section><button type="button" aria-controls="folders" aria-expanded="false">文件夹</button><button id="addFolder" aria-label="新建文件夹" title="新建文件夹">＋</button></section>
+    <section><button type="button" aria-controls="folders" aria-expanded="false"><span data-i18n="lib.nav.folders">文件夹</span></button><button id="addFolder" aria-label="新建文件夹" title="新建文件夹">＋</button></section>
     <div id="folders"></div>
     <section class="tag-heading">
-      <button type="button" aria-controls="labelGroup" aria-expanded="false">标签</button>
+      <button type="button" aria-controls="labelGroup" aria-expanded="false"><span data-i18n="lib.nav.tags">标签</span></button>
       <button id="manage" aria-label="管理标签" title="管理标签">⋯</button>
     </section>
     <div id="labelGroup">
       <div class="tagTools"><input id="tagQuery" type="search" placeholder="查找标签" aria-label="查找标签">
-        <label class="tag-mode" title="只显示同时包含所选标签的摘录"><input type="checkbox" id="multiTags" autocomplete="off">多选</label>
+        <label class="tag-mode" title="只显示同时包含所选标签的摘录"><input type="checkbox" id="multiTags" autocomplete="off"><span data-i18n="lib.nav.multiTags">多选</span></label>
       </div>
-      <button id="none">无标签 <small></small></button><div id="filters"></div>
+      <button id="none"><span data-i18n="lib.nav.untagged">无标签</span><small></small></button><div id="filters"></div>
       <button id="allTags" class="link"></button>
     </div>
   </div>
   <div id="navBottom">
-    <button id="trash">回收站 <small></small></button>
+    <button id="trash"><span data-i18n="lib.nav.trash">回收站</span><small></small></button>
     <button id="sync" hidden>立即同步</button>
     <button id="report" hidden></button>
-    <button id="nasAccount"><span>登录 NAS 账号</span></button>
-    <button id="settings">设置</button>
+    <button id="nasAccount"><span data-key="lib.nav.nasLogin">登录 NAS 账号</span></button>
+    <button id="settings"><span data-i18n="lib.nav.settings">设置</span></button>
   </div>
 </nav>
 <div id="tagManager" hidden>

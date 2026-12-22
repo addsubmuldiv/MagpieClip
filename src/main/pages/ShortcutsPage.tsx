@@ -4,7 +4,7 @@ import type { Settings } from "../../shared/types";
 import type { PageProps } from "./types";
 import { t, useLocale } from "../../shared/i18n";
 
-export default function ShortcutsPage({ settings, patch, save, saved }: PageProps) {
+export default function ShortcutsPage({ settings, patch }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
 
 const SHORTCUT_ITEMS: Array<{
@@ -310,12 +310,6 @@ function AssistKeyRecorder({
                   </div>
                 </div>
               )}
-            </div>
-
-            <div className="save-bar">
-              <button className="btn primary" onClick={save}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
             </div>
     </>
   );

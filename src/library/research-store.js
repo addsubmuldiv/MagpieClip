@@ -27,7 +27,7 @@ export function validateRules(rules){
     rules.ignored!==undefined&&!validList(rules.ignored)||
     new Set(rules.topics.map(t=>t.id)).size!==rules.topics.length||
     !rules.assign||typeof rules.assign!=="object"||Array.isArray(rules.assign)||
-    Object.values(rules.assign).some(a=>!validList(a)))throw Error("课题规则格式错误，请检查 schema.md。");
+    Object.values(rules.assign).some(a=>!validList(a)))throw Error("项目规则格式错误，请检查 schema.md。");
   if(rules.claims!==undefined&&(!Array.isArray(rules.claims)||rules.claims.some(c=>
     !cleanId(c.id)||typeof c.text!=="string"||typeof c.kind!=="string"||!Array.isArray(c.sources)||!c.sources.length||
     c.sources.some(s=>!cleanId(s.id)||typeof s.quote!=="string"||typeof s.version!=="string"))))throw Error("观点记录格式错误，请检查 schema.md。");
@@ -81,7 +81,7 @@ async function webDigest(text){
 export async function loadResearch(notes,io){
   const digest=io.digest??webDigest;
   const [oldState,oldRules]=await Promise.all([io.read("state.md"),io.read("schema.md")]);
-  if(oldState&&!oldRules)throw Error("找不到已有课题规则，请检查 schema.md。");
+  if(oldState&&!oldRules)throw Error("找不到已有项目规则，请检查 schema.md。");
   const state=decode(oldState,{format:1,records:[],pages:{}});
   // 导出的报告即使被粘回资料库，也只能阅读，不能反向作为独立资料。
   const {records,docs}=mapDocuments(notes.filter(n=>!n.raw.trimStart().startsWith("<!-- magpieclip:research-report -->")),state.records);
@@ -193,7 +193,7 @@ export async function loadResearch(notes,io){
         changed.push((!r.active?"移出":!past?"新增":"更新")+" "+r.name.slice(r.name.indexOf(":")+1));
     }
     if(oldRules===null)await io.write("schema.md",null,rulesRaw);
-    if(state.ruleHash!==ruleHash)changed.push("更新课题规则");
+    if(state.ruleHash!==ruleHash)changed.push("更新项目规则");
     const hashes={};
     const writes=[];
     for(const [path,content] of Object.entries(pages)){

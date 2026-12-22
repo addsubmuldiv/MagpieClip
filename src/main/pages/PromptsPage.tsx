@@ -10,7 +10,7 @@ import { t, useLocale } from "../../shared/i18n";
 
 // settings 由 App 的载入守卫保证非空
 
-export default function PromptsPage({ settings, patch, save, saved }: PageProps) {
+export default function PromptsPage({ settings, patch }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   // 手风琴：同时只展开一个（卡全展开要滚三屏，而这页的用法就是一次调一个动作）
   const [promptOpen, setPromptOpen] = useState<AiActionId | null>(null);
@@ -90,11 +90,6 @@ export default function PromptsPage({ settings, patch, save, saved }: PageProps)
                 </div>
               );
             })}
-            <div className="save-bar">
-              <button className="btn primary" onClick={save}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
-            </div>
     </>
   );
 }

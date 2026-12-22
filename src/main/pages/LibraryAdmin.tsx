@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Copy, Library, Plus, Users } from "lucide-react";
+import { getLocale, t, useLocale } from "../../shared/i18n";
 import { Confirm, Modal } from "../../shared/Modal";
 import "./library-admin.css";
 
-const modes = { write:"读写", read:"只读", append:"仅追加" };
-type Mode = keyof typeof modes;
+type Mode = "write" | "read" | "append";
+const modeIds: Mode[] = ["write", "read", "append"];
+const modeText = (m: Mode) => t(`nas.mode.${m}`);
 type Role = "read" | "write" | "none";
 type User = { id:string; name:string };
 type Device = { id:string; label:string; user:string; mode:Mode; admin:boolean; current:boolean };
@@ -22,10 +24,16 @@ type Action =
   | { action:"revoke"; device:string };
 type Confirmation = { title:string; text:string; label:string; request:Action };
 type Editor = "add-user" | "add-library" | "rename-library" | "pair";
-const titles = { "add-user":"新增用户", "add-library":"新建共享库", "rename-library":"修改库名", pair:"生成配对码" };
+const editorTitleKey: Record<Editor, string> = {
+  "add-user": "adm.addUser",
+  "add-library": "adm.addLibrary",
+  "rename-library": "adm.renameLibrary",
+  pair: "adm.pair",
+};
 const describe = (u:User) => u.name===u.id ? u.name : u.name+" · "+u.id;
 
 export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onChanged:()=>void;onClose:()=>void}){
+  useLocale();
   const [data,setData]=useState<Directory>();
   const [tab,setTab]=useState<"users"|"libraries">("users");
   const [userId,setUserId]=useState("");
@@ -72,22 +80,22 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
       switch(request.action){
         case "add-user":
           setUserId(request.user);
-          setNotice("已创建个人库。生成配对码后，新用户就能连接设备。");
+          setNotice(t("adm.userAdded"));
           break;
         case "add-library":
           setLibraryId(libraries.find(l=>l.name===request.name)?.id??"");
-          setNotice("共享库已创建，请为成员分配权限。");
+          setNotice(t("adm.libAdded"));
           break;
-        case "rename-library": setNotice("已更新库名"); break;
-        case "set-role": setNotice("已更新访问权限"); break;
-        case "revoke": setNotice("已撤销设备的访问权限"); break;
+        case "rename-library": setNotice(t("adm.libRenamed")); break;
+        case "set-role": setNotice(t("adm.roleUpdated")); break;
+        case "revoke": setNotice(t("adm.deviceRevoked")); break;
         case "pair":
           if(!code || Date.now()>=start+300000)throw Error();
           setTicket({code,expires:start+300000});
           break;
       }
     }catch(e){
-      if(serial.current===current)setError(request.action==="pair"?"未能生成配对码，请检查连接及设备权限后重试。":String(e));
+      if(serial.current===current)setError(request.action==="pair"?t("adm.pairErr"):String(e));
     }finally{
       if(serial.current===current)setBusy(false);
     }
@@ -107,7 +115,7 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
   function expire(){
     setTicket(undefined);
     setVisible(false);
-    setNotice("配对码已过期，需要时请重新生成。");
+    setNotice(t("adm.ticketExpired"));
     setError("");
   }
   useEffect(()=>{
@@ -122,9 +130,9 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
     try{
       await invoke("copy_pair_ticket",{ticket:ticket.code});
       setError("");
-      setNotice("已复制配对码，请通过私密渠道发送。");
+      setNotice(t("adm.ticketCopied"));
     }catch{
-      setError("复制失败，请显示配对码并手动复制。");
+      setError(t("adm.ticketCopyErr"));
     }
   }
   function submit(){
@@ -132,7 +140,7 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
     if(!value)return;
     if(editor==="add-user"){
       if(!/^[a-z][a-z0-9_-]{0,31}$/.test(login)){
-        setError("用户 ID 以小写字母开头，最多 32 位，可用小写字母、数字、下划线和连字符。");
+        setError(t("adm.idInvalid"));
         return;
       }
       void run({action:editor,user:login,name:value});
@@ -141,116 +149,116 @@ export function LibraryAdmin({identity,onChanged,onClose}:{identity:string;onCha
     else if(editor==="pair"&&user){
       const request:Action={action:editor,user:user.id,label:value,mode};
       if(user.id==="owner"){
-        setConfirm({title:"为库主生成配对码？",text:"「"+value+"」将以库主身份访问个人资料和已加入的共享库，设备权限为「"+modes[mode]+"」。请只在自己的可信设备上使用。",label:"确认生成",request});
+        setConfirm({title:t("adm.ownerPairTitle"),text:t("adm.ownerPairText",{label:value,mode:modeText(mode)}),label:t("adm.ownerPairConfirm"),request});
       }else void run(request);
     }
   }
   function setRole(member:User,role:Role){
     if(!library)return;
     const request:Action={action:"set-role",library:library.id,user:member.id,role};
-    if(role==="none")setConfirm({title:"移除共享库权限？",text:describe(member)+" 将无法再访问「"+library.name+"」。已下载的资料仍会留在对方设备上。",label:"移除权限",request});
+    if(role==="none")setConfirm({title:t("adm.removeRoleTitle"),text:t("adm.removeRoleText",{user:describe(member),library:library.name}),label:t("adm.removeRoleBtn"),request});
     else void run(request);
   }
   // 共用 Modal 处理键盘焦点。确认时替换原弹窗，避免两个弹窗同时响应 Esc。
   if(confirm)return <Confirm title={confirm.title} text={confirm.text} confirmLabel={confirm.label}
     onCancel={()=>setConfirm(undefined)} onConfirm={()=>{setConfirm(undefined);void run(confirm.request);}}/>;
-  return <Modal title="用户与共享库" onClose={onClose} footer={<>
-    <span className={"row-sub"+(error?" bad":"")} role="status">{error||notice||(busy?"正在连接 NAS…":"更改会立即在 NAS 上生效。")}</span>
-    <button type="button" className="btn sm" onClick={onClose}>完成</button>
+  return <Modal title={t("adm.title")} onClose={onClose} footer={<>
+    <span className={"row-sub"+(error?" bad":"")} role="status">{error||notice||(busy?t("nas.acc.connecting"):t("adm.immediate"))}</span>
+    <button type="button" className="btn sm" onClick={onClose}>{t("common.done")}</button>
   </>}>
     <fieldset className="library-admin" disabled={busy}>
       <div className="la-tabs">
-        <button type="button" aria-pressed={tab==="users"} onClick={()=>{edit();setTab("users");}}><Users size={15}/>用户与设备</button>
-        <button type="button" aria-pressed={tab==="libraries"} onClick={()=>{edit();setTab("libraries");}}><Library size={15}/>共享库</button>
+        <button type="button" aria-pressed={tab==="users"} onClick={()=>{edit();setTab("users");}}><Users size={15}/>{t("adm.tabUsers")}</button>
+        <button type="button" aria-pressed={tab==="libraries"} onClick={()=>{edit();setTab("libraries");}}><Library size={15}/>{t("adm.tabLibraries")}</button>
       </div>
-      {!data ? !busy&&<button type="button" className="btn" onClick={()=>void run({action:"list"})}>重新加载</button> :
+      {!data ? !busy&&<button type="button" className="btn" onClick={()=>void run({action:"list"})}>{t("adm.reload")}</button> :
         tab==="users" ? <>
-          {until===undefined ? <div className="row-sub">更新 NAS 上的 MagpieClip 服务后，可在这里开放注册。</div> :
+          {until===undefined ? <div className="row-sub">{t("adm.regUpgrade")}</div> :
             <div className="la-panel la-registration">
               <div className="la-row">
-                <strong role="status">自助注册 · {until===0?"已关闭":until===-1?"持续开放中":
-                  "开放至 "+new Date(until).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</strong>
-                {until!==0 ? <button type="button" className="btn sm" onClick={()=>void run({action:"set-registration",mode:"closed"})}>关闭注册</button> :
+                <strong role="status">{t("adm.selfReg")}{until===0?t("adm.regClosed"):until===-1?t("adm.regOpen"):
+                  t("adm.regUntil",{time:new Date(until).toLocaleTimeString(getLocale()==="en"?"en-US":"zh-CN",{hour:"2-digit",minute:"2-digit",second:"2-digit"})})}</strong>
+                {until!==0 ? <button type="button" className="btn sm" onClick={()=>void run({action:"set-registration",mode:"closed"})}>{t("adm.regCloseBtn")}</button> :
                   <div className="la-buttons">
-                    <button type="button" className="btn sm primary" onClick={()=>void run({action:"set-registration",mode:"30m"})}>开放 30 分钟</button>
+                    <button type="button" className="btn sm primary" onClick={()=>void run({action:"set-registration",mode:"30m"})}>{t("adm.reg30m")}</button>
                     <button type="button" className="btn sm" onClick={()=>setConfirm({
-                      title:"持续开放注册？",text:"任何能连接这台 NAS 的人都可以注册账号并保存资料，直到你手动关闭注册。如果只邀请几位朋友，建议开放 30 分钟。",
-                      label:"持续开放",request:{action:"set-registration",mode:"open"}
-                    })}>持续开放</button>
+                      title:t("adm.regAlwaysTitle"),text:t("adm.regAlwaysText"),
+                      label:t("adm.regAlways"),request:{action:"set-registration",mode:"open"}
+                    })}>{t("adm.regAlways")}</button>
                   </div>}
               </div>
-              <div className="row-sub">开放期间，任何能连接这台 NAS 的人都可注册个人库。关闭后已有账号仍可登录。</div>
+              <div className="row-sub">{t("adm.regHint")}</div>
             </div>}
           <div className="la-row">
-            <select className="model-choice" aria-label="当前用户" value={user?.id} onChange={e=>{edit();setUserId(e.target.value);}}>
+            <select className="model-choice" aria-label={t("adm.curUser")} value={user?.id} onChange={e=>{edit();setUserId(e.target.value);}}>
               {data.users.map(u=><option key={u.id} value={u.id}>{describe(u)}</option>)}
             </select>
-            <button type="button" className="btn sm" onClick={()=>edit("add-user")}><Plus size={14}/>新增用户</button>
+            <button type="button" className="btn sm" onClick={()=>edit("add-user")}><Plus size={14}/>{t("adm.addUser")}</button>
           </div>
-          {editor==="add-user"&&<div className="row-sub">每位用户都有独立的个人库。需要协作时，再到「共享库」分配权限。</div>}
+          {editor==="add-user"&&<div className="row-sub">{t("adm.addUserHint")}</div>}
         </> : <div className="la-row">
-          {library?<select className="model-choice" aria-label="当前共享库" value={library.id}
+          {library?<select className="model-choice" aria-label={t("adm.curLibrary")} value={library.id}
             onChange={e=>{edit();setLibraryId(e.target.value);}}>
             {data.libraries.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>:<span>还没有共享库</span>}
-          {library&&<button type="button" className="btn sm" onClick={()=>edit("rename-library")}>改名</button>}
-          <button type="button" className="btn sm" onClick={()=>edit("add-library")}><Plus size={14}/>新建共享库</button>
+          </select>:<span>{t("adm.noLibraries")}</span>}
+          {library&&<button type="button" className="btn sm" onClick={()=>edit("rename-library")}>{t("adm.rename")}</button>}
+          <button type="button" className="btn sm" onClick={()=>edit("add-library")}><Plus size={14}/>{t("adm.addLibrary")}</button>
         </div>}
       {editor&&<form className="la-panel" autoComplete="off" onSubmit={e=>{e.preventDefault();e.stopPropagation();submit();}}>
         <div className="la-fields">
-          <label className="field"><span>{editor==="add-user"?"显示名称":editor==="pair"?"设备名称":"共享库名称"}</span>
+          <label className="field"><span>{t(editor==="add-user"?"adm.fieldDisplayName":editor==="pair"?"adm.fieldDeviceName":"adm.fieldLibName")}</span>
             <input autoFocus required maxLength={60} value={name} onChange={e=>setName(e.target.value)}
-              placeholder={editor==="add-user"?"例如 小林":editor==="pair"?"例如 书房的 Mac":"例如 项目资料"}/>
+              placeholder={t(editor==="add-user"?"adm.phUser":editor==="pair"?"adm.phDevice":"adm.phLib")}/>
           </label>
-          {editor==="add-user"&&<label className="field"><span>用户 ID</span>
-            <input required maxLength={32} spellCheck={false} value={login} placeholder="例如 lin" onChange={e=>setLogin(e.target.value.trim())}/>
+          {editor==="add-user"&&<label className="field"><span>{t("adm.fieldUserId")}</span>
+            <input required maxLength={32} spellCheck={false} value={login} placeholder={t("adm.phUserId")} onChange={e=>setLogin(e.target.value.trim())}/>
           </label>}
-          {editor==="pair"&&<label className="field"><span>设备权限</span>
+          {editor==="pair"&&<label className="field"><span>{t("adm.fieldMode")}</span>
             <select className="model-choice" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-              {Object.entries(modes).map(([id,text])=><option key={id} value={id}>{text}</option>)}
+              {modeIds.map((id)=><option key={id} value={id}>{modeText(id)}</option>)}
             </select>
           </label>}
         </div>
-        {editor==="pair"&&<p className="row-sub">{mode==="append"?"可阅读和新增资料，不能修改或删除已有资料。":mode==="read"?"只能查看资料，建议在设备上选择「仅 NAS」。":"共享库的访问范围仍受成员权限限制。"}生成后，该用户之前的配对码会失效。</p>}
+        {editor==="pair"&&<p className="row-sub">{t(mode==="append"?"adm.modeAppendHint":mode==="read"?"adm.modeReadHint":"adm.modeWriteHint")}{t("adm.pairInvalidate")}</p>}
         <div className="la-buttons">
-          <button type="button" className="btn sm" onClick={()=>edit()}>取消</button>
-          <button type="submit" className="btn sm primary" disabled={!name.trim()||editor==="add-user"&&!login}>{titles[editor]}</button>
+          <button type="button" className="btn sm" onClick={()=>edit()}>{t("phone.cancel")}</button>
+          <button type="submit" className="btn sm primary" disabled={!name.trim()||editor==="add-user"&&!login}>{t(editorTitleKey[editor])}</button>
         </div>
       </form>}
       {ticket&&user&&<div className="la-panel">
-        <div className="row-title">已为 {describe(user)} 生成一次性配对码</div>
-        <div className="row-sub">5 分钟内有效。请在新设备的「存储与同步」里选择「MagpieClip 知识服务」并粘贴。</div>
-        {visible&&<textarea readOnly aria-label="一次性配对码" value={ticket.code} onFocus={e=>e.target.select()} spellCheck={false}/>}
+        <div className="row-title">{t("adm.ticketTitle",{user:describe(user)})}</div>
+        <div className="row-sub">{t("adm.ticketSub")}</div>
+        {visible&&<textarea readOnly aria-label={t("adm.ticketAria")} value={ticket.code} onFocus={e=>e.target.select()} spellCheck={false}/>}
         <div className="la-buttons">
-          <button type="button" className="btn sm" onClick={()=>edit()}>清除显示</button>
-          <button type="button" className="btn sm" onClick={()=>Date.now()>=ticket.expires?expire():setVisible(!visible)}>{visible?"隐藏":"显示"}配对码</button>
-          <button type="button" className="btn sm primary" onClick={()=>void copy()}><Copy size={13}/>复制配对码</button>
+          <button type="button" className="btn sm" onClick={()=>edit()}>{t("adm.ticketClear")}</button>
+          <button type="button" className="btn sm" onClick={()=>Date.now()>=ticket.expires?expire():setVisible(!visible)}>{t(visible?"adm.ticketHide":"adm.ticketShow")}</button>
+          <button type="button" className="btn sm primary" onClick={()=>void copy()}><Copy size={13}/>{t("adm.ticketCopy")}</button>
         </div>
       </div>}
       {data&&!editor&&tab==="users"&&<>
         <div className="la-row">
-          <strong>已配对设备 · {devices.length}</strong>
-          <button type="button" className="btn sm" onClick={()=>void run({action:"list"})}>刷新</button>
-          {!ticket&&<button type="button" className="btn sm primary" onClick={()=>edit("pair")}>生成配对码</button>}
+          <strong>{t("adm.pairedCount",{count:devices.length})}</strong>
+          <button type="button" className="btn sm" onClick={()=>void run({action:"list"})}>{t("nas.refresh")}</button>
+          {!ticket&&<button type="button" className="btn sm primary" onClick={()=>edit("pair")}>{t("adm.pair")}</button>}
         </div>
         <div className="la-list">
-          {!devices.length&&<p className="row-sub">该用户尚未连接设备。已设置密码可直接登录，也可使用配对码。</p>}
+          {!devices.length&&<p className="row-sub">{t("adm.noDevices")}</p>}
           {devices.map(d=><div className="la-row" key={d.id}>
-            <div>{d.label}<div className="row-sub">{modes[d.mode]}{d.admin?" · 管理员":""}</div></div>
-            {d.current||d.admin?<span className="row-sub">{d.current?"当前设备":"管理员设备"}</span>:
-              <button type="button" className="btn sm danger" onClick={()=>setConfirm({title:"撤销设备访问？",text:"「"+d.label+"」将断开连接，已下载的资料仍会保留。知道密码的人仍可重新登录。",label:"撤销访问",request:{action:"revoke",device:d.id}})}>撤销访问</button>}
+            <div>{d.label}<div className="row-sub">{modeText(d.mode)}{d.admin?t("adm.adminSuffix"):""}</div></div>
+            {d.current||d.admin?<span className="row-sub">{t(d.current?"nas.acc.thisDevice":"nas.acc.admin")}</span>:
+              <button type="button" className="btn sm danger" onClick={()=>setConfirm({title:t("nas.acc.revokeTitle"),text:t("adm.revokeConfirmText",{label:d.label}),label:t("nas.acc.revokeBtn"),request:{action:"revoke",device:d.id}})}>{t("nas.acc.revokeBtn")}</button>}
           </div>)}
         </div>
       </>}
       {data&&library&&!editor&&tab==="libraries"&&<>
-        <div><strong>成员权限 · {library.members.length} 人可访问</strong>
-          <div className="row-sub">仅影响此共享库。设为「可编辑」后，成员可以新增、修改和删除资料。</div></div>
+        <div><strong>{t("adm.members",{count:library.members.length})}</strong>
+          <div className="row-sub">{t("adm.membersHint")}</div></div>
         <div className="la-list">
           {data.users.map(u=><label className="la-row" key={u.id}>
             <span>{describe(u)}</span>
             <select className="model-choice" value={library.members.find(m=>m.user===u.id)?.role??"none"}
               onChange={e=>setRole(u,e.target.value as Role)}>
-              <option value="none">无权访问</option><option value="read">只读</option><option value="write">可编辑</option>
+              <option value="none">{t("adm.roleNone")}</option><option value="read">{t("adm.roleRead")}</option><option value="write">{t("adm.roleWrite")}</option>
             </select>
           </label>)}
         </div>

@@ -19,7 +19,7 @@ const ENGINE_PRESETS: Array<[string, string]> = [
   ["GitHub", "https://github.com/search?q={q}"],
 ];
 
-export default function SearchPage({ settings, patch, save, saved }: PageProps) {
+export default function SearchPage({ settings, patch }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const engRowEls = useRef<Map<string, HTMLDivElement>>(new Map());
   const [engDragId, setEngDragId] = useState<string | null>(null);
@@ -210,12 +210,6 @@ export default function SearchPage({ settings, patch, save, saved }: PageProps) 
                   ＋ {t("search.addCustom")}
                 </button>
               </div>
-            </div>
-
-            <div className="save-bar">
-              <button className="btn primary" onClick={save}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
             </div>
     </>
   );

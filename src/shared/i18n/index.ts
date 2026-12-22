@@ -50,6 +50,10 @@ function subscribeLocale(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+export function onLocaleChange(fn: () => void): () => void {
+  return subscribeLocale(fn);
+}
+
 /// React 订阅：返回生效语言，语言变化时触发组件重渲染（t() 在渲染期取词）
 export function useLocale(): Locale {
   return useSyncExternalStore(subscribeLocale, getLocale);

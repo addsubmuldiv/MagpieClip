@@ -1,4 +1,4 @@
-import {textDigest,save} from "../desktop/capture.js";
+import {textDigest,save,modelFor} from "../desktop/capture.js";
 export {textDigest};
 import {deviceStorage} from "../desktop/storage.js";
 import {autoKey} from "../shared/organizeOptions.js";
@@ -9,4 +9,4 @@ export {permissionsKey} from "../core/permissions.js";
 const storage=deviceStorage;
 export const {readPermissions,savePermissions,pauseDelivery,permissions}=createPermissions({storage,autoKey});
 
-export const {prepareJob,saveCapture}=createCapture({storage,policy:permissions,textDigest,save});
+export const {prepareJob,saveCapture}=createCapture({storage,policy:permissions,textDigest,save,modelFor});

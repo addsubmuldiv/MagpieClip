@@ -15,6 +15,8 @@ import {createClient} from "../semantic/client.js";
 import {openTransport} from "../semantic/transport.js";
 import "./search.css";
 import {richText} from "../shared/richText.js";
+import {initLibraryI18n} from "./i18n.js";
+import {t} from "../shared/i18n";
 const $=id=>document.getElementById(id);
 import {desktop} from "../desktop/library.js";
 
@@ -311,7 +313,7 @@ function list(){
   }
   if(visible.length>limit)box.append(button("加载更多",()=>{limit+=80;list();}));
   if(!visible.length&&!search.pending){
-    const text=loading?"正在读取知识库…":notes.length?(isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"):sync.unavailable?"无法显示全部摘录":isTrash()?"回收站为空":"还没有摘录";
+    const text=t(loading?"lib.empty.loading":notes.length?(isTrash()&&!search.text()?"lib.empty.trash":"lib.empty.noMatch"):sync.unavailable?"lib.empty.unavailable":isTrash()?"lib.empty.trash":"lib.empty.none");
     box.append(el("p",text,"empty"));
   }
   box.scrollTop=pos;
@@ -339,7 +341,7 @@ function showRelated(root,n){
     const original=identity;
     const update=link=>{
       if(identity!==original)return notify("知识库已变化，请重新选择。");
-      changeNotes([n],()=>({magpieDocument:link})).catch(e=>notify(String(e)));
+      changeNotes([n],()=>({magpieDocument:link})).catch(e=>notify("关联失败，请重试（"+(e instanceof Error?e.message:String(e))+"）"));
     };
     const link=n.magpieDocument;
     if(validLink(link)){
@@ -373,11 +375,11 @@ function read(){
     const empty=el("div",null,"readerEmpty");
     if(loading||search.pending)return;
     if(!notes.length&&sync.unavailable){
-      empty.append(icon("offline",32),el("h2","暂时无法显示摘录"),el("p","请检查保存位置和连接，再重新读取。"),button("存储与同步",()=>openSettings("storage"),"primary"),button("重新读取",()=>post("load")));
+      empty.append(icon("offline",32),el("h2",t("lib.empty.offlineTitle")),el("p",t("lib.empty.offlineSub")),button(t("lib.empty.storage"),()=>openSettings("storage"),"primary"),button(t("lib.empty.reload"),()=>post("load")));
     }else if(notes.length||isTrash()){
-      empty.append(icon("search",32),el("h2",isTrash()&&!search.text()?"回收站为空":"没有匹配的摘录"),button("查看全部摘录",()=>reset(),"link"));
+      empty.append(icon("search",32),el("h2",t(isTrash()&&!search.text()?"lib.empty.trash":"lib.empty.noMatch")),button(t("lib.empty.viewAll"),()=>reset(),"link"));
     }else{
-      empty.append(icon("all",32),el("h2","收藏第一条摘录"),el("p","选择文字后按 "+(/Mac/.test(navigator.platform)?"Option":"Alt")+" + Q，或直接粘贴文字和图片。"),button("新建摘录",()=>post("new"),"primary"));
+      empty.append(icon("all",32),el("h2",t("lib.empty.firstTitle")),el("p",t("lib.empty.firstSub",{hotkey:/Mac/.test(navigator.platform)?"Option + Q":"Alt + Q"})),button(t("lib.newClip"),()=>post("new"),"primary"));
     }
     view.append(empty);return;
   }
@@ -994,6 +996,7 @@ const search=mountSearch(q=>reset("all","",q),()=>({tags:[...filters],scope,fold
   topics:()=>research.filterTopics(),refresh:()=>refresh(true),semantic,onMatches:()=>refresh(true,true),notify
 });
 decorate();
+initLibraryI18n(() => { if (!loading) { list(); read(); } });
 const layout=$("layout");
 layout.value=preferences.layout();
 layout.onchange=()=>{

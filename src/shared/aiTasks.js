@@ -9,6 +9,6 @@ export function changedRecipients(previous,next){
   if(!previous)return [];
   return ["organize","research"].filter(task=>{
     const before=taskProvider(previous,task),after=taskProvider(next,task);
-    return before?.id!==after?.id||before?.baseUrl.replace(/\/+$/,"")!==after?.baseUrl.replace(/\/+$/,"");
+    return before?.id!==after?.id||before?.model!==after?.model||before?.form!==after?.form||before?.baseUrl.replace(/\/+$/,"")!==after?.baseUrl.replace(/\/+$/,"");
   });
 }

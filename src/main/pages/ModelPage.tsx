@@ -27,15 +27,15 @@ const NEW_PROVIDER = (): Provider => ({
 });
 
 const modelTasks = [
-  ["organize","标题、标签与整理"],
-  ["polish","手动润色"],
-  ["classify","历史资料归类"],
-  ["research","研究、问答与报告"],
-  ["deepResearch","保存后深度研究"],
-  ["floating","划词与识图"],
+  "organize",
+  "polish",
+  "classify",
+  "research",
+  "deepResearch",
+  "floating",
 ] as const;
 
-export default function ModelPage({ settings, patch, save, saved }: PageProps) {
+export default function ModelPage({ settings, patch }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const [providerOpen, setProviderOpen] = useState<string | null>(null);
   // 「添加服务」预设 chips 面板（与翻译页同款内联交互）
@@ -234,11 +234,12 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                 </div>
               );
             })}
-            {!placeholder && first && <>
-              <h3>按任务选择模型</h3>
-              <p className="page-hint">可为同一家服务添加多个模型。离线智能搜索始终在本机运行。更换自动整理或研究的接收服务后，需重新开启对应的自动发送。</p>
+            {!placeholder && first && <details className="model-advanced" open={Object.values(settings.aiTaskProviders || {}).some(Boolean) || undefined}>
+              <summary>{t("model.taskSummary")}</summary>
+              <p className="page-hint">{t("model.taskHint")}</p>
               <div className="card">
-                {modelTasks.map(([task,label])=>{
+                {modelTasks.map((task)=>{
+                  const label=t(`model.task.${task}`);
                   const id=settings.aiTaskProviders?.[task]||"";
                   const chosen=taskProvider(settings,task);
                   return <label key={task} className="row-between sep">
@@ -253,22 +254,16 @@ export default function ModelPage({ settings, patch, save, saved }: PageProps) {
                           return {aiTaskProviders:map};
                         });
                       }}>
-                      <option value="">使用默认模型</option>
-                      {id&&!chosen&&<option value={id} disabled>服务已删除，请重新选择</option>}
+                      <option value="">{t("model.taskUseDefault")}</option>
+                      {id&&!chosen&&<option value={id} disabled>{t("model.taskDeleted")}</option>}
                       {settings.providers.map(p=><option key={p.id} value={p.id}>
-                        {p.name} · {p.model||"未选模型"}{!p.apiKey.trim()?"（未填密钥）":""}
+                        {p.name} · {p.model||t("model.taskNoModel")}{!p.apiKey.trim()?t("model.taskNoKey"):""}
                       </option>)}
                     </select>
                   </label>;
                 })}
               </div>
-            </>}
-            {!placeholder && first && <div className="save-bar">
-              <button className="btn primary" onClick={save}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
-            </div>}
-
+            </details>}
             {confirmDelProvider &&
               (() => {
                 const p = settings.providers.find((x) => x.id === confirmDelProvider);

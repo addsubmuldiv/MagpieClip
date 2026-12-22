@@ -148,6 +148,8 @@ export interface TtsConfig {
 }
 
 export interface Settings {
+  appearance: string;
+  uiLocale: string;
   providers: Provider[];
   aiTaskProviders?: Record<string,string>;
   defaultProviderId: string;

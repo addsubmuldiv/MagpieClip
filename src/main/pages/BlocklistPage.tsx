@@ -31,7 +31,7 @@ export default function BlocklistPage({ settings, patch, saveNow }: PageProps) {
                 aria-label={t("blocklist.removeTitle")}
                 onClick={() => {
                   patch((s) => ({ appBlacklist: s.appBlacklist.filter((item) => item !== name) }));
-                  saveNow?.();
+                  saveNow?.("appBlacklist");
                 }}
               >
                 <Trash2 size={13} strokeWidth={1.75} />
@@ -47,7 +47,7 @@ export default function BlocklistPage({ settings, patch, saveNow }: PageProps) {
                 .then((app) => {
                   if (app && !settings.appBlacklist.includes(app)) {
                     patch((s) => s.appBlacklist.includes(app) ? {} : { appBlacklist: [...s.appBlacklist, app] });
-                    saveNow?.();
+                    saveNow?.("appBlacklist");
                   }
                 })
                 .catch(() => undefined);

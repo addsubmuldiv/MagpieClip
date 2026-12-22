@@ -40,6 +40,9 @@
 .deep-panel select{max-width:78%;text-overflow:ellipsis}
 .deep-panel .deep-item input[type=time]{width:auto;max-width:55%}
 .deep-panel .deep-card summary{font-size:13px;color:var(--accent);cursor:pointer;padding-top:6px}
+.deep-panel .deep-details{margin-top:6px}
+.deep-panel .deep-details summary{cursor:pointer;font-size:12px;color:var(--dim)}
+.deep-panel .deep-details small{margin-top:4px}
 .deep-panel .deep-item .deep-chips{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:6px 0}
 .deep-panel .deep-item .deep-chips button{width:100%;white-space:nowrap;padding:4px 0;font-size:12px;min-height:34px}
 @media(max-width:360px){.deep-panel .deep-item .deep-chips{grid-template-columns:repeat(4,1fr)}}

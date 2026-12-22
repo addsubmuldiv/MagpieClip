@@ -13,7 +13,7 @@ export function createResearchStorage(storage,refresh=()=>{}){
     for(const k of order){
       if(!result.folders?.includes(k+":"))continue;
       const nas=k==="nas", rows=notes.filter(n=>!n.trash&&n.name.startsWith(k+":"));
-      const r={key:k,shared,conflict,busy:true,status:"正在读取课题…",error:"",data:null};
+      const r={key:k,shared,conflict,busy:true,status:"正在读取项目…",error:"",data:null};
       roots.set(k,r);
       const check=()=>{if(token!==epoch)throw Error("已重新加载");};
       const io=storage({

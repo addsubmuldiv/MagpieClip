@@ -28,7 +28,7 @@ pub fn library_model(
     task: Option<String>,
 ) -> Result<Value, String> {
     // 摘录窗口仅可预览研究模型，发送仍限知识库窗口。
-    if !(window.label().starts_with("quick-clip-") && task.as_deref() == Some("deepResearch")) {
+    if !(window.label().starts_with("quick-clip-") && matches!(task.as_deref(), Some("deepResearch" | "research"))) {
         check_organizer(&window, task.as_deref())?;
     }
     let s = settings::current(&app);

@@ -38,6 +38,6 @@ export async function recommend(requestAI,model,{topics,note},signal,onProgress)
        typeof reason!=="string"||!reason.trim()||reason.length>500)throw Error();
     return {matches:numbers.map(n=>topics[n-1]),reason};
   }catch{
-    throw Object.assign(Error("模型返回的课题编号或说明无效"),{partial:output});
+    throw Object.assign(Error("模型返回的项目编号或说明无效"),{partial:output});
   }
 }

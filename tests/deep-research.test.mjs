@@ -258,3 +258,24 @@ test("普通文件同步移动原文后删除，过期的确认和更名不会�
   assert.equal(written,1);
   assert.deepEqual((await run("list")).topics.map(t=>t.id),[b.id]);
 });
+
+test("深度研究只在摘录保存后通知其他窗口，后台加载后只运行一次",async()=>{
+  const {db,job,host,read,sent}=setup();
+  db.removeItem(prefix+job.id);
+  const runner=createRunner(host,db);
+  let committed=false,release,started;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const saving=new Promise(resolve=>{started=resolve;});
+  host.docs=async()=>committed?[note,other]:[];
+  const client=createCapture({storage:()=>db,policy:()=>({}),save:async()=>{
+    started();await waiting;committed=true;
+  }});
+  const pending=client.saveCapture({id:job.id,deep:job,values:{...note,tags:"",source:"",app:"",note:""}});
+  await saving;
+  await runner.run();
+  assert.equal(db.getItem(prefix+job.id),undefined);
+  release();await pending;
+  await Promise.all([runner.run(),runner.run()]);
+  assert.equal(read().state,"done");
+  assert.equal(sent.length,1);
+});

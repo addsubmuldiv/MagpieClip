@@ -8,4 +8,5 @@ export async function textDigest(value){
   return Array.from(new Uint8Array(digest), v=>v.toString(16).padStart(2,"0")).join("");
 }
 
+export const modelFor=task=>invoke("library_model",{task});
 export const save=args=>invoke("save_clip",args);

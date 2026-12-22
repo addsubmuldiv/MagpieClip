@@ -83,6 +83,13 @@ export function desktopReports({library,semantic,research,open,reload}){
   }
   button.onclick=reports.reopen;
   window.addEventListener("magpie-reports",refresh);
+  window.addEventListener("storage",event=>{
+    if(!event.key?.startsWith("magpie.deep.job."))return;
+    refresh();
+    // 保存通知和 storage 到达顺序不固定。列表尚未刷新时由加载完成后的 resume 接手。
+    const id=event.key.slice("magpie.deep.job.".length);
+    if(event.newValue&&library.current?.notes.some(n=>!n.trash&&n.magpieId===id))void reports.run();
+  });
   const resume=()=>{
     reports.resetLibrary();
     refresh();

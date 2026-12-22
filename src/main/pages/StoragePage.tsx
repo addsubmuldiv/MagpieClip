@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { t, useLocale } from "../../shared/i18n";
 import { Confirm } from "../../shared/Modal";
 import { NasRegistration } from "../../shared/NasRegistration";
 import { LibraryAdmin } from "./LibraryAdmin";
@@ -32,7 +33,7 @@ type StorageInfo = {
 };
 
 const size = (n: number) => n < 1024 ? n + " B" :
-  n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : (n / 1048576).toFixed(1) + " MiB";
+  n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
 
 function paired(user: string) { return /^mc1_[\w-]{32}$/.test(user); }
 function pairingAddress(value: string) {
@@ -46,7 +47,7 @@ function pairingAddress(value: string) {
 }
 type Library = { id:string; name:string; kind:"private"|"shared"; readonly:boolean };
 type Membership = { user:{id:string;name:string}; libraries:Library[]; canAdmin:boolean };
-const personal:Library = { id:"personal",name:"个人知识库",kind:"private",readonly:false };
+const personal:Library = { id:"personal",name:"",kind:"private",readonly:false };
 
 // 只展示当前设备获准使用的库。即使原共享库被移除，也能选回个人库。
 function LibraryChoice({saved,prefs,onSelect,onAdmin}:{
@@ -83,41 +84,38 @@ function LibraryChoice({saved,prefs,onSelect,onAdmin}:{
   return <>
     <div className="row-between sep">
       <div>
-        <div className="row-title">知识库</div>
-        {list&&<div className="row-sub">当前用户 · {list.user.name}</div>}
+        <div className="row-title">{t("st.libraryTitle")}</div>
+        {list&&<div className="row-sub">{t("st.curMember",{name:list.user.name})}</div>}
       </div>
       <div className="library-actions">
         {list?.canAdmin===true&&saved.connected&&!failed&&<button type="button" className="btn sm"
-          onClick={()=>setAdmin(true)}>用户与共享库</button>}
+          onClick={()=>setAdmin(true)}>{t("adm.title")}</button>}
         <button type="button" className="btn sm" disabled={loading}
-          onClick={()=>setRefresh(n=>n+1)}>{loading?"正在读取…":"刷新列表"}</button>
+          onClick={()=>setRefresh(n=>n+1)}>{t(loading?"st.loadingList":"st.refreshList")}</button>
       </div>
     </div>
     <label className="row-between">
-      <span className="row-title">使用的库</span>
-      <select className="model-choice" aria-label="使用的库" value={prefs.library}
+      <span className="row-title">{t("st.libUsing")}</span>
+      <select className="model-choice" aria-label={t("st.libUsing")} value={prefs.library}
         onChange={e=>{
           const lib=libraries.find(l=>l.id===e.target.value);
           if(lib)onSelect(lib);
         }}>
-        {missing&&<option disabled value={prefs.library}>{prefs.library_name || "共享库"}</option>}
-        {libraries.map(l=><option key={l.id} value={l.id}>{l.kind==="shared"?"共享 · ":"私有 · "}{l.name}{l.readonly?"（只读）":""}</option>)}
+        {missing&&<option disabled value={prefs.library}>{prefs.library_name || t("st.sharedFallback")}</option>}
+        {libraries.map(l=><option key={l.id} value={l.id}>{t(l.kind==="shared"?"st.prefixShared":"st.prefixPrivate")}{l.id===personal.id?t("st.personalName"):l.name}{l.readonly?t("st.readonlySuffix"):""}</option>)}
       </select>
     </label>
-    {failed?<div className="row-sub warn" role="status">暂时无法更新列表，请检查 NAS 连接后刷新。</div>:
-      (denied||list&&missing)&&<div className="row-sub warn" role="status">已无法访问原共享库，请切换到个人库或联系管理员。</div>}
-    {selected?.readonly&&<div className="row-sub warn" role="status">你只能查看此库。建议将保存顺序设为「仅 NAS」，避免双向同步时上传失败。</div>}
-    <div className="row-sub">{prefs.library===personal.id
-      ?"个人库不会共享给其他成员。管理员添加你后，刷新列表即可选择共享库。"
-      :"共享库的成员按授权查看或编辑资料。"}保存后只同步当前库，不会搬移其他库的资料。</div>
+    {failed?<div className="row-sub warn" role="status">{t("st.listFailed")}</div>:
+      (denied||list&&missing)&&<div className="row-sub warn" role="status">{t("st.libDenied")}</div>}
+    {selected?.readonly&&<div className="row-sub warn" role="status">{t("st.readonlyHint")}</div>}
+    <div className="row-sub">{t(prefs.library===personal.id?"st.personalHint":"st.sharedHint")}{t("st.syncOnlyCur")}</div>
     {admin&&list?.canAdmin===true&&<LibraryAdmin identity={saved.identity}
       onChanged={()=>setRefresh(n=>n+1)} onClose={()=>setAdmin(false)}/>}
   </>;
 }
-const taskText = { pending:"排队中", running:"分析中", budget:"已达每日限额", failed:"请求失败",
-  uncertain:"费用待核对，重试可能再次计费", cancelled:"已取消", done:"已完成" };
+type TaskStatus = "pending" | "running" | "budget" | "failed" | "uncertain" | "cancelled" | "done";
 type TaskReport = { storageOnly?: boolean; paused: boolean; model: boolean; index: string;
-  jobs:{id:string;path:string;status:keyof typeof taskText}[] };
+  jobs:{id:string;path:string;status:TaskStatus}[] };
 
 function ServerTasks({identity}: {identity:string}) {
   const [report,setReport]=useState<TaskReport>();
@@ -133,34 +131,35 @@ function ServerTasks({identity}: {identity:string}) {
   }
   useEffect(()=>{void run();},[identity]);
   if(report?.storageOnly) return <div className="card">
-    <div className="row-title">NAS 仅用于存储</div>
-    <div className="row-sub">电脑负责归类、整理和分析。选择本地优先，断开 NAS 后仍可在本机继续工作。</div>
+    <div className="row-title">{t("st.storageOnlyTitle")}</div>
+    <div className="row-sub">{t("st.storageOnlySub")}</div>
   </div>;
   return <div className="card">
     <div className="row-between">
-      <span className="row-title">知识库后台任务</span>
-      <button type="button" className="btn sm" disabled={busy} onClick={()=>void run()}>刷新</button>
+      <span className="row-title">{t("st.bgTasks")}</span>
+      <button type="button" className="btn sm" disabled={busy} onClick={()=>void run()}>{t("nas.refresh")}</button>
     </div>
     {message && <p role="alert" className="row-sub bad">{message}</p>}
     {report && <>
       <div className="row-between sep">
-        <span className="row-sub">{report.paused?"已暂停接收新任务":report.index==="ready"?"知识索引已就绪":report.index==="failed"?"索引更新失败，请检查服务":"正在更新索引"}
-          {report.model?" · 已配置研究模型":" · 仅使用本地规则"}</span>
-        <button className="btn sm" type="button" disabled={busy} onClick={()=>void run(report.paused?"resume":"pause")}>{report.paused?"继续整理":"暂停整理"}</button>
+        <span className="row-sub">{t(report.paused?"st.bgPaused":report.index==="ready"?"st.bgReady":report.index==="failed"?"st.bgFailed":"st.bgIndexing")}
+          {t(report.model?"st.bgHasModel":"st.bgLocalOnly")}</span>
+        <button className="btn sm" type="button" disabled={busy} onClick={()=>void run(report.paused?"resume":"pause")}>{t(report.paused?"st.bgResume":"st.bgPause")}</button>
       </div>
       {report.jobs.slice().reverse().map(j=><div key={j.id} className="row-between sep">
-        <span className="row-sub" style={{overflowWrap:"anywhere"}}>{j.path} · {taskText[j.status]}</span>
+        <span className="row-sub" style={{overflowWrap:"anywhere"}}>{j.path} · {t(`st.task.${j.status}`)}</span>
         {j.status!=="done" && (["running","pending"].includes(j.status)?
-          <button type="button" className="btn sm" disabled={busy} onClick={()=>void run("cancel",j.id)}>取消</button>:
-          <button type="button" className="btn sm" disabled={busy} onClick={()=>j.status==="uncertain"?setRetry(j.id):void run("retry",j.id)}>重试</button>)}
+          <button type="button" className="btn sm" disabled={busy} onClick={()=>void run("cancel",j.id)}>{t("st.bgCancel")}</button>:
+          <button type="button" className="btn sm" disabled={busy} onClick={()=>j.status==="uncertain"?setRetry(j.id):void run("retry",j.id)}>{t("st.bgRetry")}</button>)}
       </div>)}
     </>}
-    {retry && <Confirm title="再次请求分析？" text="上次请求可能已计费。核对用量后再决定是否重试。" confirmLabel="继续重试"
+    {retry && <Confirm title={t("st.retryTitle")} text={t("st.retryText")} confirmLabel={t("st.retryConfirm")}
       onCancel={()=>setRetry("")} onConfirm={()=>{void run("retry",retry);setRetry("");}} />}
   </div>;
 }
 
 export default function StoragePage({loginRequested,onHandled}:{loginRequested:boolean;onHandled:()=>void}) {
+  useLocale();
   const [saved, setSaved] = useState<StorageInfo>();
   const [prefs, setPrefs] = useState<Preferences>();
   const [password, setPassword] = useState("");
@@ -244,7 +243,7 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
     document.querySelector(".content")?.scrollTo(0,0);
   },[loginRequested,saved,prefs,busy,onHandled,service,byCode,register]);
 
-  if (!prefs || !saved) return error ? <div role="alert">{error} <button className="btn" onClick={reload}>重新读取</button></div> : <div>正在读取保存位置…</div>;
+  if (!prefs || !saved) return error ? <div role="alert">{error} <button className="btn" onClick={reload}>{t("clips.reload")}</button></div> : <div>{t("st.loadingPage")}</div>;
 
   const dual = prefs.mode.endsWith("First");
   const remote = prefs.mode !== "local";
@@ -259,9 +258,9 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
   const managed = shared || login || (pairing ? password.startsWith("mc2.") :
     (sameDevice&&saved.managed)||!!prefs.account&&prefs.account!=="owner");
   const replacing = !sameDevice && (paired(saved.prefs.user) || (service && !!saved.prefs.address));
-  const folderLabel = changingLibrary ? (shared?"保存后使用该共享库的独立文件夹":"保存后恢复个人库的文件夹") :
-    managed ? (connecting?"连接后使用该账号的独立文件夹":saved.local) :
-    prefs.local || (replacing?"请为新连接选择文件夹":saved.local);
+  const folderLabel = changingLibrary ? t(shared?"st.folderAfterShared":"st.folderAfterPersonal") :
+    managed ? (connecting?t("st.folderAfterConnect"):saved.local) :
+    prefs.local || (replacing?t("st.folderChooseNew"):saved.local);
   const cached = !!saved.cachedAt || saved.prefs.offline_cache;
   const patch = (changes: Partial<Preferences>) => {
     setNotice("");
@@ -281,21 +280,21 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
     setConfirm(false);
     setBusy(true);
     setError("");
-    setNotice(clear ? "正在清除副本…" : "正在检查保存位置…");
+    setNotice(t(clear ? "st.clearing" : "st.checking"));
     try {
       if (clear) {
         await invoke("clear_offline_cache", { identity: saved.identity });
       } else {
-        if (pairing && !pairingAddress(password)) throw Error("请粘贴 NAS 生成的完整配对码。");
+        if (pairing && !pairingAddress(password)) throw Error(t("st.errPairCode"));
         if(login){
-          if(!server)throw Error("请先确认服务器身份。");
-          if(!/^[a-z][a-z0-9_-]{0,31}$/.test(loginId))throw Error("请填写正确的账号 ID，以小写字母开头。");
-          if(register&&(loginId==="owner"||loginId==="constructor"))throw Error("请换一个账号 ID。");
-          if(register&&([...password].length<10||[...password].length>128))throw Error("密码长度应为 10 到 128 个字符。");
-          if(register&&password!==repeat)throw Error("两次输入的密码不一致。");
-          if(!deviceLabel.trim()||!password)throw Error("请填写设备名称和密码。");
+          if(!server)throw Error(t("st.errTrust"));
+          if(!/^[a-z][a-z0-9_-]{0,31}$/.test(loginId))throw Error(t("st.errLoginId"));
+          if(register&&(loginId==="owner"||loginId==="constructor"))throw Error(t("st.errReservedId"));
+          if(register&&([...password].length<10||[...password].length>128))throw Error(t("st.errPwLen"));
+          if(register&&password!==repeat)throw Error(t("st.errPwMismatch"));
+          if(!deviceLabel.trim()||!password)throw Error(t("st.errDevicePw"));
         }
-        if (dual && replacing && !managed && !prefs.local) throw Error("请为新连接选择本地文件夹。");
+        if (dual && replacing && !managed && !prefs.local) throw Error(t("st.errPickFolder"));
         await invoke("configure_storage", {
           prefs: {
             ...prefs, address: login && server ? server.address : pairing ? pairingAddress(password) : prefs.address.trim(),
@@ -311,11 +310,11 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
       }
       setPassword("");
       await reload();
-      setNotice(clear ? "已清除本机副本" : login ? (register?"已注册并连接个人库":"已登录并连接个人库") : "保存位置已更新");
+      setNotice(t(clear ? "st.cleared" : login ? (register?"st.registered":"st.loggedIn") : "st.updated"));
     } catch (e) {
       setNotice("");
       if(login){setPassword("");setRepeat("");}
-      setError(password&&String(e).includes(password)?"验证失败，请检查登录信息后重试。":String(e));
+      setError(password&&String(e).includes(password)?t("st.authFailed"):String(e));
     } finally {
       setBusy(false);
     }
@@ -324,26 +323,26 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
   const locationCard=(
     <div className="card">
       <label className="row-between">
-        <span className="row-title">保存顺序</span>
+        <span className="row-title">{t("st.modeTitle")}</span>
         <select className="model-choice" value={prefs.mode} onChange={e => {
           const mode=e.target.value as Mode;
           if(mode==="local")trust();
           if(mode==="local" && (shared||replacing)){
             setByCode(false);setService(paired(saved.prefs.user)||!saved.prefs.address);
-            patch({...saved.prefs,mode,library:personal.id,library_name:personal.name});
+            patch({...saved.prefs,mode,library:personal.id,library_name:t("st.personalName")});
           }else patch({mode});
         }}>
-          <option value="local">仅本地</option>
-          <option value="nas">仅 NAS</option>
-          <option value="localFirst">本地优先，失败时保存到 NAS</option>
-          <option value="nasFirst">NAS 优先，失败时保存到本地</option>
+          <option value="local">{t("st.mode.local")}</option>
+          <option value="nas">{t("st.mode.nas")}</option>
+          <option value="localFirst">{t("st.mode.localFirst")}</option>
+          <option value="nasFirst">{t("st.mode.nasFirst")}</option>
         </select>
       </label>
       {prefs.mode !== "nas" && <div className="row-between sep">
-        <div><div className="row-title">本地文件夹</div><div className="row-sub">{folderLabel}</div></div>
-        {!managed&&!changingLibrary&&<button type="button" className="btn sm" onClick={pick}>选择文件夹</button>}
+        <div><div className="row-title">{t("st.localFolder")}</div><div className="row-sub">{folderLabel}</div></div>
+        {!managed&&!changingLibrary&&<button type="button" className="btn sm" onClick={pick}>{t("st.chooseFolder")}</button>}
       </div>}
-      <div className="row-sub">新摘录按此顺序保存。已打开的摘录窗口沿用原来的位置。</div>
+      <div className="row-sub">{t("st.modeHint")}</div>
     </div>
   );
   return <>
@@ -351,81 +350,81 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
       <fieldset disabled={busy}>
         {!remote&&<div className="card"><div className="row-between">
           <div>
-            <div className="row-title">{saved.prefs.address?"NAS 同步已暂停":"与 iPhone 同步"}</div>
-            <div className="row-sub">{saved.prefs.address?"恢复后继续使用原来的连接。":"登录同一个 MagpieClip 账号，在电脑上查看手机里的记录。"}</div>
+            <div className="row-title">{t(saved.prefs.address?"st.syncPausedTitle":"st.syncPhoneTitle")}</div>
+            <div className="row-sub">{t(saved.prefs.address?"st.syncPausedSub":"st.syncPhoneSub")}</div>
           </div>
-          {saved.prefs.address?<button type="button" className="btn sm" onClick={()=>patch({mode:"localFirst"})}>恢复 NAS 同步</button>:
-            <button type="button" className="btn primary" onClick={beginLogin}>登录 NAS 账号</button>}
+          {saved.prefs.address?<button type="button" className="btn sm" onClick={()=>patch({mode:"localFirst"})}>{t("st.resumeSync")}</button>:
+            <button type="button" className="btn primary" onClick={beginLogin}>{t("st.loginBtn")}</button>}
         </div></div>}
         {!connecting&&locationCard}
         {remote && <div className="card">
           {connecting&&<div className="nas-intro">
-            <div className="row-title">{pairing?"使用配对码":register?"注册 NAS 账号":"登录 NAS 账号"}</div>
-            <div className="row-sub">{pairing?"使用管理员提供的一次性配对码。":register?"已有账号？选择「登录」即可使用手机上的个人库。":"选择手机连接的 NAS，用同一个 MagpieClip 账号 ID 和密码登录。"}</div>
+            <div className="row-title">{t(pairing?"st.pairTitle":register?"st.regTitle":"st.loginBtn")}</div>
+            <div className="row-sub">{t(pairing?"st.pairSub":register?"st.regSub":"st.loginSub")}</div>
           </div>}
-          <label className="row-between"><span className="row-title">连接方式</span>
+          <label className="row-between"><span className="row-title">{t("st.connType")}</span>
             <select className="model-choice" value={service?"service":"webdav"} onChange={e=>{
               const useService=e.target.value==="service";
               trust();setByCode(false);setService(useService);
               patch(useService===paired(saved.prefs.user)?{...saved.prefs,mode:prefs.mode}:
-                {address:"",user:"",account:"",library:personal.id,library_name:personal.name,
+                {address:"",user:"",account:"",library:personal.id,library_name:t("st.personalName"),
                   local:saved.prefs.address?null:prefs.local,offline_cache:false,sync_minutes:0,sync_research:useService});
             }}>
-              <option value="webdav">WebDAV 文件夹</option>
-              <option value="service">MagpieClip 知识服务</option>
+              <option value="webdav">{t("st.connWebdav")}</option>
+              <option value="service">{t("st.connService")}</option>
             </select>
           </label>
-          {!service&&paired(saved.prefs.user)&&<div className="row-sub warn">切换前请先完成同步。保存后将替换当前连接，原管理员设备需要重新授权。</div>}
+          {!service&&paired(saved.prefs.user)&&<div className="row-sub warn">{t("st.switchWebdavWarn")}</div>}
           {connecting&&<>
-            <div className="nas-methods" role="group" aria-label="登录方式">
-              <button type="button" aria-pressed={login} onClick={()=>{if(!login){trust();setByCode(false);}}}>账号登录</button>
-              <button type="button" aria-pressed={pairing} onClick={()=>{if(!pairing){trust();setByCode(true);}}}>使用配对码</button>
+            <div className="nas-methods" role="group" aria-label={t("st.loginMethodsAria")}>
+              <button type="button" aria-pressed={login} onClick={()=>{if(!login){trust();setByCode(false);}}}>{t("st.methodAccount")}</button>
+              <button type="button" aria-pressed={pairing} onClick={()=>{if(!pairing){trust();setByCode(true);}}}>{t("st.pairTitle")}</button>
             </div>
             {login?<div className="nas-login">
               <NasDiscovery trusted={server} onTrust={trust}/>
               {server&&<NasRegistration server={server} register={register} onChange={registration} busy={busy}/>}
               <div className="nas-fields">
-                <label className="field"><span>账号 ID</span>
-                  <input required value={loginId} maxLength={32} autoComplete="off" spellCheck={false} placeholder={register?"自选账号 ID":"与手机相同，库主为 owner"}
+                <label className="field"><span>{t("st.accountId")}</span>
+                  <input required value={loginId} maxLength={32} autoComplete="off" spellCheck={false} placeholder={t(register?"st.accountIdRegPh":"st.accountIdLoginPh")}
                     onChange={e=>setLoginId(e.target.value.trim())}/>
                 </label>
-                <label className="field"><span>设备名称</span>
+                <label className="field"><span>{t("adm.fieldDeviceName")}</span>
                   <input required value={deviceLabel} maxLength={60} autoComplete="off" onChange={e=>setDeviceLabel(e.target.value)}/>
                 </label>
-                <label className="field wide"><span>{register?"设置密码":"登录密码"}</span>
-                  <input required type="password" disabled={!server} autoComplete={register?"new-password":"off"} value={password} placeholder={!server?"请先确认服务器身份":register?"10 到 128 个字符":"输入 MagpieClip 密码"}
+                <label className="field wide"><span>{t(register?"st.setPw":"st.loginPw")}</span>
+                  <input required type="password" disabled={!server} autoComplete={register?"new-password":"off"} value={password} placeholder={t(!server?"st.pwPhTrust":register?"nas.acc.pwPh":"st.pwPhLogin")}
                     onChange={e=>{setPassword(e.target.value);setError("");}}/>
                 </label>
-                {register&&<label className="field wide"><span>确认密码</span>
+                {register&&<label className="field wide"><span>{t("nas.acc.confirmPw")}</span>
                   <input required type="password" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)}/>
                 </label>}
               </div>
             </div>:<>
-            <label className="field wide"><span>一次性配对码</span>
-              <input type="password" autoComplete="off" required value={password} placeholder="粘贴你在 NAS 上生成的配对码"
+            <label className="field wide"><span>{t("st.pairCodeLabel")}</span>
+              <input type="password" autoComplete="off" required value={password} placeholder={t("st.pairCodePh")}
                 onChange={e=>{setPassword(e.target.value.trim());setError("");}} />
             </label>
-            <div className="row-sub">{pairingAddress(password)||"配对码 5 分钟内有效。请核对地址，只使用自己 NAS 上生成的配对码。"}</div>
+            <div className="row-sub">{pairingAddress(password)||t("st.pairCodeHint")}</div>
             </>}
           </>}
           {service&&!connecting&&<>
             <div className="row-between sep">
               <div>
-                <div className="row-title">账号 ID · {account?.user.id||saved.prefs.account||"owner"}{admin?"（管理员）":""}</div>
-                <div className="row-sub">{prefs.address} · 已配对</div>
+                <div className="row-title">{t("nas.acc.idLabel",{id:account?.user.id||saved.prefs.account||"owner"})}{admin?t("st.adminTag"):""}</div>
+                <div className="row-sub">{prefs.address}{t("st.pairedSuffix")}</div>
               </div>
               <div className="library-actions">
-                {account&&<button className="btn sm" type="button" onClick={()=>setShowAccount(true)}>我的账号与设备</button>}
-                {(account!==undefined||accountError||!saved.connected)&&!admin&&<button type="button" className="btn sm" onClick={()=>setSwitching(true)}>更换连接</button>}
-                {accountError&&<button type="button" className="btn sm" onClick={()=>setRefresh(n=>n+1)}>重试</button>}
+                {account&&<button className="btn sm" type="button" onClick={()=>setShowAccount(true)}>{t("nas.acc.title")}</button>}
+                {(account!==undefined||accountError||!saved.connected)&&!admin&&<button type="button" className="btn sm" onClick={()=>setSwitching(true)}>{t("st.switchConn")}</button>}
+                {accountError&&<button type="button" className="btn sm" onClick={()=>setRefresh(n=>n+1)}>{t("st.bgRetry")}</button>}
               </div>
             </div>
-            {accountError&&<div className="row-sub warn">暂时无法读取账号，请检查 NAS 连接。</div>}
-            {account&&account.fingerprint!=="@https"&&<details className="nas-print"><summary>服务器指纹 · 供其他设备核对</summary>
+            {accountError&&<div className="row-sub warn">{t("st.accLoadErr")}</div>}
+            {account&&account.fingerprint!=="@https"&&<details className="nas-print"><summary>{t("st.printSummary")}</summary>
               <Fingerprint value={account.fingerprint}/>
             </details>}
           </>}
-          {service && <div className="row-sub">{login?"登录后使用该账号的独立文件夹。原本地摘录会保留，不会自动上传。":"系统会记住这台设备。首次同步前，请确认本地文件夹和同步范围。"}</div>}
+          {service && <div className="row-sub">{t(login?"st.serviceLoginHint":"st.servicePairHint")}</div>}
           {service && sameDevice && !connecting &&
             <LibraryChoice key={saved.identity} saved={saved} prefs={prefs} onAdmin={setLibraryAdmin} onSelect={l=>{
               const original=l.id===saved.prefs.library;
@@ -435,68 +434,66 @@ export default function StoragePage({loginRequested,onHandled}:{loginRequested:b
         </div>}
         {remote && service && same && !connecting && saved.connected && <ServerTasks key={saved.identity} identity={saved.identity}/>}
         {remote && !service && <div className="card nas-fields">
-          <label className="field wide"><span>NAS 文件夹地址</span>
+          <label className="field wide"><span>{t("st.webdavUrl")}</span>
             <input type="url" required placeholder="https://nas.example.com:5006/Notes/Clips/" value={prefs.address}
               onChange={e => { setPassword(""); patch({ address: e.target.value, offline_cache: false }); }} />
           </label>
-          <label className="field"><span>用户名</span><input autoComplete="off" value={prefs.user}
+          <label className="field"><span>{t("st.webdavUser")}</span><input autoComplete="off" value={prefs.user}
             onChange={e => { setPassword(""); patch({ user: e.target.value, offline_cache: false }); }} /></label>
-          <label className="field"><span>密码</span>
-            <input type="password" autoComplete="off" value={password} placeholder={same && saved.connected ? "留空沿用当前密码" : ""}
+          <label className="field"><span>{t("st.webdavPw")}</span>
+            <input type="password" autoComplete="off" value={password} placeholder={same && saved.connected ? t("st.webdavKeepPw") : ""}
               onChange={e => { setPassword(e.target.value); setError(""); setNotice(""); }} />
           </label>
-          <div className="row-sub wide">请使用已有的 WebDAV 文件夹和受信任的 HTTPS 证书。密码仅用于本次运行，重启后需重新连接。</div>
+          <div className="row-sub wide">{t("st.webdavHint")}</div>
         </div>}
         {connecting&&locationCard}
         {dual && <div className="card">
-          <label className="row-between"><span className="row-title">双向同步</span>
+          <label className="row-between"><span className="row-title">{t("st.syncIntervalTitle")}</span>
             <select className="model-choice" value={prefs.sync_minutes} onChange={e => patch({ sync_minutes: Number(e.target.value) })}>
-              {[0,5,15,60,360].map((n,i) => <option key={n} value={n}>{["仅手动","每 5 分钟","每 15 分钟","每小时","每 6 小时"][i]}</option>)}
+              {[0,5,15,60,360].map((n) => <option key={n} value={n}>{t(`st.interval.${n}`)}</option>)}
             </select>
           </label>
-          <div className="row-sub">{prefs.sync_minutes===0?"仅在点击「立即同步」时交换两边的摘录和图片。":"应用运行时按此间隔核对两边的摘录和图片。"}请使用专用目录。</div>
+          <div className="row-sub">{t(prefs.sync_minutes===0?"st.intervalManualHint":"st.intervalAutoHint")}</div>
           {prefs.sync_minutes>0 && <>
-            <label className="row-between sep"><span className="row-title">有变化时自动同步</span>
+            <label className="row-between sep"><span className="row-title">{t("st.autoSyncTitle")}</span>
               <span className="switch"><input type="checkbox" checked={!prefs.scheduled_only}
                 onChange={e=>patch({scheduled_only:!e.target.checked})}/><span className="knob"/></span>
             </label>
-            <div className="row-sub">{service
-              ?"保存后自动同步，每 5 秒检查一次其他设备的变化。旧版 NAS 服务按上面的间隔检查。"
-              :"保存后自动同步。其他设备的变化按上面的间隔检查。"}</div>
+            <div className="row-sub">{t(service?"st.autoSyncServiceHint":"st.autoSyncWebdavHint")}</div>
           </>}
-          <label className="row-between sep"><span className="row-title">同步研究数据</span>
-            <span className="switch"><input type="checkbox" aria-label="同步研究数据" checked={prefs.sync_research} onChange={e=>patch({sync_research:e.target.checked})}/><span className="knob"/></span>
+          <label className="row-between sep"><span className="row-title">{t("st.syncResearchTitle")}</span>
+            <span className="switch"><input type="checkbox" aria-label={t("st.syncResearchTitle")} checked={prefs.sync_research} onChange={e=>patch({sync_research:e.target.checked})}/><span className="knob"/></span>
           </label>
-          <div className="row-sub">随摘录同步项目规则、手动归类、研究动态、假设、证据和实验记录。模型密钥和自动处理设置留在本机。</div>
+          <div className="row-sub">{t("st.syncResearchHint")}</div>
         </div>}
         {prefs.mode === "nas" && <div className="card">
-          <label className="row-between"><span className="row-title">在此设备保留只读离线副本</span>
+          <label className="row-between"><span className="row-title">{t("st.offlineTitle")}</span>
             <span className="switch"><input type="checkbox" checked={prefs.offline_cache} onChange={e => patch({offline_cache:e.target.checked})} /><span className="knob" /></span>
           </label>
-          <div className="row-sub">正文和图片会保存到本机，离线时可搜索和阅读。
-            {same && saved.estimatedBytes != null ? "预计占用 "+size(saved.estimatedBytes)+"。" : "首次完整读取后显示占用。"}
-            {same && !!saved.cachedAt && "已有副本 "+size(saved.cacheBytes)+" · "+new Date(saved.cachedAt).toLocaleString()}
+          <div className="row-sub">{t("st.offlineHint")}
+            {same && saved.estimatedBytes != null ? t("st.offlineEst",{size:size(saved.estimatedBytes)}) : t("st.offlineFirst")}
+            {same && !!saved.cachedAt && t("st.offlineCur",{size:size(saved.cacheBytes),time:new Date(saved.cachedAt).toLocaleString()})}
           </div>
-          {same && cached && <button type="button" className="btn sm danger" onClick={() => setConfirm(true)}>清除本机副本</button>}
+          {same && cached && <button type="button" className="btn sm danger" onClick={() => setConfirm(true)}>{t("st.clearCache")}</button>}
         </div>}
         {cached && !(same && prefs.mode === "nas" && prefs.offline_cache) &&
-          <p className="row-sub warn">保存后将清除原知识库的离线副本，NAS 原件会保留。</p>}
+          <p className="row-sub warn">{t("st.clearCacheWarn")}</p>}
       </fieldset>
     </form>
     <footer className="save-bar settings-save">
       <span className={error ? "row-sub bad" : "row-sub"} role="status">{error || notice}</span>
-      <button type="button" className="btn" disabled={busy} onClick={()=>{setNotice("");void reload();}}>撤销修改</button>
-      <button form="storageForm" className="btn primary" disabled={busy||login&&!server} type="submit">{login?(register?"注册并连接":"登录并保存"):remote?"验证并保存":"保存"}</button>
+      <button type="button" className="btn" disabled={busy} onClick={()=>{setNotice("");void reload();}}>{t("st.undo")}</button>
+      <button form="storageForm" className="btn primary" disabled={busy||login&&!server} type="submit">{t(login?(register?"st.submitReg":"st.submitLogin"):remote?"st.submitVerify":"st.submitSave")}</button>
     </footer>
-    {confirm && <Confirm title="清除本机副本？" text="将关闭离线阅读，并移除本机缓存的正文和图片。NAS 原件会保留。"
-      confirmLabel="清除副本" onCancel={()=>setConfirm(false)} onConfirm={()=>void submit(true)} />}
+    {confirm && <Confirm title={t("st.clearTitle")} text={t("st.clearText")}
+      confirmLabel={t("st.clearCache")} onCancel={()=>setConfirm(false)} onConfirm={()=>void submit(true)} />}
     {account&&showAccount&&<AccountSettings identity={saved.identity} account={account} local={saved.local}
       onClose={()=>setShowAccount(false)} onChange={setAccount}
-      onLogout={()=>{setShowAccount(false);void reload();setNotice("已退出，当前仅使用本地文件夹。");}}/>}
-    {switching&&!admin&&<Confirm title="更换 NAS 连接？" text="请先完成同步。更换后本机将停止同步原账号，本地文件仍会保留。如果原设备有管理权限，需要在 NAS 上重新授权。"
-      confirmLabel="继续更换" onCancel={()=>setSwitching(false)} onConfirm={()=>{
+      onLogout={()=>{setShowAccount(false);void reload();setNotice(t("st.loggedOut"));}}/>}
+    {switching&&!admin&&<Confirm title={t("st.switchTitle")} text={t("st.switchText")}
+      confirmLabel={t("st.switchConfirm")} onCancel={()=>setSwitching(false)} onConfirm={()=>{
         setSwitching(false);trust();setByCode(false);
-        patch({address:"",user:"",account:"",library:personal.id,library_name:personal.name,local:null,offline_cache:false,sync_minutes:0});
+        patch({address:"",user:"",account:"",library:personal.id,library_name:t("st.personalName"),local:null,offline_cache:false,sync_minutes:0});
       }}/>}
   </>;
 }

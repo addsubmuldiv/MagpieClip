@@ -67,7 +67,7 @@ export function mountFeed({research,notify,directory,reload,openSettings,createJ
       await r.feed.change(edit);
       render();return true;
     }catch(e){
-      const text="未能保存，请刷新后重试。"+String(e);
+      const text="未能保存，请刷新后重试（"+(e instanceof Error?e.message:String(e))+"）";
       if(d?.open)error.textContent=text;else notify(text);
       return false;
     }

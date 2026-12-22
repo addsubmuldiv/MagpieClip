@@ -275,7 +275,7 @@ const upgradeCompanionCss = (url: string, models: string[]) => {
   });
 };
 
-export default function AnkiPage({ settings, patch, save, saved, saveNow }: PageProps) {
+export default function AnkiPage({ settings, patch, saveNow }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   const anki = settings.anki;
   /** 最近一次连接探测的结果：auto = 自动检测（失败只柔和提示，不弹错误文案） */
@@ -331,7 +331,7 @@ export default function AnkiPage({ settings, patch, save, saved, saveNow }: Page
                 : [...s.actionOrder, "anki"],
             }));
             // 自动补填的默认牌组要落盘，避免下次打开又被当作未接入
-            if (!anki.deck && companionExists) saveNow?.();
+            if (!anki.deck && companionExists) saveNow?.("anki.connectUrl", "anki.decks", "anki.models", "anki.deck", "actionOrder");
             // 连接就绪后顺带做配套样式卫生升级（静默，失败不进连接状态）
             upgradeCompanionCss(url, models);
             setTest({ ok: true });
@@ -408,7 +408,7 @@ export default function AnkiPage({ settings, patch, save, saved, saveNow }: Page
             },
           };
         });
-        saveNow?.();
+        saveNow?.("anki.models", "anki.decks", "anki.deck", "anki.modelName");
       })
       .catch((e) => setTest({ ok: false, msg: String(e) }))
       .finally(() => setCreating(false));
@@ -459,7 +459,7 @@ export default function AnkiPage({ settings, patch, save, saved, saveNow }: Page
               placeholder={t("anki.deckPlaceholder")}
               onChange={(deck) => {
                 patch((s) => ({ anki: { ...s.anki, deck } }));
-                saveNow?.();
+                saveNow?.("anki.deck");
               }}
             />
           </div>
@@ -471,7 +471,7 @@ export default function AnkiPage({ settings, patch, save, saved, saveNow }: Page
               placeholder={t("anki.modelPlaceholder")}
               onChange={(modelName) => {
                 patch((s) => ({ anki: { ...s.anki, modelName } }));
-                saveNow?.();
+                saveNow?.("anki.modelName");
               }}
             />
           </div>
@@ -531,12 +531,6 @@ export default function AnkiPage({ settings, patch, save, saved, saveNow }: Page
             </div>
           </div>
         )}
-      </div>
-
-      <div className="save-bar">
-        <button className="btn primary" onClick={save}>
-          {saved ? t("common.saved") : t("common.saveChanges")}
-        </button>
       </div>
 
       {/* 连接成功后的主动接入询问：取消 = 自己在上面下拉选已有牌组；

@@ -3,9 +3,13 @@
 import { zhShared } from "./dicts/zh.shared";
 import { zhMain } from "./dicts/zh.main";
 import { zhFloating } from "./dicts/zh.floating";
+import { zhSettings } from "./dicts/zh.settings";
+import { zhShell } from "./dicts/zh.shell";
 
 export const zh = {
   ...zhShared,
   ...zhMain,
   ...zhFloating,
+  ...zhSettings,
+  ...zhShell,
 };

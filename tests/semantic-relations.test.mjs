@@ -94,7 +94,7 @@ test("旧资料只得到可撤销的课题建议，尊重人工选择、排除�
   const [hint]=suggest();
   assert.equal(hint.id,"shop");
   assert.match(hint.reason,/折扣|复购率|会员/);
-  assert.match(hint.reason,/课题资料「d」/);
+  assert.match(hint.reason,/项目资料「d」/);
   assert.deepEqual(gift.topicIds,[]);
   for(const patch of [{manual:true},{reviewed:true},{rejected:["shop"]},{topicIds:["shop"]},{hints:[{id:"shop"}]}])
     assert.deepEqual(suggest(patch),[]);

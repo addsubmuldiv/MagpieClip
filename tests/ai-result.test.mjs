@@ -89,3 +89,12 @@ test("更换目的服务后保留待处理任务并阻止自动外发，不影�
   assert.equal(storage.getItem(autoKey),"no");
   assert.equal(JSON.parse(storage.getItem(permissionsKey)).organize,false);
 });
+
+test("同一服务变更模型或请求形式也要暂停，单独更新密钥不改变接收方",()=>{
+  const provider={id:"p",baseUrl:"https://example.invalid",model:"m",form:"chat"};
+  const config=p=>({providers:[p],defaultProviderId:"p"});
+  const changes=patch=>changedRecipients(config(provider),config({...provider,...patch}));
+  assert.deepEqual(changes({model:"new"}),["organize","research"]);
+  assert.deepEqual(changes({form:"responses"}),["organize","research"]);
+  assert.deepEqual(changes({apiKey:"new"}),[]);
+});

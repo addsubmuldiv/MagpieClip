@@ -86,7 +86,7 @@ jobs:
       - name: 摘录与知识库测试
         run: >-
           node --experimental-strip-types --test
-          tests/quick-clip.test.mjs tests/clip-metadata.test.mjs tests/clip-permissions.test.mjs
+          tests/settings-save.test.mjs tests/quick-clip.test.mjs tests/clip-metadata.test.mjs tests/clip-permissions.test.mjs
           tests/attachments.test.mjs tests/desktop-parity.test.mjs tests/rich-editor.test.mjs tests/document-links.test.mjs tests/providers.test.mjs
           tests/mobile-capture.test.mjs tests/mobile-edit.test.mjs tests/mobile-discovery.test.mjs tests/mobile-organize.test.mjs
           tests/library.test.mjs tests/search.test.mjs tests/research-engine.test.mjs

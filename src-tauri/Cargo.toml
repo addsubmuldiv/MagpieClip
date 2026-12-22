@@ -1,6 +1,6 @@
 [package]
 name = "magpieclip"
-version = "0.3.0"
+version = "0.3.1"
 description = "MagpieClip · 划词即理解的 AI 阅读伴侣"
 edition = "2021"
 rust-version = "1.80"

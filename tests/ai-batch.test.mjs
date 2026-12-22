@@ -90,7 +90,7 @@ test("自动研究优先取同库语义双引文，不能越过权限、正文�
   assert.equal(researchRows(a,data,insights,true).length,1);
 });
 const output=JSON.stringify([{kind:"借鉴",reason:"关联原因",limit:"需确认",experiment:"实验",hypothesis:"假设",sources:[1,2]}]);
-async function queue(send){
+async function queue(send,modelFor=async()=>({id:'p',model:'m',ready:true})){
   const {a,b,data,insights}=fixture(),memory=new Map();
   const storage={
     get length(){return memory.size;},key:i=>[...memory.keys()][i],
@@ -102,7 +102,7 @@ async function queue(send){
   const root={data,insights,feed};
   const prefs={research:true,cross:true};
   const jobs=createJobs({storage,roots:()=>[root],context:()=>({identity:"id"}),policy:()=>prefs,
-    render(){},send,textDigest,modelFor:async()=>({id:"p",model:"m",ready:true})});
+    render(){},send,textDigest,modelFor});
   return {a,b,root,jobs,storage,prefs,feed};
 }
 test("后台生成完毕但写回失败，可重试保存且不再次请求模型，输出不落盘",async()=>{
@@ -184,4 +184,30 @@ test("等待索引期间多次收到刷新不会抢跑，索引就绪后只执�
   root.insightsPending=false;
   await Promise.all([jobs.run(),jobs.run()]);
   assert.equal(count,1);
+});
+
+test("队列接收方改变后禁止自动发送，只有用户确认后才重试",async()=>{
+  let sends=0;
+  const {jobs,storage}=await queue(async()=>{sends++;return output;});
+  const key=jobKey+"a",job=JSON.parse(storage.getItem(key));
+  job.recipients={research:await textDigest(JSON.stringify(["p","original-service","m"]))};
+  storage.setItem(key,JSON.stringify(job));
+  await jobs.run();
+  await jobs.run();
+  assert.equal(sends,0);
+  const [blocked]=jobs.list();
+  assert.equal(blocked.requiresApproval,true);
+  await jobs.retry(blocked);
+  assert.equal(sends,1);
+});
+
+test("确认后到真正发送前服务再次切换，仍需重新授权",async()=>{
+  let sends=0,preview=0;
+  const {jobs,storage}=await queue(async()=>{sends++;return output;},
+    async()=>({id:"p",model:"m",ready:true,destination:String(++preview)}));
+  const key=jobKey+"a",job=JSON.parse(storage.getItem(key));
+  storage.setItem(key,JSON.stringify({...job,requiresApproval:true}));
+  await jobs.retry(jobs.list()[0]);
+  assert.equal(sends,0);
+  assert.equal(jobs.list()[0].requiresApproval,true);
 });

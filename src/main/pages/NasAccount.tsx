@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { t, useLocale } from "../../shared/i18n";
 import { Confirm, Modal } from "../../shared/Modal";
 import "./nas-account.css";
 
@@ -12,7 +13,7 @@ export type Account = {
   canSetPassword:boolean;
   devices:Device[];
 };
-const modes = {write:"读写",read:"只读",append:"仅追加"};
+const modeText = (m: "read" | "write" | "append") => t(`nas.mode.${m}`);
 
 export function Fingerprint({value}:{value:string}){
   return <code className="nas-fingerprint">{value.match(/.{1,8}/g)?.join(" ")}</code>;
@@ -22,6 +23,7 @@ export function Fingerprint({value}:{value:string}){
 export function NasDiscovery({trusted,onTrust}:{
   trusted?:NasServer; onTrust:(server?:NasServer)=>void;
 }){
+  useLocale();
   const [servers,setServers]=useState<NasServer[]>([]);
   const [index,setIndex]=useState(0);
   const [host,setHost]=useState("");
@@ -43,9 +45,9 @@ export function NasDiscovery({trusted,onTrust}:{
         s.fingerprint==="@https"||/^[0-9a-f]{64}$/i.test(s.fingerprint));
       setServers(valid);
       if(valid.length===1&&valid[0].verified===true)onTrust(valid[0]);
-      if(!valid.length)setError(address?"未找到服务，请检查地址和 NAS 上的服务。":"未发现局域网服务，也可以输入 HTTPS 地址查找。");
+      if(!valid.length)setError(t(address?"nas.notFoundHost":"nas.notFoundLan"));
     }catch{
-      if(id===serial.current)setError("请检查服务器地址、HTTPS 证书或局域网连接。");
+      if(id===serial.current)setError(t("nas.discoverErr"));
     }finally{if(id===serial.current)setBusy(false);}
   }
   useEffect(()=>{
@@ -54,36 +56,36 @@ export function NasDiscovery({trusted,onTrust}:{
   },[]);
   return <div className="nas-discovery">
     <div className="nas-inline">
-      {selected?<select className="model-choice" aria-label="选择 NAS" value={index}
+      {selected?<select className="model-choice" aria-label={t("nas.selectAria")} value={index}
         onChange={e=>{
           const next=Number(e.target.value);
           onTrust(servers[next]?.verified===true?servers[next]:undefined);
           setIndex(next);
         }}>
         {servers.map((s,i)=><option key={i} value={i}>{s.name} · {s.address}</option>)}
-      </select>:<span className="row-sub" role="status">{busy?"正在查找局域网内的 NAS…":error}</span>}
-      <button type="button" className="btn sm" onClick={()=>{setHost("");void discover("");}} disabled={busy}>重新查找</button>
+      </select>:<span className="row-sub" role="status">{busy?t("nas.searching"):error}</span>}
+      <button type="button" className="btn sm" onClick={()=>{setHost("");void discover("");}} disabled={busy}>{t("nas.research")}</button>
     </div>
     <div className="nas-inline">
-      <input placeholder="局域网 IP 或 https://notes.example.com" aria-label="服务器地址" autoComplete="off"
+      <input placeholder={t("nas.hostPh")} aria-label={t("nas.hostAria")} autoComplete="off"
         value={host} onChange={e=>{
           serial.current++;setBusy(false);setServers([]);onTrust();
-          setHost(e.target.value.trim());setError("输入服务器地址后，点击「查找」。");
+          setHost(e.target.value.trim());setError(t("nas.enterHint"));
         }}
         onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(host)void discover(host);}}}/>
-      <button type="button" className="btn sm" disabled={!host} onClick={()=>void discover(host)}>查找</button>
+      <button type="button" className="btn sm" disabled={!host} onClick={()=>void discover(host)}>{t("nas.find")}</button>
     </div>
     {selected?.verified===true ? <div className="nas-verify" role="status">
-      <strong>{trusted===selected?"服务器身份已验证":"请重新验证服务器"}</strong>
+      <strong>{t(trusted===selected?"nas.verified":"nas.reverify")}</strong>
       <div className="row-sub" style={{overflowWrap:"anywhere"}}>{selected.address}</div>
-      {trusted!==selected&&<button type="button" className="btn sm" onClick={()=>void discover(host)}>重新验证</button>}
+      {trusted!==selected&&<button type="button" className="btn sm" onClick={()=>void discover(host)}>{t("nas.reverifyBtn")}</button>}
     </div> : selected&&<div className="nas-verify">
-      {selected.fingerprint==="@https"?<strong>请确认服务器地址为 {selected.address}</strong>:<>
-      <strong>服务器指纹</strong>
+      {selected.fingerprint==="@https"?<strong>{t("nas.confirmAddr",{address:selected.address})}</strong>:<>
+      <strong>{t("nas.fingerprint")}</strong>
       <Fingerprint value={selected.fingerprint}/>
-      <div className="row-sub">请向管理员或在已连接设备的「存储与同步」中核对指纹。不一致时请勿继续。</div></>}
+      <div className="row-sub">{t("nas.fingerprintHint")}</div></>}
       <label><input type="checkbox" checked={trusted===selected} required
-        onChange={e=>onTrust(e.target.checked?selected:undefined)}/>{selected.fingerprint==="@https"?"我已核对地址，信任此服务器":"我已核对，指纹一致"}</label>
+        onChange={e=>onTrust(e.target.checked?selected:undefined)}/>{t(selected.fingerprint==="@https"?"nas.trustAddr":"nas.trustPrint")}</label>
     </div>}
   </div>;
 }
@@ -100,6 +102,7 @@ export function AccountSettings({account,identity,local,onChange,onLogout,onClos
   account:Account; identity:string; local:string; onChange:(data:Account)=>void;
   onLogout:()=>void; onClose:()=>void;
 }){
+  useLocale();
   const [editing,setEditing]=useState(false);
   const [current,setCurrent]=useState("");
   const [password,setPassword]=useState("");
@@ -109,7 +112,7 @@ export function AccountSettings({account,identity,local,onChange,onLogout,onClos
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const device=account.devices.find(d=>d.current);
-  const passwordTitle=account.hasPassword?"修改密码":"设置密码";
+  const passwordTitle=t(account.hasPassword?"nas.acc.changePw":"nas.acc.setPw");
   function edit(open:boolean){
     setEditing(open);
     setCurrent("");
@@ -126,66 +129,66 @@ export function AccountSettings({account,identity,local,onChange,onLogout,onClos
     try{
       const updated=await serviceAccount(identity,request);
       if(request.action==="logout"){onLogout();return;}
-      if(!updated){setError("请先更新 NAS 上的 MagpieClip 服务。");return;}
+      if(!updated){setError(t("nas.acc.updateService"));return;}
       onChange(updated);
-      if(request.action==="password")setNotice("密码已更新。其他设备可用账号 ID 和新密码登录。");
-      if(request.action==="revoke")setNotice("已撤销该设备的访问权限。");
+      if(request.action==="password")setNotice(t("nas.acc.pwUpdated"));
+      if(request.action==="revoke")setNotice(t("nas.acc.revoked"));
     }catch(e){
-      setError(request.action==="password"?"未能更新密码，请检查密码和设备权限后重试。":String(e));
+      setError(request.action==="password"?t("nas.acc.pwErr"):String(e));
       if(request.action==="password")setEditing(true);
     }finally{setBusy(false);}
   }
   function submit(){
-    if([...password].length<10||[...password].length>128){setError("密码长度需为 10 到 128 个字符。");return;}
-    if(password!==repeat){setError("两次输入的密码不一致。");return;}
+    if([...password].length<10||[...password].length>128){setError(t("nas.acc.pwLen"));return;}
+    if(password!==repeat){setError(t("nas.acc.pwMismatch"));return;}
     void run({action:"password",currentPassword:current,password});
   }
-  if(target)return <Confirm title={target.current?"退出当前设备？":"撤销设备访问？"}
-    text={target.current?"请先完成同步并记下本地文件夹位置。退出后会切换到独立的本地文件夹，已下载的资料仍保留在原处。"+(local?"原位置为 "+local:""):
-      "「"+target.label+"」将无法再连接此 NAS。已下载的资料会保留在该设备上。"}
-    confirmLabel={target.current?"退出登录":"撤销访问"} onCancel={()=>setTarget(undefined)}
+  if(target)return <Confirm title={t(target.current?"nas.acc.logoutTitle":"nas.acc.revokeTitle")}
+    text={target.current?t("nas.acc.logoutText")+(local?" "+t("nas.acc.logoutLoc",{local}):""):
+      t("nas.acc.revokeText",{label:target.label})}
+    confirmLabel={t(target.current?"nas.acc.logoutBtn":"nas.acc.revokeBtn")} onCancel={()=>setTarget(undefined)}
     onConfirm={()=>void run(target.current?{action:"logout"}:{action:"revoke",device:target.id})}/>;
-  return <Modal title="我的账号与设备" onClose={onClose} footer={<>
-    <span className={"row-sub"+(error?" bad":"")} role="status">{error||notice||(busy?"正在连接 NAS…":"")}</span>
-    <button className="btn sm" type="button" onClick={onClose}>完成</button>
+  return <Modal title={t("nas.acc.title")} onClose={onClose} footer={<>
+    <span className={"row-sub"+(error?" bad":"")} role="status">{error||notice||(busy?t("nas.acc.connecting"):"")}</span>
+    <button className="btn sm" type="button" onClick={onClose}>{t("common.done")}</button>
   </>}>
     <fieldset className="library-admin" disabled={busy}>
       <div className="la-row">
-        <div><strong>{account.user.name}</strong><div className="row-sub">账号 ID · {account.user.id}</div></div>
+        <div><strong>{account.user.name}</strong><div className="row-sub">{t("nas.acc.idLabel",{id:account.user.id})}</div></div>
         {account.canSetPassword&&!editing&&<button type="button" className="btn sm" onClick={()=>edit(true)}>{passwordTitle}</button>}
       </div>
       {editing?<form className="la-panel" autoComplete="off" onSubmit={e=>{e.preventDefault();e.stopPropagation();submit();}}>
-        {account.hasPassword&&<label className="field"><span>当前密码</span>
+        {account.hasPassword&&<label className="field"><span>{t("nas.acc.curPw")}</span>
           <input type="password" required autoComplete="off" value={current} onChange={e=>setCurrent(e.target.value)}/>
         </label>}
         <div className="la-fields">
-          <label className="field"><span>新密码</span>
-            <input type="password" required autoComplete="new-password" placeholder="10 到 128 个字符" value={password} onChange={e=>setPassword(e.target.value)}/>
+          <label className="field"><span>{t("nas.acc.newPw")}</span>
+            <input type="password" required autoComplete="new-password" placeholder={t("nas.acc.pwPh")} value={password} onChange={e=>setPassword(e.target.value)}/>
           </label>
-          <label className="field"><span>确认新密码</span>
+          <label className="field"><span>{t("nas.acc.confirmPw")}</span>
             <input type="password" required autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)}/>
           </label>
         </div>
         <div className="la-buttons">
-          <button type="button" className="btn sm" onClick={()=>edit(false)}>取消</button>
-          <button type="submit" className="btn sm primary">保存密码</button>
+          <button type="button" className="btn sm" onClick={()=>edit(false)}>{t("phone.cancel")}</button>
+          <button type="submit" className="btn sm primary">{t("nas.acc.savePw")}</button>
         </div>
-      </form>:<div className="row-sub">{account.hasPassword?"已设置登录密码。":"还没有设置登录密码。"}
-        {account.canSetPassword?"使用账号 ID 和密码，可在其他电脑上直接登录。":"此设备不能修改密码，请在有权限的设备上设置。"}</div>}
+      </form>:<div className="row-sub">{t(account.hasPassword?"nas.acc.hasPw":"nas.acc.noPw")}
+        {t(account.canSetPassword?"nas.acc.canPw":"nas.acc.noCanPw")}</div>}
       {!editing&&<>
-        <div className="la-row"><strong>我的设备 · {account.devices.length}</strong>
-          <button type="button" className="btn sm" onClick={()=>void run({action:"list"})}>刷新</button>
+        <div className="la-row"><strong>{t("nas.acc.devices",{count:account.devices.length})}</strong>
+          <button type="button" className="btn sm" onClick={()=>void run({action:"list"})}>{t("nas.refresh")}</button>
         </div>
         <div className="la-list">
           {account.devices.map(d=><div className="la-row" key={d.id}>
-            <div>{d.label}<div className="row-sub">{modes[d.mode]}{d.current?" · 当前设备":""}</div></div>
-            {d.admin?<span className="row-sub">管理员设备</span>:
+            <div>{d.label}<div className="row-sub">{modeText(d.mode)}{d.current?t("nas.acc.current"):""}</div></div>
+            {d.admin?<span className="row-sub">{t("nas.acc.admin")}</span>:
               (d.current||device?.mode==="write")&&<button type="button" className="btn sm danger" onClick={()=>setTarget(d)}>
-                {d.current?"退出登录":"撤销访问"}
+                {t(d.current?"nas.acc.logoutBtn":"nas.acc.revokeBtn")}
               </button>}
           </div>)}
         </div>
-        {device?.admin&&<div className="row-sub">当前设备是管理员设备，需先在 NAS 上移除管理权限才能退出。</div>}
+        {device?.admin&&<div className="row-sub">{t("nas.acc.adminHint")}</div>}
       </>}
     </fieldset>
   </Modal>;

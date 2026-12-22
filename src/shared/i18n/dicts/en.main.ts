@@ -337,7 +337,7 @@ export const enMain: Record<keyof typeof zhMain, string> = {
   "general.appearanceDark": "Dark",
   "search.addCustom": "Custom",
   "general.uiLocaleTitle": "Interface language",
-  "general.uiLocaleSub": "Follow the system or pick one; applies immediately.",
+  "general.uiLocaleSub": "Applies immediately. Research and editor dialogs in the Library are currently Chinese only.",
   "general.uiLocaleAuto": "Auto",
   "general.launchAtLogin": "Launch at login",
   "general.launchAtLoginSub": "Runs quietly in the menu bar after login.",

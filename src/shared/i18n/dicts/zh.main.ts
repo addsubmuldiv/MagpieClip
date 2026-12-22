@@ -324,7 +324,7 @@ export const zhMain = {
   "general.appearanceDark": "暗色",
   "search.addCustom": "自定义",
   "general.uiLocaleTitle": "界面语言",
-  "general.uiLocaleSub": "跟随系统或手动选择，即时生效。",
+  "general.uiLocaleSub": "跟随系统或手动选择，即时生效。知识库内的研究与编辑面板暂仅提供中文。",
   "general.uiLocaleAuto": "跟随系统",
   "general.launchAtLogin": "登录时自动启动",
   "general.launchAtLoginSub": "启动后在菜单栏后台运行。",

@@ -85,7 +85,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
         order.splice(to, 0, id);
         return { actionOrder: order };
       });
-      saveNow?.();
+      saveNow?.("actionOrder");
     };
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
@@ -139,7 +139,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
     setTryRun(null);
     setDelArm(false);
     setActionModal(null);
-    saveNow?.();
+    saveNow?.("customActions", "actionOrder");
   };
 
   const updateCustom = (id: string, p: Partial<CustomAction>) => {
@@ -173,7 +173,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
     setTryRun(null);
     setDelArm(false);
     setActionModal(null);
-    saveNow?.();
+    saveNow?.("customActions", "actionOrder");
   };
 
   /** 试跑使用已保存的划词模型服务。 */
@@ -227,7 +227,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                     disabled={settings.capsuleShowCount <= 2}
                     onClick={() => {
                       patch({ capsuleShowCount: settings.capsuleShowCount - 1 });
-                      saveNow?.();
+                      saveNow?.("capsuleShowCount");
                     }}
                   >
                     −
@@ -240,7 +240,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                     disabled={settings.capsuleShowCount >= 8}
                     onClick={() => {
                       patch({ capsuleShowCount: settings.capsuleShowCount + 1 });
-                      saveNow?.();
+                      saveNow?.("capsuleShowCount");
                     }}
                   >
                     +
@@ -316,7 +316,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                             onChange={(e) => {
                               if (c) {
                                 updateCustom(c.id, { enabled: e.target.checked });
-                                saveNow?.();
+                                saveNow?.("customActions");
                                 return;
                               }
                               // 至少保留一个开启的动作，避免浮动条变空白
@@ -330,7 +330,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                               patch({
                                 actions: { ...settings.actions, [k]: e.target.checked },
                               });
-                              saveNow?.();
+                              saveNow?.("actions");
                             }}
                           />
                           <span className="knob" />
@@ -367,7 +367,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                   disabled={!smartExtractReady}
                   onClick={() => {
                     patch({ smartExtract: true });
-                    saveNow?.();
+                    saveNow?.("smartExtract");
                   }}
                 >
                   {t("capture.modeAi")}
@@ -376,7 +376,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                   className={!(smartExtractReady && settings.smartExtract) ? "on" : ""}
                   onClick={() => {
                     patch({ smartExtract: false });
-                    saveNow?.();
+                    saveNow?.("smartExtract");
                   }}
                 >
                   {t("capture.modeSystem")}
@@ -412,7 +412,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                         }
                         onChange={(e) => {
                           patch({ actions: { ...settings.actions, [k]: e.target.checked } });
-                          saveNow?.();
+                          saveNow?.("actions");
                         }}
                       />
                       <span className="knob" />
@@ -582,7 +582,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                       compatApps: settings.compatApps.filter((_, idx) => idx !== i),
                     });
                     // 摘除要立刻生效：用户说「别再按了」不该等到保存
-                    saveNow?.();
+                    saveNow?.("compatApps");
                   }}
                 >
                   <Trash2 size={13} strokeWidth={1.75} />
@@ -599,7 +599,7 @@ export default function CapturePage({ settings, patch, saveNow }: PageProps) {
                   .then((app) => {
                     if (app && !settings.compatApps.includes(app)) {
                       patch({ compatApps: [...settings.compatApps, app] });
-                      saveNow?.();
+                      saveNow?.("compatApps");
                     }
                   })
                   .catch(() => undefined);

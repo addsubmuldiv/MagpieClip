@@ -21,7 +21,7 @@ const TEMPLATE_VARS = {
   fTitle: "{title}",
 };
 
-export default function ObsidianPage({ settings, patch, save, saved }: PageProps) {
+export default function ObsidianPage({ settings, patch }: PageProps) {
   useLocale(); // 界面语言变化时重渲染（文案经 t() 取词）
   return (
           <>
@@ -230,12 +230,6 @@ export default function ObsidianPage({ settings, patch, save, saved }: PageProps
                   })
                 }
               />
-            </div>
-
-            <div className="save-bar">
-              <button className="btn primary" onClick={save}>
-                {saved ? t("common.saved") : t("common.saveChanges")}
-              </button>
             </div>
     </>
   );

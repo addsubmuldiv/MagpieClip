@@ -1,4 +1,7 @@
-import {chooseResearch} from "../shared/DeepResearch";
+import {invoke} from "@tauri-apps/api/core";
+import {promptDeepResearch,queueResearch,resolveResearchPrompt} from "../shared/DeepResearch";
+import {initClipI18n} from "./i18n";
+import {t} from "../shared/i18n";
 import {researchModel} from "../desktop/deep";
 import {textDigest} from "./permissions.js";
 import {usableText} from "../shared/captureAI";
@@ -22,13 +25,13 @@ import {permissions, permissionsKey, saveCapture} from "./permissions.js";
 import { bindActions, tagEditor } from "./controls";
 
 const form = document.querySelector("form")!;
+initClipI18n();
 bindActions(form);
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const body = document.querySelector<HTMLTextAreaElement>("#body")!;
 let editor:ReturnType<typeof richEditor>;
-const submit = document.querySelector<HTMLButtonElement>("button[type=submit]")!;
+const submit = document.querySelector<HTMLButtonElement>("#saveClip")!;
 const cancel = field("cancel");
-if (/Mac/.test(navigator.platform)) submit.textContent="保存　⌘ + Enter";
 const error = field("error");
 let draft: Draft;
 let writer:AutoDraft|undefined;
@@ -61,7 +64,7 @@ const tags = tagEditor(field("tags"), field("tagList"));
 const note = field("note");
 const thought = document.querySelector<HTMLDetailsElement>("#thought")!;
 function describeThought(){
-  thought.querySelector("summary")!.textContent=note.value.trim()?"我的想法 · 已填写":"我的想法";
+  thought.querySelector("summary")!.textContent=t(note.value.trim()?"clip.thoughtFilled":"clip.thought");
 }
 note.oninput=describeThought;
 const more=field("more");
@@ -73,9 +76,9 @@ let organizedBody="";
 // 只切换可见字段，避免重建表单时丢失模板、附件或用户正在编辑的草稿。
 function compactMode(compact:boolean){
   form.classList.toggle("compact",compact);
-  more.textContent=compact?"更多":"收起";
+  more.textContent=t(compact?"clip.more":"clip.less");
   more.setAttribute("aria-expanded",String(!compact));
-  field("heading").textContent=compact?"新想法":"新摘录";
+  field("heading").textContent=t(compact?"clip.headingNew":"clip.headingClip");
   showOrigin();
 }
 function showOrigin(){
@@ -96,7 +99,7 @@ function displayAutomation(){
   field("selectionStatus").hidden=!selection;
   const actions=[organize?"整理":"",research?"研究":""].filter(Boolean);
   field("afterSave").hidden=!actions.length;
-  policy.textContent="保存后 AI "+actions.join("、")+(scope.hidden?" ▾":" ▴");
+  policy.textContent="保存后自动"+actions.join("、")+(scope.hidden?" · 详情 ▾":" · 收起 ▴");
   scope.textContent=[
     organize?"整理会发送正文前 16,000 字。":"",
     research?"研究会发送本篇标题和正文前 6,000 字，以及同库"+(cross?"允许联想的":"同项目的")+"最多两篇摘录标题和原文片段，每段不超过 800 字。":"",
@@ -497,25 +500,46 @@ form.onsubmit = async event => {
     const id=draftId(),skip=skipAI.checked||!usableText(body.value);
     const {identity}=await options.catch(()=>({identity:""}));
     const showTopic=event.submitter?.id==="saveResearch";
-    const deep=skip||showTopic||!identity?undefined:await chooseResearch({identity:()=>identity,model:researchModel,digest:textDigest},id,values.body);
-    if(deep===null)return;
+    const researchHost={identity:()=>identity,model:researchModel,digest:textDigest};
+    const prompt=!skip&&!showTopic&&!!identity
+      ? await resolveResearchPrompt(researchHost,id,values.body)
+      : {kind:"none" as const,skipped:false};
+    const deep=prompt.kind==="auto"?prompt.job:undefined;
     const {queueFailed}=await saveCapture({
-      id,deep,suppressResearch:deep!==undefined,scope:options,values,original:originalTranscript||beforeAI,destination:draft.folder,
+      id,deep,suppressResearch:prompt.kind!=="none"||prompt.skipped,scope:options,values,original:originalTranscript||beforeAI,destination:draft.folder,
       research:showTopic,
       skipAI:skip,alreadyOrganized:organizedBody===body.value,
     });
     saved = true;
+    submit.dataset.saved = "1";
+    submit.textContent = t("clip.saved");
+    const postSaveErrors: string[] = [];
     try { await writer?.clear(); }
-    catch(e){error.textContent="摘录已保存。"+String(e);return;}
-    await checkIdentity(values, true);
-    submit.textContent = "已保存";
+    catch(e){postSaveErrors.push("清理草稿失败：" + (e instanceof Error?e.message:String(e)));}
+    try { await checkIdentity(values, true); }
+    catch(e){postSaveErrors.push(e instanceof Error?e.message:String(e));}
+    if(prompt.kind==="ask"){
+      busy = false;
+      const picked=await promptDeepResearch(researchHost,id,values.body,prompt.model,true);
+      if(picked){
+        try{
+          queueResearch(picked);
+          await invoke("resume_research");
+        }catch{
+          postSaveErrors.push("未能安排深入研究，可在知识库中手动启动。");
+        }
+      }
+    }
     if(queueFailed){
-      error.textContent="已保存，无法安排自动处理。可在知识库中手动整理或研究。";
+      postSaveErrors.push("无法安排自动处理，可在知识库中手动整理或研究。");
+    }
+    if(postSaveErrors.length){
+      error.textContent = "摘录已保存，但" + postSaveErrors.join("；");
       return;
     }
     await closeWindow();
   } catch (e) {
-    error.textContent = String(e);
+    error.textContent = (saved ? "摘录已保存，但后续处理失败（" : "保存失败，请重试（") + (e instanceof Error ? e.message : String(e)) + "）";
   } finally {
     busy = cancel.disabled = false;
     // 成功后若清理草稿或安排自动处理失败，仍然允许用户关闭窗口。
